@@ -2,7 +2,9 @@ package expo.modules.bhavinwebview
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -14,6 +16,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -24,6 +27,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import org.json.JSONObject
 
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
 class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -32,6 +36,7 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
   private var currentUrl: String? = null
   private var currentHtml: String? = null
   private var lastJsCommand: String? = null
+  private var lastNavAction: String? = null
   var baseUrl: String = "https://ma.bhavin.lat/"
   var pinchZoomEnabled: Boolean = false
 
@@ -89,10 +94,45 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
     }
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-    webChromeClient = WebChromeClient()
+    setDownloadListener { downloadUrl, _, _, _, _ ->
+      try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+      } catch (_: Throwable) {
+      }
+    }
+    webChromeClient = object : WebChromeClient() {
+      override fun onPermissionRequest(request: PermissionRequest?) {
+        request?.grant(request.resources)
+      }
+    }
     webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-        return false
+        val u = request?.url?.toString() ?: return false
+        if (u.startsWith("http://") || u.startsWith("https://")) return false
+        try {
+          val intent = Intent(Intent.ACTION_VIEW, Uri.parse(u)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          context.startActivity(intent)
+          return true
+        } catch (_: Throwable) {
+          return false
+        }
+      }
+
+      override fun onPageFinished(view: WebView?, url: String?) {
+        super.onPageFinished(view, url)
+        val payload = JSONObject().apply {
+          put("type", "nav")
+          put("url", url ?: "")
+          put("title", view?.title ?: "")
+          put("canGoBack", view?.canGoBack() ?: false)
+          put("canGoForward", view?.canGoForward() ?: false)
+        }.toString()
+        post { onMessage(mapOf("data" to payload)) }
       }
     }
     addJavascriptInterface(
@@ -173,6 +213,20 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
     }
   }
 
+  fun runNavAction(action: String?) {
+    if (action.isNullOrBlank() || action == lastNavAction) return
+    lastNavAction = action
+    val idx = action.indexOf(':')
+    val verb = if (idx > 0) action.substring(idx + 1) else action
+    webView.post {
+      when (verb) {
+        "back" -> if (webView.canGoBack()) webView.goBack()
+        "forward" -> if (webView.canGoForward()) webView.goForward()
+        "reload" -> webView.reload()
+      }
+    }
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     try {
@@ -241,6 +295,10 @@ class BhavinWebViewModule : Module() {
 
       Prop("jsCommand") { view: BhavinNativeWebView, cmd: String? ->
         view.runJsCommand(cmd)
+      }
+
+      Prop("navAction") { view: BhavinNativeWebView, action: String? ->
+        view.runNavAction(action)
       }
 
       Prop("pinchZoomEnabled") { view: BhavinNativeWebView, enabled: Boolean ->

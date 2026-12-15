@@ -41,6 +41,9 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Install Android SDK Licenses & Platforms
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
