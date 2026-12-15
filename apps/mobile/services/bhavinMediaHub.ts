@@ -1,0 +1,253 @@
+import axios from "axios";
+import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
+import { getBhavinMaSession } from "@/services/bhavinMa";
+
+export interface BhavinIptvStreamSource {
+  url: string;
+  label: string;
+  quality: string;
+  isPrimary: boolean;
+}
+
+export interface BhavinEpgProgramme {
+  title: string;
+  start: number;
+  stop: number;
+  desc?: string;
+  progress?: number;
+  isLive?: boolean;
+}
+
+export interface BhavinIptvChannel {
+  id: string;
+  num: number;
+  name: string;
+  group: string;
+  logo: string;
+  tvgId: string;
+  quality: string;
+  streams: BhavinIptvStreamSource[];
+  backupCount: number;
+  now?: BhavinEpgProgramme | null;
+  next?: BhavinEpgProgramme | null;
+}
+
+export interface BhavinIptvGroup {
+  name: string;
+  count: number;
+}
+
+export interface BhavinIptvChannelsResponse {
+  ok: boolean;
+  epgReady: boolean;
+  total: number;
+  groups: BhavinIptvGroup[];
+  channels: BhavinIptvChannel[];
+}
+
+export interface BhavinCinemaCard {
+  id: string;
+  imdbId: string;
+  type: "movie" | "series";
+  name: string;
+  poster: string;
+  background: string;
+  year: string;
+  imdbRating: string;
+  genres: string[];
+  description: string;
+}
+
+export interface BhavinCinemaRow {
+  id: string;
+  title: string;
+  type: "movie" | "series";
+  items: BhavinCinemaCard[];
+}
+
+export interface BhavinCinemaEpisode {
+  id: string;
+  season: number;
+  episode: number;
+  title: string;
+  overview: string;
+  thumbnail: string;
+  released: string;
+}
+
+export interface BhavinCinemaMeta extends BhavinCinemaCard {
+  logo: string;
+  runtime: string;
+  cast: string[];
+  director: string[];
+  videos: BhavinCinemaEpisode[];
+}
+
+export interface BhavinCinemaStream {
+  url: string;
+  name: string;
+  description: string;
+  resolution: string;
+  resRank: number;
+  hdr: string[];
+  audio: string[];
+  size: string;
+  cached: boolean;
+  source: string;
+  headers: Record<string, string>;
+  filename: string;
+}
+
+export interface BhavinCinemaSubtitle {
+  id: string;
+  lang: string;
+  url: string;
+}
+
+async function authHeaders(extra?: Record<string, string>) {
+  const session = await getBhavinMaSession();
+  if (!session?.token) return null;
+  return {
+    Authorization: `Bearer ${session.token}`,
+    ...(extra ?? {}),
+  };
+}
+
+export async function fetchIptvChannels(params?: {
+  group?: string;
+  q?: string;
+  sports?: boolean;
+}): Promise<BhavinIptvChannelsResponse | null> {
+  const headers = await authHeaders();
+  if (!headers) return null;
+  const rsp = await axios.get<BhavinIptvChannelsResponse>(
+    `${BHAVIN_MA_SUBSONIC_URL}/bhavin/iptv/channels`,
+    {
+      headers,
+      timeout: 15000,
+      params: {
+        group: params?.group || undefined,
+        q: params?.q || undefined,
+        sports: params?.sports ? "1" : undefined,
+      },
+    },
+  );
+  return rsp.data?.ok ? rsp.data : null;
+}
+
+export async function fetchIptvEpg(
+  tvgId: string,
+  name: string,
+): Promise<BhavinEpgProgramme[]> {
+  const headers = await authHeaders();
+  if (!headers) return [];
+  const rsp = await axios.get<{
+    ok: boolean;
+    programmes: BhavinEpgProgramme[];
+  }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/iptv/epg`, {
+    headers,
+    timeout: 10000,
+    params: { tvg_id: tvgId, name },
+  });
+  return rsp.data?.programmes ?? [];
+}
+
+export async function parseCustomIptvM3u(
+  url: string,
+): Promise<BhavinIptvChannel[]> {
+  const headers = await authHeaders();
+  if (!headers) return [];
+  const rsp = await axios.post<{ ok: boolean; channels: BhavinIptvChannel[] }>(
+    `${BHAVIN_MA_SUBSONIC_URL}/bhavin/iptv/parse-m3u`,
+    { url },
+    { headers, timeout: 20000 },
+  );
+  return rsp.data?.channels ?? [];
+}
+
+export async function fetchCinemaHome(): Promise<BhavinCinemaRow[]> {
+  const headers = await authHeaders();
+  if (!headers) return [];
+  const rsp = await axios.get<{ ok: boolean; rows: BhavinCinemaRow[] }>(
+    `${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/home`,
+    { headers, timeout: 20000 },
+  );
+  return rsp.data?.rows ?? [];
+}
+
+export async function searchCinema(query: string): Promise<{
+  movies: BhavinCinemaCard[];
+  series: BhavinCinemaCard[];
+}> {
+  const headers = await authHeaders();
+  if (!headers || !query.trim()) return { movies: [], series: [] };
+  const rsp = await axios.get<{
+    ok: boolean;
+    movies: BhavinCinemaCard[];
+    series: BhavinCinemaCard[];
+  }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/search`, {
+    headers,
+    timeout: 15000,
+    params: { q: query.trim() },
+  });
+  return {
+    movies: rsp.data?.movies ?? [],
+    series: rsp.data?.series ?? [],
+  };
+}
+
+export async function fetchCinemaMeta(
+  type: "movie" | "series",
+  id: string,
+): Promise<BhavinCinemaMeta | null> {
+  const headers = await authHeaders();
+  if (!headers) return null;
+  const rsp = await axios.get<{ ok: boolean; meta?: BhavinCinemaMeta }>(
+    `${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/meta`,
+    {
+      headers,
+      timeout: 15000,
+      params: { type, id },
+    },
+  );
+  return rsp.data?.meta ?? null;
+}
+
+export async function fetchCinemaStreams(
+  type: "movie" | "series",
+  id: string,
+  extraAddons?: string[],
+): Promise<BhavinCinemaStream[]> {
+  const headers = await authHeaders(
+    extraAddons?.length
+      ? { "X-Bhavin-Extra-Addons": extraAddons.join(",") }
+      : undefined,
+  );
+  if (!headers) return [];
+  const rsp = await axios.get<{ ok: boolean; streams: BhavinCinemaStream[] }>(
+    `${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/streams`,
+    {
+      headers,
+      timeout: 28000,
+      params: { type, id },
+    },
+  );
+  return rsp.data?.streams ?? [];
+}
+
+export async function fetchCinemaSubtitles(
+  type: "movie" | "series",
+  id: string,
+): Promise<BhavinCinemaSubtitle[]> {
+  const headers = await authHeaders();
+  if (!headers) return [];
+  const rsp = await axios.get<{
+    ok: boolean;
+    subtitles: BhavinCinemaSubtitle[];
+  }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/subtitles`, {
+    headers,
+    timeout: 12000,
+    params: { type, id },
+  });
+  return rsp.data?.subtitles ?? [];
+}

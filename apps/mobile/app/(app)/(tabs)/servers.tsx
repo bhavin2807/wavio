@@ -164,6 +164,23 @@ export default function BhavinSuperHubScreen() {
   const btSyncLeadMs = useBhavinSettings((s) => s.btSyncLeadMs);
   const setBtSyncLeadMs = useBhavinSettings((s) => s.setBtSyncLeadMs);
 
+  const iptvAutoBackup = useBhavinSettings((s) => s.iptvAutoBackup);
+  const setIptvAutoBackup = useBhavinSettings((s) => s.setIptvAutoBackup);
+  const iptvLowLatency = useBhavinSettings((s) => s.iptvLowLatency);
+  const setIptvLowLatency = useBhavinSettings((s) => s.setIptvLowLatency);
+  const iptvShowEpg = useBhavinSettings((s) => s.iptvShowEpg);
+  const setIptvShowEpg = useBhavinSettings((s) => s.setIptvShowEpg);
+  const iptvShowFrameRate = useBhavinSettings((s) => s.iptvShowFrameRate);
+  const setIptvShowFrameRate = useBhavinSettings((s) => s.setIptvShowFrameRate);
+  const iptvCustomM3uUrl = useBhavinSettings((s) => s.iptvCustomM3uUrl);
+  const setIptvCustomM3uUrl = useBhavinSettings((s) => s.setIptvCustomM3uUrl);
+  const cinemaExtraAddons = useBhavinSettings((s) => s.cinemaExtraAddons);
+  const addCinemaExtraAddon = useBhavinSettings((s) => s.addCinemaExtraAddon);
+  const removeCinemaExtraAddon = useBhavinSettings(
+    (s) => s.removeCinemaExtraAddon,
+  );
+  const [addonDraft, setAddonDraft] = useState("");
+
   const [bootstrapping, setBootstrapping] = useState(false);
   const [bootstrapResult, setBootstrapResult] =
     useState<BhavinBootstrapSummary | null>(null);
@@ -1328,6 +1345,189 @@ export default function BhavinSuperHubScreen() {
                   );
                 })}
               </View>
+            </View>
+          </View>
+
+          {/* Pre-Wired Nuvio + IPTV Settings */}
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1,
+              borderColor: "#242938",
+              gap: 13,
+            }}
+          >
+            <View style={{ gap: 2 }}>
+              <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "800" }}>
+                PRE-CONFIGURED · ZERO SETUP NEEDED
+              </Text>
+              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                Nuvio Cinema & Live IPTV Engine
+              </Text>
+              <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                Wired to your VPS 1 AIOStreams (RD 4K), AIOMetadata, HDHub4u,
+                478 IPTV channels + 2,289 auto-backups + Live UK/India EPG.
+              </Text>
+            </View>
+
+            {[
+              {
+                label: "Auto-Backup Channel Failover",
+                desc: "Instantly switches across up to 16 verified backups on error",
+                value: iptvAutoBackup,
+                onChange: setIptvAutoBackup,
+              },
+              {
+                label: "Ultra-Low-Latency Live Buffer",
+                desc: "350ms playback start for instant channel zapping",
+                value: iptvLowLatency,
+                onChange: setIptvLowLatency,
+              },
+              {
+                label: "Live EPG Programme Guide & Progress",
+                desc: "Now & Next TV schedule from VPS 1 XMLTV",
+                value: iptvShowEpg,
+                onChange: setIptvShowEpg,
+              },
+              {
+                label: "Show Resolution & FPS Badge in Player",
+                desc: "Display live 2160p / 1080p · 50/60fps readout",
+                value: iptvShowFrameRate,
+                onChange: setIptvShowFrameRate,
+              },
+            ].map((row) => (
+              <View
+                key={row.label}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 13, fontWeight: "700" }}
+                  >
+                    {row.label}
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                    {row.desc}
+                  </Text>
+                </View>
+                <Switch
+                  value={row.value}
+                  onValueChange={row.onChange}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={row.value ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+            ))}
+
+            {/* Optional Extra M3U Playlist URL */}
+            <View style={{ gap: 5 }}>
+              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+                Optional Extra M3U Playlist URL
+              </Text>
+              <TextInput
+                value={iptvCustomM3uUrl}
+                onChangeText={setIptvCustomM3uUrl}
+                placeholder="https://... (leave blank to use VPS 1 auto-updated IPTV)"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+            </View>
+
+            {/* Optional Extra Stremio Addon URL */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+                Optional Extra Stremio / Nuvio Addon Manifest
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={addonDraft}
+                  onChangeText={setAddonDraft}
+                  placeholder="https://.../manifest.json"
+                  placeholderTextColor="#6b7280"
+                  autoCapitalize="none"
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <Pressable
+                  onPress={() => {
+                    if (addonDraft.trim()) {
+                      addCinemaExtraAddon(addonDraft.trim());
+                      setAddonDraft("");
+                    }
+                  }}
+                  style={{
+                    backgroundColor: "#10b981",
+                    borderRadius: 10,
+                    paddingHorizontal: 14,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{ color: "#000", fontSize: 12, fontWeight: "800" }}
+                  >
+                    Add
+                  </Text>
+                </Pressable>
+              </View>
+              {cinemaExtraAddons.map((u) => (
+                <View
+                  key={u}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    backgroundColor: "#0e1015",
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: "#9ca3af", fontSize: 11, flex: 1 }}
+                  >
+                    {u}
+                  </Text>
+                  <Pressable onPress={() => removeCinemaExtraAddon(u)}>
+                    <Text
+                      style={{
+                        color: "#f87171",
+                        fontSize: 11,
+                        fontWeight: "700",
+                        marginLeft: 8,
+                      }}
+                    >
+                      Remove
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
             </View>
           </View>
 

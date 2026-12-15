@@ -6,6 +6,7 @@ import Library from "lucide-react-native/icons/library";
 import Plus from "lucide-react-native/icons/plus";
 import Search from "lucide-react-native/icons/search";
 import Server from "lucide-react-native/icons/server";
+import Tv from "lucide-react-native/icons/tv";
 import type React from "react";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -157,6 +158,13 @@ export default function TabLayout() {
           options={{
             title: t("app.library.title"),
             tabBarIcon: ({ color }) => <Library color={color} size={24} />,
+          }}
+        />
+        <Tabs.Screen
+          name="watch"
+          options={{
+            title: "TV & Film",
+            tabBarIcon: ({ color }) => <Tv color={color} size={24} />,
           }}
         />
         <Tabs.Screen

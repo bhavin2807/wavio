@@ -30,6 +30,9 @@ import {
 import {
   getActivePlayer,
   getStreamStartOffset,
+  pause as pauseAudioPlayer,
+  play as playAudioPlayer,
+  seekTo as seekAudioPlayer,
   togglePlayPause,
 } from "@/services/player";
 import useBhavinSettings from "@/stores/bhavinSettings";
@@ -62,8 +65,8 @@ function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
   var ytReady = false;
   var lastKickAt = 0;
   var lastHardSeekAt = 0;
-  var desiredPlaying = false;
-  var desiredMuted = true;
+  var desiredPlaying = true;
+  var freeYtMode = false;
   var lastRate = 1;
   var wantMaxQ = ${maxQuality ? "true" : "false"};
 
@@ -84,7 +87,7 @@ function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
   function kickPlayIfNeeded(){
     if (!ytReady || !ytPlayer || !desiredPlaying) return;
     var now = Date.now();
-    if (now - lastKickAt < 850) return;
+    if (now - lastKickAt < 900) return;
     try {
       var st = ytPlayer.getPlayerState();
       if (st !== 1 && st !== 3) {
@@ -93,6 +96,23 @@ function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
       }
     } catch(e){}
   }
+
+  window.__bhavinLoadVideo = function(vid, startSec){
+    if (!ytReady || !ytPlayer || !vid) return;
+    try {
+      ytPlayer.setPlaybackRate(1);
+      lastRate = 1;
+      lastHardSeekAt = Date.now();
+      ytPlayer.loadVideoById({ videoId: vid, startSeconds: Math.max(0, startSec || 0) });
+      setTimeout(applyMaxQuality, 500);
+      if (freeYtMode) {
+        ytPlayer.unMute();
+        ytPlayer.setVolume(100);
+      } else {
+        ytPlayer.mute();
+      }
+    } catch(e){}
+  };
 
   window.__bhavinForceSeek = function(targetSec){
     if (!ytReady || !ytPlayer) return;
@@ -105,23 +125,37 @@ function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
     } catch(e){}
   };
 
-  window.__bhavinSync = function(targetSec, playing, ytAudio){
+  // Free YT Audio Mode: YouTube owns playback & audio with zero ExoPlayer seek contention
+  window.__bhavinYtFree = function(playing){
+    freeYtMode = true;
     desiredPlaying = !!playing;
-    desiredMuted = !ytAudio;
     if (!ytReady || !ytPlayer) return;
     try {
-      if (desiredMuted) {
-        if (!ytPlayer.isMuted()) ytPlayer.mute();
+      if (lastRate !== 1) { ytPlayer.setPlaybackRate(1); lastRate = 1; }
+      if (ytPlayer.isMuted()) ytPlayer.unMute();
+      ytPlayer.setVolume(100);
+      if (desiredPlaying) {
+        ytPlayer.playVideo();
       } else {
-        if (ytPlayer.isMuted()) ytPlayer.unMute();
-        ytPlayer.setVolume(100);
+        ytPlayer.pauseVideo();
       }
+      applyMaxQuality();
+    } catch(e){}
+  };
+
+  // Locked Hi-Res Audio Mode: YouTube muted and PLL-locked to MA FLAC audio clock
+  window.__bhavinSync = function(targetSec, playing){
+    freeYtMode = false;
+    desiredPlaying = !!playing;
+    if (!ytReady || !ytPlayer) return;
+    try {
+      if (!ytPlayer.isMuted()) ytPlayer.mute();
       var st = ytPlayer.getPlayerState();
       if (!desiredPlaying) {
         if (st === 1 || st === 3) ytPlayer.pauseVideo();
         return;
       }
-      if (st === 3) return; // Buffering: let YT finish seek without thrashing
+      if (st === 3) return;
       var cur = ytPlayer.getCurrentTime() || 0;
       var dur = ytPlayer.getDuration() || 0;
       var clamped = dur > 1 ? Math.min(Math.max(0, targetSec), dur - 0.4) : Math.max(0, targetSec);
@@ -132,11 +166,9 @@ function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
       if (absDiff > 0.42 && (now - lastHardSeekAt > 1200)) {
         if (lastRate !== 1) { ytPlayer.setPlaybackRate(1); lastRate = 1; }
         lastHardSeekAt = now;
-        // Lead hard seek slightly (+0.08s) to compensate for YT decoder keyframe ramp
         ytPlayer.seekTo(Math.max(0, clamped + 0.08), true);
         kickPlayIfNeeded();
-      } else if (absDiff > 0.075 && !ytAudio) {
-        // Fine PLL rate lock keeps lip-sync within +/- 0.05s with zero stutters
+      } else if (absDiff > 0.075) {
         var step = absDiff > 0.2 ? 0.07 : 0.035;
         var rate = diff > 0 ? (1 + step) : (1 - step);
         if (Math.abs(lastRate - rate) > 0.01) {
@@ -160,8 +192,22 @@ function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
 
   window.__bhavinStop = function(){
     desiredPlaying = false;
+    freeYtMode = false;
     try { if (ytPlayer) { ytPlayer.mute(); ytPlayer.pauseVideo(); } } catch(e){}
   };
+
+  setInterval(function(){
+    if (!freeYtMode || !ytReady || !ytPlayer) return;
+    try {
+      send({
+        type: "tick",
+        cur: ytPlayer.getCurrentTime() || 0,
+        state: ytPlayer.getPlayerState(),
+        drift: 0,
+        quality: ytPlayer.getPlaybackQuality ? ytPlayer.getPlaybackQuality() : ""
+      });
+    } catch(e){}
+  }, 400);
 
   window.onYouTubeIframeAPIReady = function(){
     ytPlayer = new YT.Player("player", {
@@ -229,6 +275,7 @@ export default function BhavinVideoModal({
   const [videos, setVideos] = useState<BhavinYouTubeVideo[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [audioMode, setAudioMode] = useState<"flac" | "yt">("flac");
+  const [ytFreePlaying, setYtFreePlaying] = useState(true);
   const [stretchMode, setStretchMode] = useState(videoStretchDefault);
   const [acousticOffset, setAcousticOffset] = useState<number | null>(null);
   const [acousticConf, setAcousticConf] = useState<number>(0);
@@ -239,8 +286,10 @@ export default function BhavinVideoModal({
   const [showHud, setShowHud] = useState(true);
 
   const cmdSeqRef = useRef(0);
+  const initialVideoIdRef = useRef<string>("");
   const lastLoadedTrackKeyRef = useRef<string>("");
   const lastSampleRef = useRef<{ pos: number; ts: number }>({ pos: 0, ts: 0 });
+  const ytCurRef = useRef<number>(0);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
   const audioModeRef = useRef(audioMode);
@@ -263,20 +312,85 @@ export default function BhavinVideoModal({
     setJsCommand(`${cmdSeqRef.current}:${code}`);
   }, []);
 
+  const computeInterpolatedAudioPos = useCallback((): {
+    pos: number;
+    playing: boolean;
+  } => {
+    const player = getActivePlayer();
+    const rawPos = (player.currentTime || 0) + getStreamStartOffset();
+    const playing = player.playing || isPlayingRef.current;
+    const now = Date.now();
+    const prev = lastSampleRef.current;
+    if (Math.abs(rawPos - prev.pos) > 0.005 || !playing) {
+      lastSampleRef.current = { pos: rawPos, ts: now };
+      return { pos: rawPos, playing };
+    }
+    const elapsed = Math.min(0.35, Math.max(0, (now - prev.ts) / 1000));
+    return { pos: prev.pos + elapsed, playing };
+  }, []);
+
+  // Seamless Audio Switch: Hi-Res FLAC <-> YouTube Audio (clean Android AudioFocus handoff!)
+  const handleToggleAudioMode = useCallback(() => {
+    const next = audioModeRef.current === "flac" ? "yt" : "flac";
+    setAudioMode(next);
+    if (next === "yt") {
+      // Pause ExoPlayer so Android releases AudioFocus completely to WebView YouTube
+      try {
+        pauseAudioPlayer();
+      } catch {
+        // ignore
+      }
+      setYtFreePlaying(true);
+      setTimeout(() => {
+        sendJs("window.__bhavinYtFree && window.__bhavinYtFree(true);");
+      }, 80);
+    } else {
+      // Switch back to Hi-Res FLAC: mute YouTube, seek ExoPlayer to match YT pos, resume!
+      const resumeFlacSec = Math.max(0, ytCurRef.current - effectiveAutoOffset);
+      try {
+        getActivePlayer().muted = false;
+        if (resumeFlacSec > 0.5) {
+          seekAudioPlayer(resumeFlacSec);
+        }
+        playAudioPlayer();
+      } catch {
+        // ignore
+      }
+      const lead = btSyncLeadMsRef.current / 1000;
+      const target = Math.max(0, resumeFlacSec + effectiveAutoOffset + lead);
+      sendJs(
+        `window.__bhavinSync && window.__bhavinSync(${target.toFixed(3)}, true);`,
+      );
+    }
+  }, [effectiveAutoOffset, sendJs]);
+
+  // Unified Play/Pause button works in BOTH Hi-Res FLAC mode AND YT Audio mode
+  const handleTogglePlayback = useCallback(() => {
+    if (audioModeRef.current === "yt") {
+      const next = !ytFreePlaying;
+      setYtFreePlaying(next);
+      sendJs(
+        `window.__bhavinYtFree && window.__bhavinYtFree(${next ? "true" : "false"});`,
+      );
+    } else {
+      togglePlayPause();
+    }
+  }, [ytFreePlaying, sendJs]);
+
   const cleanupAndClose = useCallback(() => {
+    sendJs("window.__bhavinStop && window.__bhavinStop();");
     try {
       getActivePlayer().muted = false;
     } catch {
       // ignore
     }
-    sendJs("window.__bhavinStop && window.__bhavinStop();");
     setImmersiveFullscreen(false);
     void ScreenOrientation.unlockAsync().catch(() => {});
     setAudioMode("flac");
     onClose();
   }, [onClose, sendJs]);
 
-  // Always ignore camera punch-hole/notch in landscape (and when stretched!)
+  // Always ignore camera punch-hole/notch in landscape & stretch mode
   useEffect(() => {
     if (!visible) {
       setImmersiveFullscreen(false);
@@ -288,23 +402,7 @@ export default function BhavinVideoModal({
     };
   }, [visible, isLandscape, stretchMode]);
 
-  useEffect(() => {
-    if (!visible) return;
-    try {
-      getActivePlayer().muted = audioMode === "yt";
-    } catch {
-      // ignore
-    }
-    return () => {
-      try {
-        getActivePlayer().muted = false;
-      } catch {
-        // ignore
-      }
-    };
-  }, [visible, audioMode]);
-
-  // Fetch ranked YouTube candidates
+  // Fetch ranked YouTube candidates when track changes
   useEffect(() => {
     if (!visible || !track?.title) return;
     const key = `${track.id}|${track.title}|${track.artist ?? ""}`;
@@ -317,6 +415,7 @@ export default function BhavinVideoModal({
     setSelectedIdx(0);
     setAcousticOffset(null);
     setAcousticConf(0);
+    initialVideoIdRef.current = "";
 
     fetchBhavinEnrichment({
       title: track.title,
@@ -328,7 +427,9 @@ export default function BhavinVideoModal({
         if (cancelled) return;
         const list = res.videos ?? [];
         setVideos(list);
-        if (list.length === 0) {
+        if (list[0]?.id) {
+          initialVideoIdRef.current = list[0].id;
+        } else {
           setError("No matching YouTube music video found for this track.");
         }
       })
@@ -354,23 +455,24 @@ export default function BhavinVideoModal({
     videos.length,
   ]);
 
-  const computeInterpolatedAudioPos = useCallback((): {
-    pos: number;
-    playing: boolean;
-  } => {
-    const player = getActivePlayer();
-    const rawPos = (player.currentTime || 0) + getStreamStartOffset();
-    const playing = player.playing || isPlayingRef.current;
-    const now = Date.now();
-    const prev = lastSampleRef.current;
-    if (Math.abs(rawPos - prev.pos) > 0.005 || !playing) {
-      lastSampleRef.current = { pos: rawPos, ts: now };
-      return { pos: rawPos, playing };
-    }
-    // Linearly interpolate between 250ms ExoPlayer ticks for sub-50ms precision
-    const elapsed = Math.min(0.35, Math.max(0, (now - prev.ts) / 1000));
-    return { pos: prev.pos + elapsed, playing };
-  }, []);
+  // Instant in-place Video Switch via loadVideoById (never destroys/freezes WebView!)
+  const handleSelectVideoVersion = useCallback(
+    (idx: number) => {
+      const targetVid = videos[idx];
+      if (!targetVid?.id) return;
+      setSelectedIdx(idx);
+      setAcousticOffset(null);
+      setAcousticConf(0);
+      const { pos } = computeInterpolatedAudioPos();
+      const basePos = audioModeRef.current === "yt" ? ytCurRef.current : pos;
+      const startSec = Math.max(0, basePos + (targetVid.auto_offset ?? 0));
+      const safeId = targetVid.id.replace(/[^A-Za-z0-9_-]/g, "");
+      sendJs(
+        `window.__bhavinLoadVideo && window.__bhavinLoadVideo("${safeId}", ${startSec.toFixed(2)});`,
+      );
+    },
+    [videos, computeInterpolatedAudioPos, sendJs],
+  );
 
   // Run +/-20ms server-side Acoustic FFT Cross-Correlation sync for 100% match
   useEffect(() => {
@@ -397,14 +499,21 @@ export default function BhavinVideoModal({
             const betterIdx = videos.findIndex(
               (v) => v.id === sync.best_video_id,
             );
-            if (betterIdx >= 0) setSelectedIdx(betterIdx);
-          } else {
-            // Instantly hard-seek to the exact acoustic waveform lock offset
+            if (betterIdx >= 0) {
+              setSelectedIdx(betterIdx);
+              const { pos } = computeInterpolatedAudioPos();
+              const safeId = sync.best_video_id.replace(/[^A-Za-z0-9_-]/g, "");
+              const lead =
+                audioModeRef.current === "flac"
+                  ? btSyncLeadMsRef.current / 1000
+                  : 0;
+              sendJs(
+                `window.__bhavinLoadVideo && window.__bhavinLoadVideo("${safeId}", ${Math.max(0, pos + sync.offset_sec + lead).toFixed(2)});`,
+              );
+            }
+          } else if (audioModeRef.current === "flac") {
             const { pos } = computeInterpolatedAudioPos();
-            const lead =
-              audioModeRef.current === "flac"
-                ? btSyncLeadMsRef.current / 1000
-                : 0;
+            const lead = btSyncLeadMsRef.current / 1000;
             const snapTarget = Math.max(0, pos + sync.offset_sec + lead);
             sendJs(
               `window.__bhavinForceSeek && window.__bhavinForceSeek(${snapTarget.toFixed(3)});`,
@@ -430,9 +539,15 @@ export default function BhavinVideoModal({
   ]);
 
   const forceResyncNow = useCallback(() => {
+    if (audioModeRef.current === "yt") {
+      sendJs(
+        `window.__bhavinYtFree && window.__bhavinYtFree(${ytFreePlaying ? "true" : "false"});`,
+      );
+      return;
+    }
     try {
       const { pos } = computeInterpolatedAudioPos();
-      const lead = audioMode === "flac" ? btSyncLeadMs / 1000 : 0;
+      const lead = btSyncLeadMs / 1000;
       const target = Math.max(0, pos + effectiveAutoOffset + lead);
       sendJs(
         `window.__bhavinForceSeek && window.__bhavinForceSeek(${target.toFixed(3)});`,
@@ -441,23 +556,23 @@ export default function BhavinVideoModal({
       // ignore
     }
   }, [
+    ytFreePlaying,
     computeInterpolatedAudioPos,
-    audioMode,
     btSyncLeadMs,
     effectiveAutoOffset,
     sendJs,
   ]);
 
-  // Continuous 120ms interpolated PLL sync loop locked to Wavio's active player clock
+  // Continuous 120ms interpolated PLL sync loop (ONLY active in Hi-Res FLAC mode!)
   useEffect(() => {
-    if (!visible || !selectedVideo) return;
+    if (!visible || !selectedVideo || audioMode === "yt") return;
     const id = setInterval(() => {
       try {
         const { pos, playing } = computeInterpolatedAudioPos();
-        const lead = audioMode === "flac" ? btSyncLeadMs / 1000 : 0;
+        const lead = btSyncLeadMs / 1000;
         const target = Math.max(0, pos + effectiveAutoOffset + lead);
         sendJs(
-          `window.__bhavinSync && window.__bhavinSync(${target.toFixed(3)},${playing ? "true" : "false"},${audioMode === "yt" ? "true" : "false"});`,
+          `window.__bhavinSync && window.__bhavinSync(${target.toFixed(3)},${playing ? "true" : "false"});`,
         );
       } catch {
         // ignore
@@ -467,42 +582,61 @@ export default function BhavinVideoModal({
   }, [
     visible,
     selectedVideo,
+    audioMode,
     computeInterpolatedAudioPos,
     effectiveAutoOffset,
-    audioMode,
     btSyncLeadMs,
     sendJs,
   ]);
 
+  // Keep HTML stable for the whole track so video switching & landscape rotation NEVER tear down WebView!
+  const initialVideoId = videos[0]?.id ?? "";
   const html = useMemo(() => {
-    if (!selectedVideo?.id) return "";
-    return buildYouTubePlayerHtml(selectedVideo.id, videoMaxQuality);
-  }, [selectedVideo?.id, videoMaxQuality]);
+    if (!initialVideoId) return "";
+    return buildYouTubePlayerHtml(initialVideoId, videoMaxQuality);
+  }, [initialVideoId, videoMaxQuality]);
 
   const handleWebMessage = useCallback(
     (ev: BhavinWebViewMessageEvent) => {
       try {
         const msg = JSON.parse(ev.nativeEvent.data) as {
           type?: string;
+          cur?: number;
           drift?: number;
           quality?: string;
           code?: number;
         };
         if (msg.type === "tick") {
+          if (typeof msg.cur === "number" && msg.cur > 0) {
+            ytCurRef.current = msg.cur;
+          }
           if (typeof msg.drift === "number") setDriftMs(msg.drift);
           if (typeof msg.quality === "string" && msg.quality) {
             setActiveQuality(msg.quality.toUpperCase());
           }
         } else if (msg.type === "ready") {
-          forceResyncNow();
+          if (audioModeRef.current === "yt") {
+            sendJs("window.__bhavinYtFree && window.__bhavinYtFree(true);");
+          } else {
+            forceResyncNow();
+          }
         } else if (msg.type === "error") {
-          setSelectedIdx((idx) => (idx + 1 < videos.length ? idx + 1 : idx));
+          const nextIdx = selectedIdx + 1;
+          if (nextIdx < videos.length) {
+            handleSelectVideoVersion(nextIdx);
+          }
         }
       } catch {
         // ignore
       }
     },
-    [videos.length, forceResyncNow],
+    [
+      videos.length,
+      selectedIdx,
+      forceResyncNow,
+      handleSelectVideoVersion,
+      sendJs,
+    ],
   );
 
   const toggleOrientation = useCallback(() => {
@@ -516,6 +650,8 @@ export default function BhavinVideoModal({
       );
     }
   }, [isLandscape]);
+
+  const effectivePlaying = audioMode === "yt" ? ytFreePlaying : isPlaying;
 
   return (
     <Modal
@@ -534,7 +670,7 @@ export default function BhavinVideoModal({
           paddingBottom: isLandscape ? 0 : insets.bottom,
         }}
       >
-        {/* Video Viewport */}
+        {/* Video Viewport — same mounted BhavinWebView across portrait & landscape! */}
         <View
           style={
             isLandscape
@@ -606,7 +742,7 @@ export default function BhavinVideoModal({
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                backgroundColor: showHud ? "rgba(0,0,0,0.58)" : "transparent",
+                backgroundColor: showHud ? "rgba(0,0,0,0.62)" : "transparent",
               }}
             >
               {showHud ? (
@@ -624,6 +760,31 @@ export default function BhavinVideoModal({
                     {track?.title ?? "Music Video"}
                   </Text>
                   <View style={{ flexDirection: "row", gap: 8 }}>
+                    {videos.length > 1 && (
+                      <Pressable
+                        onPress={() =>
+                          handleSelectVideoVersion(
+                            (selectedIdx + 1) % videos.length,
+                          )
+                        }
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          backgroundColor: "#374151",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#fff",
+                            fontWeight: "700",
+                            fontSize: 11,
+                          }}
+                        >
+                          Video {selectedIdx + 1}/{videos.length}
+                        </Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={() => setStretchMode((v) => !v)}
                       style={{
@@ -644,9 +805,7 @@ export default function BhavinVideoModal({
                       </Text>
                     </Pressable>
                     <Pressable
-                      onPress={() =>
-                        setAudioMode((m) => (m === "flac" ? "yt" : "flac"))
-                      }
+                      onPress={handleToggleAudioMode}
                       style={{
                         paddingHorizontal: 10,
                         paddingVertical: 6,
@@ -679,7 +838,7 @@ export default function BhavinVideoModal({
                       <RefreshCw size={15} color="#fff" />
                     </Pressable>
                     <Pressable
-                      onPress={togglePlayPause}
+                      onPress={handleTogglePlayback}
                       style={{
                         width: 32,
                         height: 32,
@@ -689,7 +848,7 @@ export default function BhavinVideoModal({
                         justifyContent: "center",
                       }}
                     >
-                      {isPlaying ? (
+                      {effectivePlaying ? (
                         <Pause size={15} color="#fff" />
                       ) : (
                         <Play size={15} color="#fff" />
@@ -730,7 +889,7 @@ export default function BhavinVideoModal({
           )}
         </View>
 
-        {/* Portrait controls & video picker */}
+        {/* Portrait controls & video version switcher */}
         {!isLandscape && (
           <ScrollView
             style={{ flex: 1, backgroundColor: "#0e1015" }}
@@ -780,7 +939,7 @@ export default function BhavinVideoModal({
               </Pressable>
             </View>
 
-            {/* Playback + Stretch + Audio Mode + Acoustic Lock Status */}
+            {/* Playback + Audio Switch + Stretch + Re-Sync */}
             <View
               style={{
                 flexDirection: "row",
@@ -790,7 +949,7 @@ export default function BhavinVideoModal({
               }}
             >
               <Pressable
-                onPress={togglePlayPause}
+                onPress={handleTogglePlayback}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -801,20 +960,18 @@ export default function BhavinVideoModal({
                   backgroundColor: "#fff",
                 }}
               >
-                {isPlaying ? (
+                {effectivePlaying ? (
                   <Pause size={15} color="#000" />
                 ) : (
                   <Play size={15} color="#000" />
                 )}
                 <Text style={{ color: "#000", fontWeight: "700", fontSize: 13 }}>
-                  {isPlaying ? "Pause" : "Play"}
+                  {effectivePlaying ? "Pause" : "Play"}
                 </Text>
               </Pressable>
 
               <Pressable
-                onPress={() =>
-                  setAudioMode((m) => (m === "flac" ? "yt" : "flac"))
-                }
+                onPress={handleToggleAudioMode}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -828,7 +985,7 @@ export default function BhavinVideoModal({
               >
                 <Volume2 size={14} color="#000" />
                 <Text style={{ color: "#000", fontWeight: "700", fontSize: 12 }}>
-                  {audioMode === "flac" ? "Audio: Hi-Res" : "Audio: YT"}
+                  {audioMode === "flac" ? "Audio: Hi-Res FLAC" : "Audio: YT Direct"}
                 </Text>
               </Pressable>
 
@@ -850,7 +1007,7 @@ export default function BhavinVideoModal({
                     fontSize: 12,
                   }}
                 >
-                  {stretchMode ? "Stretch Fill: ON" : "Stretch Fill: OFF"}
+                  {stretchMode ? "Stretch: ON" : "Stretch: Fit"}
                 </Text>
               </Pressable>
 
@@ -879,39 +1036,42 @@ export default function BhavinVideoModal({
                 backgroundColor: "#161922",
                 borderRadius: 12,
                 padding: 12,
-                gap: 8,
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
               }}
             >
-              <View
+              <Text
                 style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
+                  color: "#d1d5db",
+                  fontSize: 12,
+                  fontWeight: "700",
+                  flex: 1,
                 }}
               >
-                <Text
-                  style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
-                >
-                  {syncAnalyzing
-                    ? "Computing ±20ms Acoustic Waveform Sync..."
+                {audioMode === "yt"
+                  ? "Direct YouTube Audio Active (Zero Drift)"
+                  : syncAnalyzing
+                    ? "Computing ±20ms Acoustic Waveform Lock..."
                     : acousticOffset != null
                       ? `Acoustic Lock (${Math.round(acousticConf * 100)}% match)`
-                      : "Sync Offset (Pinch to zoom · Rotate for Fullscreen)"}
-                </Text>
-                  <Text
-                    style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
-                  >
-                    {activeQuality ? activeQuality : "MAX HD"}
-                    {driftMs != null && Math.abs(driftMs) <= 100
-                      ? " · 100% LOCKED"
-                      : acousticOffset != null
-                        ? " · AUTO LOCKED"
-                        : ""}
-                  </Text>
-              </View>
+                      : "Auto-Sync Active · Pinch to Zoom"}
+              </Text>
+              <Text
+                style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
+              >
+                {activeQuality || "MAX HD"}
+                {audioMode === "yt"
+                  ? " · DIRECT"
+                  : driftMs != null && Math.abs(driftMs) <= 100
+                    ? " · 100% LOCKED"
+                    : acousticOffset != null
+                      ? " · LOCKED"
+                      : ""}
+              </Text>
             </View>
 
-            {/* Video Switcher */}
+            {/* Switch Video Version */}
             {videos.length > 1 && (
               <View style={{ gap: 8 }}>
                 <Text
@@ -922,17 +1082,14 @@ export default function BhavinVideoModal({
                     textTransform: "uppercase",
                   }}
                 >
-                  Switch Video Version
+                  Switch Video Version ({videos.length})
                 </Text>
                 {videos.slice(0, 5).map((v, idx) => {
                   const active = idx === selectedIdx;
                   return (
                     <Pressable
                       key={v.id}
-                      onPress={() => {
-                        setSelectedIdx(idx);
-                        setAcousticOffset(null);
-                      }}
+                      onPress={() => handleSelectVideoVersion(idx)}
                       style={{
                         padding: 12,
                         borderRadius: 10,
@@ -955,13 +1112,7 @@ export default function BhavinVideoModal({
                         numberOfLines={1}
                         style={{ color: "#9ca3af", fontSize: 11, marginTop: 2 }}
                       >
-                        {[
-                          v.channel,
-                          v.duration ? String(v.duration) : null,
-                          v.auto_offset
-                            ? `Intro skip ${v.auto_offset.toFixed(1)}s`
-                            : null,
-                        ]
+                        {[v.channel, v.duration ? String(v.duration) : null]
                           .filter(Boolean)
                           .join(" · ")}
                       </Text>

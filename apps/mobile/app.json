@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bhavin",
     "slug": "bhavin-music",
-    "version": "1.6.0",
+    "version": "2.0.0",
     "orientation": "default",
     "icon": "./assets/images/splash-icon-dark.png",
     "scheme": ["bhavin-music", "lat.bhavin.music", "wavio"],

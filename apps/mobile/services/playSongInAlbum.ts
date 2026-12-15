@@ -63,6 +63,13 @@ export async function playAlbumFromSong(
 }
 
 export async function playSongInAlbum(song: Child): Promise<boolean> {
+  // Instant lowest-latency playback for Music Assistant search tracks:
+  // skip blocking getAlbum round-trip so playback begins immediately on tap.
+  if (song.id?.startsWith("ma_")) {
+    const track = childToTrack(song);
+    if (refuseHiddenPick(track)) return true;
+    return playTracks([track], 0);
+  }
   if (await playAlbumFromSong(song.id, song.albumId)) return true;
   const track = childToTrack(song);
   if (refuseHiddenPick(track)) return true;
