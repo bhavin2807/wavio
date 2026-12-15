@@ -16,7 +16,8 @@ export const BHAVIN_SERVER_PRESETS: BhavinServerPreset[] = [
   {
     id: "ma-hub",
     label: "MA Hub",
-    subtitle: "Spotify · Tidal · Qobuz · Apple · Deezer · 92 Radios · Audiobooks",
+    subtitle:
+      "Spotify · Tidal · Qobuz · Apple · Deezer · 92 Radios · Audiobooks",
     url: BHAVIN_MA_SUBSONIC_URL,
     type: "opensubsonic",
     plainPasswordAuth: true,

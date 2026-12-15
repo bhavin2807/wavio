@@ -280,7 +280,15 @@ export default function BhavinVideoModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, track?.id, track?.title, track?.artist, track?.album, track?.duration, videos.length]);
+  }, [
+    visible,
+    track?.id,
+    track?.title,
+    track?.artist,
+    track?.album,
+    track?.duration,
+    videos.length,
+  ]);
 
   // Continuous 250ms PLL sync loop locked to Wavio's active player clock
   useEffect(() => {
@@ -307,23 +315,26 @@ export default function BhavinVideoModal({
     return buildYouTubePlayerHtml(selectedVideo.id);
   }, [selectedVideo?.id]);
 
-  const handleWebMessage = useCallback((ev: BhavinWebViewMessageEvent) => {
-    try {
-      const msg = JSON.parse(ev.nativeEvent.data) as {
-        type?: string;
-        drift?: number;
-        code?: number;
-      };
-      if (msg.type === "tick" && typeof msg.drift === "number") {
-        setDriftMs(msg.drift);
-      } else if (msg.type === "error") {
-        // Auto-advance to next video candidate if YouTube blocks embed
-        setSelectedIdx((idx) => (idx + 1 < videos.length ? idx + 1 : idx));
+  const handleWebMessage = useCallback(
+    (ev: BhavinWebViewMessageEvent) => {
+      try {
+        const msg = JSON.parse(ev.nativeEvent.data) as {
+          type?: string;
+          drift?: number;
+          code?: number;
+        };
+        if (msg.type === "tick" && typeof msg.drift === "number") {
+          setDriftMs(msg.drift);
+        } else if (msg.type === "error") {
+          // Auto-advance to next video candidate if YouTube blocks embed
+          setSelectedIdx((idx) => (idx + 1 < videos.length ? idx + 1 : idx));
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
-  }, [videos.length]);
+    },
+    [videos.length],
+  );
 
   const toggleOrientation = useCallback(() => {
     if (isLandscape) {
@@ -358,7 +369,12 @@ export default function BhavinVideoModal({
         <View
           style={
             isLandscape
-              ? { flex: 1, width: "100%", height: "100%", backgroundColor: "#000" }
+              ? {
+                  flex: 1,
+                  width: "100%",
+                  height: "100%",
+                  backgroundColor: "#000",
+                }
               : {
                   width: "100%",
                   aspectRatio: 16 / 9,
@@ -653,8 +669,10 @@ export default function BhavinVideoModal({
                 >
                   Video Sync Offset (Pinch video to zoom · Rotate for Fullscreen)
                 </Text>
-                <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}>
-                  {`${(autoOffset + manualOffset) >= 0 ? "+" : ""}${(autoOffset + manualOffset).toFixed(1)}s`}
+                <Text
+                  style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
+                >
+                  {`${autoOffset + manualOffset >= 0 ? "+" : ""}${(autoOffset + manualOffset).toFixed(1)}s`}
                 </Text>
               </View>
               <View style={{ flexDirection: "row", gap: 8 }}>

@@ -75,7 +75,14 @@ export default function BhavinHubModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, tab, track?.title, track?.artist, track?.album, track?.duration]);
+  }, [
+    visible,
+    tab,
+    track?.title,
+    track?.artist,
+    track?.album,
+    track?.duration,
+  ]);
 
   const sendIr = async (script: BhavinIrScript, label: string, repeat = 1) => {
     setIrBusy(true);
@@ -420,7 +427,9 @@ export default function BhavinHubModal({
                   }}
                 >
                   <Volume1 size={18} color="#fff" />
-                  <Text style={{ color: "#fff", fontWeight: "700" }}>Vol -</Text>
+                  <Text style={{ color: "#fff", fontWeight: "700" }}>
+                    Vol -
+                  </Text>
                 </Pressable>
                 <Pressable
                   disabled={irBusy}
@@ -454,7 +463,9 @@ export default function BhavinHubModal({
                   }}
                 >
                   <Volume2 size={18} color="#fff" />
-                  <Text style={{ color: "#fff", fontWeight: "700" }}>Vol +</Text>
+                  <Text style={{ color: "#fff", fontWeight: "700" }}>
+                    Vol +
+                  </Text>
                 </Pressable>
               </View>
 
