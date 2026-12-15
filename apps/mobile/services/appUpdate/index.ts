@@ -1,13 +1,9 @@
-import * as Application from "expo-application";
-import { pickApkAsset } from "@/services/appUpdate/arch";
 import { downloadApk } from "@/services/appUpdate/download";
-import { fetchLatestRelease } from "@/services/appUpdate/github";
 import { installApk } from "@/services/appUpdate/install";
 import type {
   DownloadProgressHandler,
   GithubUpdate,
 } from "@/services/appUpdate/types";
-import { isNewer } from "@/services/appUpdate/version";
 
 export {
   isGithubRateLimited,
@@ -26,17 +22,8 @@ export type { GithubUpdate } from "@/services/appUpdate/types";
 // null) so the UI can offer the browser fallback (releasesPageUrl) instead of
 // silently doing nothing.
 export async function checkForGithubUpdate(): Promise<GithubUpdate | null> {
-  const release = await fetchLatestRelease();
-  if (!release) return null;
-
-  const current = Application.nativeApplicationVersion;
-  if (!isNewer(release.tag_name, current)) return null;
-
-  return {
-    version: release.tag_name.replace(/^v/, ""),
-    release,
-    asset: pickApkAsset(release.assets),
-  };
+  // Custom Bhavin build: skip upstream Joel-Mercier/wavio update prompts.
+  return null;
 }
 
 // Downloads the update's APK and launches the system installer. Progress is

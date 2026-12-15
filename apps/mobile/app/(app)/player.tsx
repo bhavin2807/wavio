@@ -12,6 +12,8 @@ import Mic2 from "lucide-react-native/icons/mic-vocal";
 import RadioIcon from "lucide-react-native/icons/radio";
 import SkipBack from "lucide-react-native/icons/skip-back";
 import SkipForward from "lucide-react-native/icons/skip-forward";
+import Sparkles from "lucide-react-native/icons/sparkles";
+import Tv from "lucide-react-native/icons/tv";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native";
@@ -27,6 +29,8 @@ import { Uniwind } from "uniwind";
 import AnimatedHeart from "@/components/AnimatedHeart";
 import AudiobookChaptersSheet from "@/components/audiobooks/AudiobookChaptersSheet";
 import AudiobookFavoriteToggle from "@/components/audiobooks/AudiobookFavoriteToggle";
+import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
+import BhavinVideoModal from "@/components/bhavin/BhavinVideoModal";
 import FadeOut from "@/components/FadeOut";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
 import ImageWithFallback from "@/components/ImageWithFallback";
@@ -260,6 +264,8 @@ export default function PlayerScreen() {
       repeatMode !== "off" ||
       (currentIndex != null && currentIndex > 0));
   const [coverArea, setCoverArea] = useState({ width: 0, height: 0 });
+  const [showBhavinVideo, setShowBhavinVideo] = useState(false);
+  const [showBhavinHub, setShowBhavinHub] = useState(false);
   const coverSize = Math.max(
     0,
     Math.min(coverArea.width - 48, coverArea.height),
@@ -1060,6 +1066,24 @@ export default function PlayerScreen() {
                   </FadeOut>
                 )}
                 <FadeOut
+                  testID="player-bhavin-video-button"
+                  hitSlop={ICON_HIT_SLOP}
+                  onPress={() => setShowBhavinVideo(true)}
+                  disabled={!isOnline || !playingTrack}
+                  accessibilityLabel="Music Video"
+                >
+                  <Tv size={24} color={emerald500} />
+                </FadeOut>
+                <FadeOut
+                  testID="player-bhavin-hub-button"
+                  hitSlop={ICON_HIT_SLOP}
+                  onPress={() => setShowBhavinHub(true)}
+                  disabled={!isOnline}
+                  accessibilityLabel="Bhavin MA Hub & IR Remote"
+                >
+                  <Sparkles size={24} color="white" />
+                </FadeOut>
+                <FadeOut
                   testID="player-queue-button"
                   hitSlop={ICON_HIT_SLOP}
                   onPress={() => router.replace("/queue")}
@@ -1072,6 +1096,17 @@ export default function PlayerScreen() {
         </VStack>
       </VStack>
       <AudiobookChaptersSheet sheetRef={chaptersSheetRef} />
+      <BhavinVideoModal
+        visible={showBhavinVideo}
+        track={playingTrack ?? null}
+        isPlaying={isPlaying}
+        onClose={() => setShowBhavinVideo(false)}
+      />
+      <BhavinHubModal
+        visible={showBhavinHub}
+        track={playingTrack ?? null}
+        onClose={() => setShowBhavinHub(false)}
+      />
       <PlayerSheets
         actionsSheetRef={actionsSheetRef}
         speedSheetRef={speedSheetRef}

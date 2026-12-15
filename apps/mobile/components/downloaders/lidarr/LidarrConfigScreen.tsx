@@ -26,6 +26,7 @@ import { Input, InputField } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Text } from "@/components/ui/text";
 import { VStack } from "@/components/ui/vstack";
+import { BHAVIN_INTEGRATION_DEFAULTS } from "@/config/bhavinServers";
 import { useCanStartScan } from "@/hooks/useCanStartScan";
 import { useSettingsToast } from "@/hooks/useSettingsToast";
 import { testConnection } from "@/services/lidarr/auth";
@@ -105,7 +106,7 @@ export default function LidarrConfigScreen() {
 
   const form = useForm({
     defaultValues: {
-      serverUrl: storedServerUrl,
+      serverUrl: storedServerUrl || BHAVIN_INTEGRATION_DEFAULTS.lidarr,
       apiKey: storedApiKey,
     },
     validators: { onChange: lidarrConfigSchema },

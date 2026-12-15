@@ -78,6 +78,11 @@ import {
 } from "@/components/ui/toast";
 import { VStack } from "@/components/ui/vstack";
 import {
+  BHAVIN_MA_SUBSONIC_URL,
+  BHAVIN_SERVER_PRESETS,
+  type BhavinServerPreset,
+} from "@/config/bhavinServers";
+import {
   hostnameFromUrl,
   isSslTrustAvailable,
   trustCertificate,
@@ -239,21 +244,23 @@ export default function LoginScreen() {
             u.username === params.username &&
             !!u.password,
         )
-      : false,
+      : true,
   );
 
   const form = useForm({
     defaultValues: {
       username: params.username ?? "",
       password: "",
-      url: preselectedServer?.url ?? "https://",
-      type: (preselectedServer?.type ?? "navidrome") as ServerType,
+      url: preselectedServer?.url ?? BHAVIN_MA_SUBSONIC_URL,
+      type: (preselectedServer?.type ?? "opensubsonic") as ServerType,
       paths: (preselectedServer?.paths ?? []) as string[],
       libraryPath: preselectedServer?.libraryPath ?? "",
       mtlsAlias: preselectedServer?.mtlsAlias ?? "",
       fallbackUrl: preselectedServer?.fallbackUrl ?? "",
       headers: headerRecordToRows(preselectedServer?.headers),
-      plainPasswordAuth: !!preselectedServer?.plainPasswordAuth,
+      plainPasswordAuth: preselectedServer
+        ? !!preselectedServer.plainPasswordAuth
+        : true,
       authMethod: (preselectedServer?.oidc
         ? "oidc"
         : savedSignInMethod(
@@ -658,6 +665,15 @@ export default function LoginScreen() {
     }
   };
 
+  const applyBhavinPreset = (preset: BhavinServerPreset) => {
+    form.setFieldValue("type", preset.type);
+    form.setFieldValue("url", preset.url);
+    form.setFieldValue("plainPasswordAuth", preset.plainPasswordAuth);
+    form.setFieldValue("authMethod", "password");
+    setApiKeyHelpUrl(null);
+    setTimeout(() => usernameRef.current?.focus(), 150);
+  };
+
   const handleDemoModePress = () => {
     form.setFieldValue("url", "https://demo.navidrome.org");
     form.setFieldValue("username", "demo");
@@ -719,9 +735,27 @@ export default function LoginScreen() {
           <Center className="mb-4 ">
             <Logo width={64} height={64} />
           </Center>
-          <Heading size="2xl" className="text-white font-bold mb-6">
-            {t("auth.login.title")}
+          <Heading size="2xl" className="text-white font-bold mb-4">
+            Bhavin Music
           </Heading>
+          <VStack className="mb-4 gap-y-2">
+            <Text className="text-primary-100 text-xs font-semibold uppercase tracking-wider">
+              Quick Connect Presets
+            </Text>
+            <HStack className="gap-x-2 flex-wrap gap-y-2">
+              {BHAVIN_SERVER_PRESETS.map((preset) => (
+                <FadeOutScaleDown
+                  key={preset.id}
+                  onPress={() => applyBhavinPreset(preset)}
+                  className="bg-primary-600 border border-emerald-500/50 rounded-full px-3 py-1.5"
+                >
+                  <Text className="text-white text-xs font-bold">
+                    {preset.label}
+                  </Text>
+                </FadeOutScaleDown>
+              ))}
+            </HStack>
+          </VStack>
           {servers && servers.length > 0 && (
             <Box>
               <Select onValueChange={handleServerChange}>

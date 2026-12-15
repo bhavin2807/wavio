@@ -6,16 +6,8 @@ import { reportError } from "@/services/errorReporting";
 // iOS looks the version up via the iTunes API (needs ios.infoPlist.AppStoreID).
 
 export async function isStoreUpdateAvailable(): Promise<boolean> {
-  try {
-    const result = await InAppUpdates.checkForUpdate();
-    return result.updateAvailable;
-  } catch (error) {
-    reportError(error, {
-      area: "api",
-      endpoint: "inAppUpdates.checkForUpdate",
-    });
-    return false;
-  }
+  // Custom side-loaded Bhavin build: never prompt Play Store Wavio updates.
+  return false;
 }
 
 // Launches the native update flow: Play's in-app-update overlay on Android, or

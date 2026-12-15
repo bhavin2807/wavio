@@ -27,6 +27,7 @@ import { Input, InputField } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Text } from "@/components/ui/text";
 import { VStack } from "@/components/ui/vstack";
+import { BHAVIN_INTEGRATION_DEFAULTS } from "@/config/bhavinServers";
 import { useSoulSyncStatus } from "@/hooks/soulsync/useSoulSyncStatus";
 import { useSettingsToast } from "@/hooks/useSettingsToast";
 import { testConnection } from "@/services/soulsync/auth";
@@ -102,7 +103,7 @@ export default function SoulSyncConfigScreen() {
 
   const form = useForm({
     defaultValues: {
-      serverUrl: storedServerUrl,
+      serverUrl: storedServerUrl || BHAVIN_INTEGRATION_DEFAULTS.soulsync,
       apiKey: storedApiKey,
     },
     validators: { onChange: soulSyncConfigSchema },

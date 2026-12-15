@@ -28,6 +28,7 @@ import { Pressable } from "@/components/ui/pressable";
 import { Spinner } from "@/components/ui/spinner";
 import { Text } from "@/components/ui/text";
 import { VStack } from "@/components/ui/vstack";
+import { BHAVIN_INTEGRATION_DEFAULTS } from "@/config/bhavinServers";
 import { useSettingsToast } from "@/hooks/useSettingsToast";
 import { endAudiobookPlayback } from "@/services/audiobookPlayback";
 import {
@@ -78,7 +79,7 @@ export default function AudiobookshelfSettingsScreen() {
 
   const form = useForm({
     defaultValues: {
-      serverUrl: storedServerUrl,
+      serverUrl: storedServerUrl || BHAVIN_INTEGRATION_DEFAULTS.audiobookshelf,
       username: storedUsername,
       password: "",
     },

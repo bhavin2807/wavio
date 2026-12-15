@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "Wavio",
-    "slug": "wavio",
+    "name": "Bhavin",
+    "slug": "bhavin-music",
     "version": "1.5.0",
     "orientation": "default",
     "icon": "./assets/images/splash-icon-dark.png",
-    "scheme": ["wavio", "com.jmercier.wavio"],
+    "scheme": ["bhavin-music", "lat.bhavin.music", "wavio"],
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#000000",
     "ios": {
-      "bundleIdentifier": "com.jmercier.wavio",
+      "bundleIdentifier": "lat.bhavin.music",
       "supportsTablet": true,
       "requireFullScreen": true,
       "infoPlist": {
@@ -28,7 +28,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
-      "package": "com.jmercier.wavio",
+      "package": "lat.bhavin.music",
       "permissions": [
         "android.permission.WAKE_LOCK",
         "android.permission.CHANGE_WIFI_MULTICAST_STATE"

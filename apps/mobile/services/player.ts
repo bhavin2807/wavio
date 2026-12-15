@@ -7,6 +7,7 @@ import {
 } from "expo-audio";
 import { File } from "expo-file-system";
 import { Platform } from "react-native";
+import { isBhavinMaSubsonicUrl } from "@/config/bhavinServers";
 import { queryClient } from "@/config/queryClient";
 import { setStarred } from "@/hooks/backend/useMediaAnnotation";
 import { isRemoteArtwork } from "@/services/artworkMirror";
@@ -790,6 +791,7 @@ function predictTranscodedStream(track: QueueTrack): boolean {
   if (!mustStreamOverOffline(track.id) && cachedTrackUri(track.id) != null)
     return false;
   if (hasTranscodeRetried(track.id)) return true;
+  if (isBhavinMaSubsonicUrl(useAuthBase.getState().url)) return true;
   return trackTranscodeInfo(track).active;
 }
 
