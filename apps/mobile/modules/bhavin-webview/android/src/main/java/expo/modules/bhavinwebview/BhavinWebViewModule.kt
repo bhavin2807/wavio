@@ -39,10 +39,91 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
   private var lastNavAction: String? = null
   var baseUrl: String = "https://ma.bhavin.lat/"
   var pinchZoomEnabled: Boolean = false
+  var defaultStretch: Boolean = false
 
   private var zoomScale = 1.0f
   private var transX = 0f
   private var transY = 0f
+
+  private fun computeStretchScale(): Float {
+    val w = width.toFloat()
+    val h = height.toFloat()
+    if (w <= 0f || h <= 0f) return 1.28f
+    val viewAspect = w / h
+    val videoAspect = 16f / 9f
+    return if (viewAspect > videoAspect) {
+      (viewAspect / videoAspect).coerceIn(1.05f, 1.85f)
+    } else {
+      (videoAspect / viewAspect).coerceIn(1.05f, 1.85f)
+    }
+  }
+
+  fun applyModalCutoutAndImmersive(enabled: Boolean) {
+    post {
+      try {
+        val root = rootView ?: return@post
+        val lp = root.layoutParams as? WindowManager.LayoutParams
+        if (lp != null) {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            lp.layoutInDisplayCutoutMode = if (enabled) {
+              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+          } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lp.layoutInDisplayCutoutMode = if (enabled) {
+              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
+              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+          }
+          val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+          wm?.updateViewLayout(root, lp)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          val controller = root.windowInsetsController
+          if (enabled) {
+            controller?.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+            controller?.systemBarsBehavior =
+              WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+          } else {
+            controller?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+          }
+        }
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  fun setStretchMode(enabled: Boolean) {
+    defaultStretch = enabled
+    zoomScale = if (enabled) computeStretchScale() else 1.0f
+    transX = 0f
+    transY = 0f
+    applyZoom()
+    if (pinchZoomEnabled) {
+      applyModalCutoutAndImmersive(enabled)
+    }
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (pinchZoomEnabled && defaultStretch) {
+      applyModalCutoutAndImmersive(true)
+    }
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (defaultStretch && w > 0 && h > 0) {
+      post {
+        zoomScale = computeStretchScale()
+        transX = 0f
+        transY = 0f
+        applyZoom()
+      }
+    }
+  }
 
   private val scaleDetector = ScaleGestureDetector(
     context,
@@ -62,7 +143,8 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
     object : GestureDetector.SimpleOnGestureListener() {
       override fun onDoubleTap(e: MotionEvent): Boolean {
         if (!pinchZoomEnabled) return false
-        zoomScale = if (zoomScale > 1.15f) 1.0f else 1.38f
+        val stretched = computeStretchScale()
+        zoomScale = if (zoomScale > 1.08f) 1.0f else stretched
         transX = 0f
         transY = 0f
         applyZoom()
@@ -194,7 +276,7 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
     if (html.isNullOrBlank() || html == currentHtml) return
     currentHtml = html
     currentUrl = null
-    zoomScale = 1.0f
+    zoomScale = if (defaultStretch) computeStretchScale() else 1.0f
     transX = 0f
     transY = 0f
     applyZoom()
@@ -245,7 +327,15 @@ class BhavinWebViewModule : Module() {
       val activity = appContext.currentActivity ?: return@Function
       activity.runOnUiThread {
         val win = activity.window ?: return@runOnUiThread
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          val lp = win.attributes
+          lp.layoutInDisplayCutoutMode = if (enabled) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+          } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+          }
+          win.attributes = lp
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
           val lp = win.attributes
           lp.layoutInDisplayCutoutMode = if (enabled) {
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -303,6 +393,10 @@ class BhavinWebViewModule : Module() {
 
       Prop("pinchZoomEnabled") { view: BhavinNativeWebView, enabled: Boolean ->
         view.pinchZoomEnabled = enabled
+      }
+
+      Prop("defaultStretch") { view: BhavinNativeWebView, enabled: Boolean ->
+        view.setStretchMode(enabled)
       }
     }
   }

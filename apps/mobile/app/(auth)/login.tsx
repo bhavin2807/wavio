@@ -116,6 +116,7 @@ import {
 } from "@/services/oidc/flow";
 import { OidcSignInError, type OidcTokens } from "@/services/oidc/signIn";
 import { syncSslClientCertificates, syncSslProxy } from "@/services/sslTrust";
+import { runBhavinAutoBootstrap } from "@/services/bhavinBootstrap";
 import useAuth, { type AuthMethod, loginSchema } from "@/stores/auth";
 import { flagLocalRescanOnEntry } from "@/stores/localLibrary";
 import { useOidcBase } from "@/stores/oidc";
@@ -503,6 +504,8 @@ export default function LoginScreen() {
           // server is saved; without it, streaming over a self-signed fallback
           // fails silently under AVPlayer.
           await syncSslProxy();
+          // Auto-connect AudioMuse-AI, Lidarr & Bhavin integrations right after 1 login
+          void runBhavinAutoBootstrap(true);
         }
         toast.show({
           placement: "top",

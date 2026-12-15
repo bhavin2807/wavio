@@ -43,6 +43,8 @@ export function childToTrack(child: Child) {
     // worst on lossless sources.
     size: child.size,
     samplingRate: child.samplingRate,
+    bitDepth: child.bitDepth,
+    comment: child.comment,
     starred: child.starred,
     userRating: child.userRating,
     artistId: child.artistId,
@@ -75,6 +77,8 @@ export function trackToChild(track: QueueTrack): Child {
     bitRate: track.bitRate,
     size: track.size,
     samplingRate: track.samplingRate,
+    bitDepth: track.bitDepth,
+    comment: track.comment,
     starred: track.starred,
     userRating: track.userRating,
     artistId: track.artistId,

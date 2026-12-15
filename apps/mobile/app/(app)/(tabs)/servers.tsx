@@ -1,21 +1,32 @@
 import { type Href, useRouter } from "expo-router";
+import AudioLines from "lucide-react-native/icons/audio-lines";
+import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import Play from "lucide-react-native/icons/play";
 import RadioIcon from "lucide-react-native/icons/radio";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import Search from "lucide-react-native/icons/search";
 import Server from "lucide-react-native/icons/server";
-import { useCallback, useMemo, useState } from "react";
+import Settings2 from "lucide-react-native/icons/settings-2";
+import Sparkles from "lucide-react-native/icons/sparkles";
+import Tv from "lucide-react-native/icons/tv";
+import WandSparkles from "lucide-react-native/icons/wand-sparkles";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
+  type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BhavinBrowserModal from "@/components/bhavin/BhavinBrowserModal";
 import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
+import ProviderBadge from "@/components/bhavin/ProviderBadge";
 import { TAB_BAR_CONTENT_HEIGHT } from "@/components/FloatingPlayer";
 import {
   BHAVIN_ALL_SERVICES,
@@ -26,7 +37,26 @@ import {
   type BhavinVpsId,
 } from "@/config/bhavinAllServers";
 import { usePlayingTrack } from "@/hooks/player";
+import {
+  type BhavinAiAnalytics,
+  type BhavinAiMix,
+  fetchBhavinAiPlaylists,
+  generateBhavinAiPromptMix,
+} from "@/services/bhavinAi";
+import {
+  type BhavinBootstrapSummary,
+  runBhavinAutoBootstrap,
+} from "@/services/bhavinBootstrap";
+import { playTracks } from "@/services/player";
+import useAudiobookshelf from "@/stores/audiobookshelf";
+import useAudioMuse from "@/stores/audioMuse";
+import useAuth from "@/stores/auth";
+import useBhavinSettings from "@/stores/bhavinSettings";
+import useLidarr from "@/stores/lidarr";
+import useSoulSync from "@/stores/soulsync";
+import { childToTrack } from "@/utils/childToTrack";
 
+type HubTab = "ai" | "servers" | "controls";
 type FilterValue = "all" | BhavinServiceCategory | BhavinVpsId;
 
 const FILTER_CHIPS: { id: FilterValue; label: string }[] = [
@@ -42,11 +72,65 @@ const FILTER_CHIPS: { id: FilterValue; label: string }[] = [
   { id: "vps3", label: "VPS 3 · Kalpana" },
 ];
 
-export default function AllServersTabScreen() {
+const QUICK_AI_PROMPTS = [
+  "90s Bollywood Romance",
+  "Gujarati Garba Energy",
+  "Late Night Arijit & Sufi",
+  "Morning Bhakti & Gita",
+];
+
+const BT_LEAD_OPTIONS = [0, 100, 180, 250];
+
+/** Focus-aware card wrapper so Android TV D-Pad highlights cleanly alongside mobile touch. */
+function FocusCard({
+  onPress,
+  style,
+  children,
+}: {
+  onPress?: () => void;
+  style?: ViewStyle;
+  children: ReactNode;
+}) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      onPress={onPress}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={[
+        {
+          backgroundColor: "#161922",
+          borderRadius: 14,
+          padding: 14,
+          borderWidth: focused ? 2 : 1,
+          borderColor: focused ? "#10b981" : "#232836",
+        },
+        style,
+      ]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+export default function BhavinSuperHubScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const playingTrack = usePlayingTrack();
 
+  const [hubTab, setHubTab] = useState<HubTab>("ai");
+
+  // AI Analytics & Personalized Mixes state
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [analytics, setAnalytics] = useState<BhavinAiAnalytics | null>(null);
+  const [mixes, setMixes] = useState<BhavinAiMix[]>([]);
+  const [expandedMixId, setExpandedMixId] = useState<string | null>(null);
+  const [promptInput, setPromptInput] = useState("");
+  const [promptLoading, setPromptLoading] = useState(false);
+  const [promptStatus, setPromptStatus] = useState<string | null>(null);
+
+  // All 3 Servers state
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterValue>("all");
   const [activeService, setActiveService] = useState<BhavinServiceEntry | null>(
@@ -55,6 +139,100 @@ export default function AllServersTabScreen() {
   const [showIrModal, setShowIrModal] = useState(false);
   const [checking, setChecking] = useState(false);
   const [statusMap, setStatusMap] = useState<Record<string, "up" | "down">>({});
+
+  // Control Center / Integrations state
+  const authUsername = useAuth((s) => s.username);
+  const audioMuseConnected = useAudioMuse((s) => s.isConnected);
+  const lidarrConnected = useLidarr((s) => s.isConnected);
+  const absConnected = useAudiobookshelf((s) => s.isConnected);
+  const soulSyncConnected = useSoulSync((s) => s.isConnected);
+
+  const audioOutputMode = useBhavinSettings((s) => s.audioOutputMode);
+  const setAudioOutputMode = useBhavinSettings((s) => s.setAudioOutputMode);
+  const videoMaxQuality = useBhavinSettings((s) => s.videoMaxQuality);
+  const setVideoMaxQuality = useBhavinSettings((s) => s.setVideoMaxQuality);
+  const videoStretchDefault = useBhavinSettings((s) => s.videoStretchDefault);
+  const setVideoStretchDefault = useBhavinSettings(
+    (s) => s.setVideoStretchDefault,
+  );
+  const videoAutoAcousticSync = useBhavinSettings(
+    (s) => s.videoAutoAcousticSync,
+  );
+  const setVideoAutoAcousticSync = useBhavinSettings(
+    (s) => s.setVideoAutoAcousticSync,
+  );
+  const btSyncLeadMs = useBhavinSettings((s) => s.btSyncLeadMs);
+  const setBtSyncLeadMs = useBhavinSettings((s) => s.setBtSyncLeadMs);
+
+  const [bootstrapping, setBootstrapping] = useState(false);
+  const [bootstrapResult, setBootstrapResult] =
+    useState<BhavinBootstrapSummary | null>(null);
+
+  const loadAiPlaylists = useCallback(async () => {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const data = await fetchBhavinAiPlaylists();
+      if (data) {
+        setAnalytics(data.analytics);
+        setMixes(data.mixes ?? []);
+      } else {
+        setAiError("Sign in to ma.bhavin.lat to unlock AI Taste Analytics.");
+      }
+    } catch {
+      setAiError("Could not reach AI playlist engine on ma.bhavin.lat.");
+    } finally {
+      setAiLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAiPlaylists();
+  }, [loadAiPlaylists]);
+
+  const handlePlayMix = useCallback((mix: BhavinAiMix, startIndex = 0) => {
+    if (!mix.tracks?.length) return;
+    const queueTracks = mix.tracks.map(childToTrack);
+    playTracks(queueTracks, startIndex, {
+      source: { type: "mix", name: mix.title },
+    });
+  }, []);
+
+  const handleCreatePromptMix = useCallback(
+    async (rawPrompt?: string) => {
+      const text = (rawPrompt ?? promptInput).trim();
+      if (!text || promptLoading) return;
+      setPromptLoading(true);
+      setPromptStatus(`Building "${text}" in Hi-Res...`);
+      try {
+        const mix = await generateBhavinAiPromptMix(text);
+        if (mix && mix.tracks?.length > 0) {
+          setMixes((prev) => [mix, ...prev.filter((m) => m.id !== mix.id)]);
+          setPromptStatus(`Playing ${mix.tracks.length} Hi-Res tracks!`);
+          setPromptInput("");
+          handlePlayMix(mix, 0);
+        } else {
+          setPromptStatus("No tracks matched — try another mood or artist.");
+        }
+      } catch {
+        setPromptStatus("AI generator failed — please try again.");
+      } finally {
+        setPromptLoading(false);
+      }
+    },
+    [promptInput, promptLoading, handlePlayMix],
+  );
+
+  const handleAutoBootstrap = useCallback(async () => {
+    if (bootstrapping) return;
+    setBootstrapping(true);
+    try {
+      const res = await runBhavinAutoBootstrap(true);
+      setBootstrapResult(res);
+    } finally {
+      setBootstrapping(false);
+    }
+  }, [bootstrapping]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -102,6 +280,8 @@ export default function AllServersTabScreen() {
     setChecking(false);
   }, [checking, filtered]);
 
+  const bottomPad = insets.bottom + TAB_BAR_CONTENT_HEIGHT + 96;
+
   return (
     <View
       style={{
@@ -110,7 +290,7 @@ export default function AllServersTabScreen() {
         paddingTop: insets.top,
       }}
     >
-      {/* Header */}
+      {/* Top Header + 3-Tab Switcher */}
       <View
         style={{
           paddingHorizontal: 16,
@@ -127,162 +307,1110 @@ export default function AllServersTabScreen() {
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Server size={22} color="#10b981" />
+            <Sparkles size={22} color="#10b981" />
             <View>
               <Text style={{ color: "#fff", fontSize: 20, fontWeight: "800" }}>
-                All 3 Servers
+                Bhavin Hub
               </Text>
-              <Text style={{ color: "#9ca3af", fontSize: 12 }}>
-                Media · bhavin-2 · Kalpana ({BHAVIN_ALL_SERVICES.length} apps)
+              <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                AI Taste · 3 VPS ({BHAVIN_ALL_SERVICES.length} apps) · 32-bit
+                Hi-Res · Mobile & TV
               </Text>
             </View>
           </View>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Pressable
-              onPress={() => setShowIrModal(true)}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-                paddingHorizontal: 11,
-                paddingVertical: 7,
-                borderRadius: 999,
-                backgroundColor: "#12352c",
-                borderWidth: 1,
-                borderColor: "#10b981",
-              }}
-            >
-              <RadioIcon size={14} color="#10b981" />
-              <Text
-                style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
-              >
-                Amp IR
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void checkAllStatus()}
-              disabled={checking}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-                paddingHorizontal: 11,
-                paddingVertical: 7,
-                borderRadius: 999,
-                backgroundColor: "#1a1f2b",
-              }}
-            >
-              {checking ? (
-                <ActivityIndicator size="small" color="#10b981" />
-              ) : (
-                <RefreshCw size={14} color="#e5e7eb" />
-              )}
-              <Text
-                style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "600" }}
-              >
-                Ping
-              </Text>
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={() => setShowIrModal(true)}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+              paddingHorizontal: 11,
+              paddingVertical: 7,
+              borderRadius: 999,
+              backgroundColor: "#12352c",
+              borderWidth: 1,
+              borderColor: "#10b981",
+            }}
+          >
+            <RadioIcon size={14} color="#10b981" />
+            <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}>
+              Amp IR
+            </Text>
+          </Pressable>
         </View>
 
-        {/* Search Input */}
+        {/* Segmented Super-Hub Tabs */}
         <View
           style={{
             flexDirection: "row",
-            alignItems: "center",
             backgroundColor: "#161922",
             borderRadius: 12,
-            paddingHorizontal: 12,
+            padding: 4,
+            gap: 4,
             borderWidth: 1,
-            borderColor: "#242938",
+            borderColor: "#232836",
           }}
         >
-          <Search size={16} color="#9ca3af" />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search apps, movies, AI, Immich, Home Assistant..."
-            placeholderTextColor="#6b7280"
-            style={{
-              flex: 1,
-              color: "#fff",
-              fontSize: 14,
-              paddingVertical: 10,
-              paddingHorizontal: 8,
-            }}
-          />
-        </View>
-
-        {/* Category / VPS Chips */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
-        >
-          {FILTER_CHIPS.map((chip) => {
-            const active = filter === chip.id;
+          {(
+            [
+              { id: "ai", label: "AI For You", Icon: Sparkles },
+              {
+                id: "servers",
+                label: `3 Servers (${BHAVIN_ALL_SERVICES.length})`,
+                Icon: Server,
+              },
+              { id: "controls", label: "Controls", Icon: Settings2 },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = hubTab === id;
             return (
               <Pressable
-                key={chip.id}
-                onPress={() => setFilter(chip.id)}
+                key={id}
+                onPress={() => setHubTab(id)}
                 style={{
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                  backgroundColor: active ? "#10b981" : "#181c26",
+                  flex: 1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingVertical: 9,
+                  borderRadius: 9,
+                  backgroundColor: active ? "#10b981" : "transparent",
                 }}
               >
+                <Icon size={14} color={active ? "#000" : "#9ca3af"} />
                 <Text
+                  numberOfLines={1}
                   style={{
-                    color: active ? "#000" : "#d1d5db",
+                    color: active ? "#000" : "#e5e7eb",
                     fontSize: 12,
-                    fontWeight: "700",
+                    fontWeight: "800",
                   }}
                 >
-                  {chip.label}
+                  {label}
                 </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       </View>
 
-      {/* Service Cards List */}
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingBottom: insets.bottom + TAB_BAR_CONTENT_HEIGHT + 90,
-          gap: 10,
-        }}
-      >
-        {filtered.map((svc) => {
-          const st = statusMap[svc.id];
-          return (
-            <Pressable
-              key={svc.id}
-              onPress={() => setActiveService(svc)}
+      {/* ==================== TAB 1: AI ANALYTICS & PERSONALIZED PLAYLISTS ==================== */}
+      {hubTab === "ai" && (
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: bottomPad,
+            gap: 14,
+          }}
+        >
+          {/* Taste DNA Analytics Card */}
+          <View
+            style={{
+              backgroundColor: "#141a24",
+              borderRadius: 16,
+              padding: 16,
+              borderWidth: 1,
+              borderColor: "#1f3530",
+              gap: 12,
+            }}
+          >
+            <View
               style={{
-                backgroundColor: "#161922",
-                borderRadius: 14,
-                padding: 14,
-                borderWidth: 1,
-                borderColor: "#232836",
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 12,
+                justifyContent: "space-between",
               }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{
+                    color: "#10b981",
+                    fontSize: 11,
+                    fontWeight: "800",
+                    letterSpacing: 0.8,
+                    textTransform: "uppercase",
+                  }}
+                >
+                  AI Taste DNA · {analytics?.username ?? authUsername ?? "You"}
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 17, fontWeight: "800" }}
+                >
+                  {analytics?.personality ??
+                    "Analysing your listening profile..."}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void loadAiPlaylists()}
+                disabled={aiLoading}
+                style={{
+                  padding: 8,
+                  borderRadius: 999,
+                  backgroundColor: "#1d2433",
+                }}
+              >
+                {aiLoading ? (
+                  <ActivityIndicator size="small" color="#10b981" />
+                ) : (
+                  <RefreshCw size={15} color="#e5e7eb" />
+                )}
+              </Pressable>
+            </View>
+
+            {analytics && (
+              <>
+                {/* Key Stats Row */}
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {[
+                    {
+                      label: "Plays",
+                      value: String(analytics.totalPlayed),
+                    },
+                    {
+                      label: "Favorites",
+                      value: String(analytics.favoritesCount),
+                    },
+                    {
+                      label: "Hi-Res FLAC",
+                      value: `${analytics.hiresPercent}%`,
+                    },
+                  ].map((st) => (
+                    <View
+                      key={st.label}
+                      style={{
+                        flex: 1,
+                        backgroundColor: "#0e1219",
+                        borderRadius: 10,
+                        paddingVertical: 10,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#10b981",
+                          fontSize: 18,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {st.value}
+                      </Text>
+                      <Text
+                        style={{
+                          color: "#9ca3af",
+                          fontSize: 11,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {st.label}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Top Artists % Bars */}
+                {analytics.topArtists?.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text
+                      style={{
+                        color: "#9ca3af",
+                        fontSize: 11,
+                        fontWeight: "700",
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      Top Artists Match
+                    </Text>
+                    {analytics.topArtists.slice(0, 5).map((art) => (
+                      <View key={art.name} style={{ gap: 3 }}>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: "#f3f4f6",
+                              fontSize: 12,
+                              fontWeight: "600",
+                              flex: 1,
+                            }}
+                          >
+                            {art.name}
+                          </Text>
+                          <Text
+                            style={{
+                              color: "#10b981",
+                              fontSize: 12,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {art.pct}%
+                          </Text>
+                        </View>
+                        <View
+                          style={{
+                            height: 6,
+                            borderRadius: 3,
+                            backgroundColor: "#1f2735",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: `${Math.min(100, Math.max(8, art.pct))}%`,
+                              height: "100%",
+                              borderRadius: 3,
+                              backgroundColor: "#10b981",
+                            }}
+                          />
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {/* Top Genres */}
+                {analytics.topGenres?.length > 0 && (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      gap: 6,
+                    }}
+                  >
+                    {analytics.topGenres.slice(0, 8).map((g) => (
+                      <View
+                        key={g}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: "#1b2432",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#d1d5db",
+                            fontSize: 11,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {g}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </>
+            )}
+
+            {aiError && (
+              <Text style={{ color: "#f87171", fontSize: 12 }}>{aiError}</Text>
+            )}
+          </View>
+
+          {/* Custom AI Prompt Playlist Builder */}
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 14,
+              borderWidth: 1,
+              borderColor: "#242938",
+              gap: 10,
+            }}
+          >
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <WandSparkles size={16} color="#10b981" />
+              <Text style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}>
+                AI Mood & Prompt Playlist Generator
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <TextInput
+                value={promptInput}
+                onChangeText={setPromptInput}
+                onSubmitEditing={() => void handleCreatePromptMix()}
+                placeholder="e.g. Rainy drive Arijit, Gujarati Garba, 90s Kumar Sanu..."
+                placeholderTextColor="#6b7280"
+                style={{
+                  flex: 1,
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  fontSize: 13,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+              <Pressable
+                onPress={() => void handleCreatePromptMix()}
+                disabled={promptLoading || !promptInput.trim()}
+                style={{
+                  backgroundColor: "#10b981",
+                  borderRadius: 10,
+                  paddingHorizontal: 14,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  opacity: promptLoading || !promptInput.trim() ? 0.55 : 1,
+                }}
+              >
+                {promptLoading ? (
+                  <ActivityIndicator size="small" color="#000" />
+                ) : (
+                  <Text
+                    style={{ color: "#000", fontWeight: "800", fontSize: 12 }}
+                  >
+                    Play
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {QUICK_AI_PROMPTS.map((chip) => (
+                <Pressable
+                  key={chip}
+                  onPress={() => void handleCreatePromptMix(chip)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: "#1f2534",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#d1d5db",
+                      fontSize: 11,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {chip}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            {promptStatus && (
+              <Text
+                style={{ color: "#10b981", fontSize: 11, fontWeight: "600" }}
+              >
+                {promptStatus}
+              </Text>
+            )}
+          </View>
+
+          {/* Personalized AI Mixes */}
+          <Text
+            style={{
+              color: "#9ca3af",
+              fontSize: 12,
+              fontWeight: "800",
+              textTransform: "uppercase",
+              letterSpacing: 0.6,
+            }}
+          >
+            Made For Your Taste ({mixes.length} Hi-Res Mixes)
+          </Text>
+
+          {aiLoading && mixes.length === 0 ? (
+            <View style={{ paddingVertical: 30, alignItems: "center", gap: 8 }}>
+              <ActivityIndicator size="large" color="#10b981" />
+              <Text style={{ color: "#9ca3af", fontSize: 13 }}>
+                Curating personalized Hi-Res Bollywood & Gujarati mixes...
+              </Text>
+            </View>
+          ) : (
+            mixes.map((mix) => {
+              const expanded = expandedMixId === mix.id;
+              return (
+                <FocusCard
+                  key={mix.id}
+                  onPress={() =>
+                    setExpandedMixId(expanded ? null : mix.id)
+                  }
+                  style={{ gap: 10 }}
+                >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 6,
+                        alignSelf: "stretch",
+                        borderRadius: 4,
+                        backgroundColor: mix.accent || "#10b981",
+                      }}
+                    />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: "#fff",
+                          fontSize: 15,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {mix.title}
+                      </Text>
+                      <Text
+                        numberOfLines={2}
+                        style={{ color: "#9ca3af", fontSize: 12 }}
+                      >
+                        {mix.subtitle}
+                      </Text>
+                      <Text
+                        style={{
+                          color: "#10b981",
+                          fontSize: 11,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {mix.tracks.length} Hi-Res tracks · Tap to{" "}
+                        {expanded ? "collapse" : "preview"}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        handlePlayMix(mix, 0);
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        paddingHorizontal: 13,
+                        paddingVertical: 9,
+                        borderRadius: 999,
+                        backgroundColor: mix.accent || "#10b981",
+                      }}
+                    >
+                      <Play size={14} color="#000" fill="#000" />
+                      <Text
+                        style={{
+                          color: "#000",
+                          fontWeight: "800",
+                          fontSize: 12,
+                        }}
+                      >
+                        Play
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {expanded && (
+                    <View
+                      style={{
+                        borderTopWidth: 1,
+                        borderTopColor: "#232836",
+                        paddingTop: 8,
+                        gap: 8,
+                      }}
+                    >
+                      {mix.tracks.slice(0, 12).map((tr, idx) => (
+                        <Pressable
+                          key={`${mix.id}-${tr.id}-${idx}`}
+                          onPress={() => handlePlayMix(mix, idx)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            paddingVertical: 3,
+                          }}
+                        >
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{
+                                color: "#f3f4f6",
+                                fontSize: 13,
+                                fontWeight: "600",
+                              }}
+                            >
+                              {idx + 1}. {tr.title}
+                            </Text>
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                              }}
+                            >
+                              <ProviderBadge item={tr} />
+                              <Text
+                                numberOfLines={1}
+                                style={{
+                                  color: "#9ca3af",
+                                  fontSize: 11,
+                                  flex: 1,
+                                }}
+                              >
+                                {tr.artist}
+                              </Text>
+                            </View>
+                          </View>
+                          <Play size={14} color="#10b981" />
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+                </FocusCard>
+              );
+            })
+          )}
+        </ScrollView>
+      )}
+
+      {/* ==================== TAB 2: ALL 3 SERVERS (54 LIVE APPS) ==================== */}
+      {hubTab === "servers" && (
+        <View style={{ flex: 1 }}>
+          <View style={{ paddingHorizontal: 16, paddingBottom: 10, gap: 10 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
             >
               <View
                 style={{
-                  width: 6,
-                  alignSelf: "stretch",
-                  borderRadius: 4,
-                  backgroundColor: svc.accent,
+                  flex: 1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  backgroundColor: "#161922",
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  borderWidth: 1,
+                  borderColor: "#242938",
                 }}
-              />
-              <View style={{ flex: 1, gap: 3 }}>
+              >
+                <Search size={16} color="#9ca3af" />
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Search apps, movies, AI, Immich, Home Assistant..."
+                  placeholderTextColor="#6b7280"
+                  style={{
+                    flex: 1,
+                    color: "#fff",
+                    fontSize: 14,
+                    paddingVertical: 9,
+                    paddingHorizontal: 8,
+                  }}
+                />
+              </View>
+              <Pressable
+                onPress={() => void checkAllStatus()}
+                disabled={checking}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: "#1a1f2b",
+                }}
+              >
+                {checking ? (
+                  <ActivityIndicator size="small" color="#10b981" />
+                ) : (
+                  <RefreshCw size={14} color="#e5e7eb" />
+                )}
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "700" }}
+                >
+                  Ping
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+            >
+              {FILTER_CHIPS.map((chip) => {
+                const active = filter === chip.id;
+                return (
+                  <Pressable
+                    key={chip.id}
+                    onPress={() => setFilter(chip.id)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: active ? "#10b981" : "#181c26",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#000" : "#d1d5db",
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {chip.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              paddingHorizontal: 16,
+              paddingBottom: bottomPad,
+              gap: 10,
+            }}
+          >
+            {filtered.map((svc) => {
+              const st = statusMap[svc.id];
+              return (
+                <FocusCard
+                  key={svc.id}
+                  onPress={() => setActiveService(svc)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 12,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 6,
+                      alignSelf: "stretch",
+                      borderRadius: 4,
+                      backgroundColor: svc.accent,
+                    }}
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: "#fff",
+                          fontSize: 15,
+                          fontWeight: "700",
+                          flexShrink: 1,
+                        }}
+                      >
+                        {svc.name}
+                      </Text>
+                      {st && (
+                        <View
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: 4,
+                            backgroundColor:
+                              st === "up" ? "#22c55e" : "#f59e0b",
+                          }}
+                        />
+                      )}
+                    </View>
+                    <Text
+                      numberOfLines={2}
+                      style={{ color: "#9ca3af", fontSize: 12 }}
+                    >
+                      {svc.subtitle}
+                    </Text>
+                    <Text
+                      style={{
+                        color: "#6b7280",
+                        fontSize: 11,
+                        fontWeight: "600",
+                        marginTop: 2,
+                      }}
+                    >
+                      {BHAVIN_VPS_INFO[svc.vps].label} ·{" "}
+                      {BHAVIN_CATEGORY_LABELS[svc.category]}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end", gap: 6 }}>
+                    <ExternalLink size={16} color="#9ca3af" />
+                    {svc.nativeRoute && (
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          router.push(svc.nativeRoute as Href);
+                        }}
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                          backgroundColor: "#12352c",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#10b981",
+                            fontSize: 10,
+                            fontWeight: "700",
+                          }}
+                        >
+                          Native
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </FocusCard>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* ==================== TAB 3: UNIFIED CONTROL CENTER (INTEGRATIONS + AUDIO/VIDEO) ==================== */}
+      {hubTab === "controls" && (
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: bottomPad,
+            gap: 14,
+          }}
+        >
+          {/* 1-Tap Auto-Connect All Integrations */}
+          <View
+            style={{
+              backgroundColor: "#122620",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1,
+              borderColor: "#10b981",
+              gap: 10,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Zero-Config Server Auto-Connect
+                </Text>
+                <Text style={{ color: "#a7f3d0", fontSize: 12 }}>
+                  Auto-wires AudioMuse-AI, Lidarr, Audiobookshelf & SoulSync
+                  from your single ma.bhavin.lat login.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void handleAutoBootstrap()}
+                disabled={bootstrapping}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 999,
+                  backgroundColor: "#10b981",
+                }}
+              >
+                {bootstrapping ? (
+                  <ActivityIndicator size="small" color="#000" />
+                ) : (
+                  <Text
+                    style={{ color: "#000", fontWeight: "800", fontSize: 12 }}
+                  >
+                    Sync Now
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+            {bootstrapResult && (
+              <Text
+                style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "600" }}
+              >
+                {bootstrapResult.connected.length > 0
+                  ? `Connected: ${bootstrapResult.connected.join(", ")}`
+                  : "All available integrations checked"}
+                {bootstrapResult.ready.length > 0
+                  ? ` · Pre-filled (login only): ${bootstrapResult.ready.join(", ")}`
+                  : ""}
+              </Text>
+            )}
+          </View>
+
+          {/* Hi-Res 32-bit/192kHz Audio Engine */}
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1,
+              borderColor: "#242938",
+              gap: 12,
+            }}
+          >
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <AudioLines size={18} color="#10b981" />
+              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                Audiophile Hi-Res Engine (32-bit / 192 kHz)
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {(
+                [
+                  {
+                    id: "pcm_32_192",
+                    title: "32-bit / 192 kHz",
+                    sub: "Float PCM · Max Hi-Res",
+                  },
+                  {
+                    id: "hires_flac",
+                    title: "24-bit / 192 kHz",
+                    sub: "Native Lossless FLAC",
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = audioOutputMode === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setAudioOutputMode(opt.id)}
+                    style={{
+                      flex: 1,
+                      padding: 12,
+                      borderRadius: 12,
+                      backgroundColor: active ? "#12352c" : "#0e1015",
+                      borderWidth: 1.5,
+                      borderColor: active ? "#10b981" : "#262c3c",
+                      gap: 2,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#10b981" : "#fff",
+                        fontSize: 13,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {opt.title}
+                    </Text>
+                    <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                      {opt.sub}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Video Quality, Stretch-Ignore-Notch & 100% Acoustic Sync */}
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1,
+              borderColor: "#242938",
+              gap: 14,
+            }}
+          >
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <Tv size={18} color="#10b981" />
+              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                Video & 100% Acoustic Sync Defaults
+              </Text>
+            </View>
+
+            {[
+              {
+                label: "Default Max Video Quality (4K / 1080p)",
+                desc: "Always request highest YouTube resolution on launch",
+                value: videoMaxQuality,
+                onChange: setVideoMaxQuality,
+              },
+              {
+                label: "Stretch Video & Ignore Camera Hole/Notch",
+                desc: "Edge-to-edge full display fill by default (double-tap toggles)",
+                value: videoStretchDefault,
+                onChange: setVideoStretchDefault,
+              },
+              {
+                label: "100% Acoustic Waveform Sync (±20ms FFT)",
+                desc: "Matches MA FLAC audio to YouTube video waveform automatically",
+                value: videoAutoAcousticSync,
+                onChange: setVideoAutoAcousticSync,
+              },
+            ].map((row) => (
+              <View
+                key={row.label}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 13, fontWeight: "700" }}
+                  >
+                    {row.label}
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                    {row.desc}
+                  </Text>
+                </View>
+                <Switch
+                  value={row.value}
+                  onValueChange={row.onChange}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={row.value ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+            ))}
+
+            {/* Bluetooth / DAC Latency Compensation */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#fff", fontSize: 13, fontWeight: "700" }}>
+                Bluetooth / DAC Output Latency Lead ({btSyncLeadMs} ms)
+              </Text>
+              <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                Use 0 ms for wired/USB DAC, 180 ms for Bluetooth headphones.
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8, marginTop: 2 }}>
+                {BT_LEAD_OPTIONS.map((ms) => {
+                  const active = btSyncLeadMs === ms;
+                  return (
+                    <Pressable
+                      key={ms}
+                      onPress={() => setBtSyncLeadMs(ms)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        alignItems: "center",
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {ms}ms
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+
+          {/* All Pre-Wired Integrations */}
+          <View style={{ gap: 8 }}>
+            <Text
+              style={{
+                color: "#9ca3af",
+                fontSize: 12,
+                fontWeight: "800",
+                textTransform: "uppercase",
+                letterSpacing: 0.6,
+              }}
+            >
+              Built-in Integrations (Pre-Configured URLs)
+            </Text>
+
+            {(
+              [
+                {
+                  name: "AudioMuse-AI (Sonic & Mood AI)",
+                  sub: "audiomuse.bhavin.lat · Auto-connected",
+                  connected: audioMuseConnected,
+                  route: "/(app)/(tabs)/(home)/integrations/audiomuse",
+                },
+                {
+                  name: "Lidarr (FLAC Auto-Downloader)",
+                  sub: "lidarr.bhavin.lat · Auto-wired for admin",
+                  connected: lidarrConnected,
+                  route: "/(app)/(tabs)/(home)/downloaders/lidarr",
+                },
+                {
+                  name: "Audiobookshelf (Gita & Audiobooks)",
+                  sub: "audiobookshelf.bhavin.lat · Login only",
+                  connected: absConnected,
+                  route: "/(app)/(tabs)/(home)/integrations/audiobookshelf",
+                },
+                {
+                  name: "SoulSync (Music Discovery & Sync)",
+                  sub: "soulsync.bhavin.lat · Pre-filled URL",
+                  connected: soulSyncConnected,
+                  route: "/(app)/(tabs)/(home)/downloaders/soulsync",
+                },
+                {
+                  name: "Last.fm Scrobbling & Stats",
+                  sub: "Track play history & personalized taste",
+                  connected: false,
+                  route: "/(app)/(tabs)/(home)/integrations/lastfm",
+                },
+                {
+                  name: "ListenBrainz Stats & Playlists",
+                  sub: "Open-source listening analytics",
+                  connected: false,
+                  route: "/(app)/(tabs)/(home)/integrations/listenbrainz",
+                },
+                {
+                  name: "All App Settings (EQ, Offline, Android Auto, Lyrics)",
+                  sub: "Full Bhavin & Wavio settings menu",
+                  connected: true,
+                  route: "/(app)/(tabs)/(home)/settings",
+                },
+              ] as const
+            ).map((item) => (
+              <FocusCard
+                key={item.name}
+                onPress={() => router.push(item.route as Href)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 14, fontWeight: "700" }}
+                  >
+                    {item.name}
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                    {item.sub}
+                  </Text>
+                </View>
                 <View
                   style={{
                     flexDirection: "row",
@@ -290,85 +1418,47 @@ export default function AllServersTabScreen() {
                     gap: 6,
                   }}
                 >
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: "#fff",
-                      fontSize: 15,
-                      fontWeight: "700",
-                      flexShrink: 1,
-                    }}
-                  >
-                    {svc.name}
-                  </Text>
-                  {st && (
+                  {item.connected ? (
                     <View
                       style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        backgroundColor: st === "up" ? "#22c55e" : "#f59e0b",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: "#12352c",
                       }}
-                    />
-                  )}
-                </View>
-                <Text
-                  numberOfLines={2}
-                  style={{ color: "#9ca3af", fontSize: 12 }}
-                >
-                  {svc.subtitle}
-                </Text>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                    marginTop: 2,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#6b7280",
-                      fontSize: 11,
-                      fontWeight: "600",
-                    }}
-                  >
-                    {BHAVIN_VPS_INFO[svc.vps].label} ·{" "}
-                    {BHAVIN_CATEGORY_LABELS[svc.category]}
-                  </Text>
-                </View>
-              </View>
-              <View style={{ alignItems: "flex-end", gap: 6 }}>
-                <ExternalLink size={16} color="#9ca3af" />
-                {svc.nativeRoute && (
-                  <Pressable
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      router.push(svc.nativeRoute as Href);
-                    }}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 6,
-                      backgroundColor: "#12352c",
-                    }}
-                  >
+                    >
+                      <Check size={11} color="#10b981" />
+                      <Text
+                        style={{
+                          color: "#10b981",
+                          fontSize: 10,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Ready
+                      </Text>
+                    </View>
+                  ) : (
                     <Text
                       style={{
-                        color: "#10b981",
-                        fontSize: 10,
+                        color: "#9ca3af",
+                        fontSize: 11,
                         fontWeight: "700",
                       }}
                     >
-                      Native
+                      Setup
                     </Text>
-                  </Pressable>
-                )}
-              </View>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+                  )}
+                  <ChevronRight size={16} color="#9ca3af" />
+                </View>
+              </FocusCard>
+            ))}
+          </View>
+        </ScrollView>
+      )}
 
       <BhavinBrowserModal
         service={activeService}

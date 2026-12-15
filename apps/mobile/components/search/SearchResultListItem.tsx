@@ -7,6 +7,7 @@ import User from "lucide-react-native/icons/user";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Uniwind } from "uniwind";
+import ProviderBadge from "@/components/bhavin/ProviderBadge";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
 import { useTrackActions } from "@/components/tracks/TrackActionsProvider";
 import { Box } from "@/components/ui/box";
@@ -146,10 +147,11 @@ export default function SearchResultListItem({
             >
               {searchResult.title || searchResult.name}
             </Heading>
-            <HStack className="items-center">
+            <HStack className="items-center flex-wrap">
+              <ProviderBadge item={searchResult} />
               <Text className="text-primary-100">{type.label}</Text>
               {searchResult.artist && (
-                <Text className="text-primary-100">
+                <Text className="text-primary-100" numberOfLines={1}>
                   {` ⦁ ${searchResult.artist}`}
                 </Text>
               )}

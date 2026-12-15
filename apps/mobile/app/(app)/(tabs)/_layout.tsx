@@ -162,7 +162,7 @@ export default function TabLayout() {
         <Tabs.Screen
           name="servers"
           options={{
-            title: "Servers",
+            title: "Hub",
             tabBarIcon: ({ color }) => <Server color={color} size={24} />,
           }}
         />

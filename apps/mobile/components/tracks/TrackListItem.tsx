@@ -29,6 +29,7 @@ import Animated, {
 import { scheduleOnRN } from "react-native-worklets";
 import { Uniwind } from "uniwind";
 import AnimatedHeart from "@/components/AnimatedHeart";
+import ProviderBadge from "@/components/bhavin/ProviderBadge";
 import DownloadedBadge from "@/components/DownloadedBadge";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
 import ImageWithFallback from "@/components/ImageWithFallback";
@@ -367,7 +368,8 @@ function TrackListItem({
                 </Text>
               </Box>
             )}
-            <Text numberOfLines={1} className="text-md text-primary-100">
+            <ProviderBadge item={track} />
+            <Text numberOfLines={1} className="text-md text-primary-100 flex-1">
               {track.artist || t("app.shared.unknownArtist")}
             </Text>
           </HStack>

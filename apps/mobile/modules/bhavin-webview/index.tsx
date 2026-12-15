@@ -15,6 +15,7 @@ export type BhavinWebViewProps = ViewProps & {
   jsCommand?: string;
   navAction?: string;
   pinchZoomEnabled?: boolean;
+  defaultStretch?: boolean;
   onMessage?: (event: BhavinWebViewMessageEvent) => void;
 };
 

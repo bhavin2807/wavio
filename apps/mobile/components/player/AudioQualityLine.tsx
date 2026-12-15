@@ -20,6 +20,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { Uniwind } from "uniwind";
+import ProviderBadge from "@/components/bhavin/ProviderBadge";
 import { Box } from "@/components/ui/box";
 import { HStack } from "@/components/ui/hstack";
 import { MaskedView } from "@/components/ui/masked-view";
@@ -28,6 +29,7 @@ import { useCapabilities } from "@/hooks/useCapabilities";
 import { useConnectionType } from "@/hooks/useIsOnline";
 import useLoadedSource from "@/services/playback/loadedSource";
 import useApp from "@/stores/app";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import useOffline from "@/stores/offline";
 import type { QueueTrack } from "@/stores/queue";
 import useTrackCache from "@/stores/trackCache";
@@ -204,6 +206,7 @@ export default function AudioQualityLine({
     track ? (s.entries[track.id] ?? null) : null,
   );
 
+  const audioOutputMode = useBhavinSettings((s) => s.audioOutputMode);
   const loaded = useLoadedSource((s) => s.loaded);
   const { label, transcode } = playingQuality({
     track,
@@ -227,13 +230,13 @@ export default function AudioQualityLine({
   }
 
   return (
-    <HStack className="items-center gap-x-2">
+    <HStack className="items-center gap-x-1.5 flex-wrap">
+      {track && <ProviderBadge item={track} />}
       <Text className={LINE_CLASS} numberOfLines={1}>
-        {label}
+        {audioOutputMode === "pcm_32_192" && track?.id?.startsWith("ma_")
+          ? "32-bit · 192 kHz Hi-Res"
+          : label}
       </Text>
-      {/* Only claim ORIGINAL when something backed the claim: a predicted-raw
-          stream, or an on-disk copy whose format/bitrate could be checked
-          against the source. */}
       {isRemote && transcode.comparable && (
         <Text className="text-white/60 text-[10px] border border-white/25 rounded-full px-1.5 py-0.5 uppercase tracking-wide">
           {t("app.player.original")}

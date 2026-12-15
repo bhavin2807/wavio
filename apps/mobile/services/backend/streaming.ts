@@ -1,3 +1,4 @@
+import { isBhavinMaSubsonicUrl } from "@/config/bhavinServers";
 import { resolveServerBase } from "@/modules/ssl-trust";
 import {
   filesAreOnDeviceType,
@@ -25,6 +26,7 @@ import { subsonicAuthQuery } from "@/services/openSubsonic/auth";
 import type { Child } from "@/services/openSubsonic/types";
 import { type StreamFormat, useAppBase } from "@/stores/app";
 import { useAuthBase } from "@/stores/auth";
+import { useBhavinSettingsBase } from "@/stores/bhavinSettings";
 import type { QueueTrack } from "@/stores/queue";
 import { getTranscodeInfo, type TranscodeInfo } from "@/utils/audioQuality";
 import { normalizeServerUrl } from "@/utils/serverUrl";
@@ -124,8 +126,14 @@ export const streamUrl = (
     opts?.timeOffset && opts.timeOffset > 0
       ? `&timeOffset=${Math.floor(opts.timeOffset)}`
       : "";
+  const hiresParam =
+    isBhavinMaSubsonicUrl(url) &&
+    !params &&
+    useBhavinSettingsBase.getState().audioOutputMode === "pcm_32_192"
+      ? "&hires=32_192"
+      : "";
   return resolveServerBase(
-    `${url}/rest/stream?id=${encodeURIComponent(id)}&${subsonicAuthQuery()}&v=${navidromeSubsonicApiVersion}&c=${navidromeClient}&f=json${params}${timeOffset}`,
+    `${url}/rest/stream?id=${encodeURIComponent(id)}&${subsonicAuthQuery()}&v=${navidromeSubsonicApiVersion}&c=${navidromeClient}&f=json${params}${timeOffset}${hiresParam}`,
   );
 };
 

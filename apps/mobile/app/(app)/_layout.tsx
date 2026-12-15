@@ -35,6 +35,7 @@ import { initAudiobookSync } from "@/services/audiobookPlayback";
 import { initAudiobookDownloads } from "@/services/audiobooks/downloads";
 import { refreshJellyfinAudiobookLibraries } from "@/services/audiobooks/jellyfin";
 import { isIndexBackedType } from "@/services/backend/serverTraits";
+import { runBhavinAutoBootstrap } from "@/services/bhavinBootstrap";
 import { initGpodderSync, stopGpodderSync } from "@/services/gpodderSync/sync";
 import { initJukeboxOnLaunch } from "@/services/jukebox";
 import {
@@ -372,6 +373,11 @@ export default function AppLayout() {
     // Confirm the active server is reachable (covers cold start and server
     // switch); NetInfo's optimistic default would otherwise leave us "online".
     void probeServer();
+
+    // Auto-wire AudioMuse-AI & Lidarr integrations right after hydration
+    setTimeout(() => {
+      void runBhavinAutoBootstrap();
+    }, 600);
   }, [isAuthenticated]);
 
   // Persist the play queue to the server, and the in-flight track and podcast

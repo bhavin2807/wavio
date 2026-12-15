@@ -10,17 +10,20 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /**
- * The default renderers, with FFmpeg's ALAC decoder ranked ahead of MediaCodec.
- *
- * The bundled FFmpeg is built with the ALAC decoder only, so the renderer added
- * here claims ALAC and reports every other format unsupported: AAC, MP3, FLAC,
- * Opus and the rest still go to MediaCodec exactly as before. Ranking it first
- * matters because some vendors (Qualcomm's c2.qti.alac) advertise an ALAC codec
- * that fails at runtime. If the native library can't load, the renderer rejects
- * ALAC too and playback falls back to the platform's own behaviour.
+ * The default renderers, with FFmpeg's ALAC decoder ranked ahead of MediaCodec
+ * AND Hi-Res 32-bit Float / 192 kHz PCM output enabled on DefaultAudioSink.
  */
 @UnstableApi
 class AlacRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+  override fun buildAudioSink(
+    context: Context,
+    enableFloatOutput: Boolean,
+    enableAudioTrackPlaybackParams: Boolean
+  ): AudioSink? {
+    // Enable 32-bit float PCM output for lossless Hi-Res (up to 32-bit/192 kHz) and USB DACs
+    return super.buildAudioSink(context, true, enableAudioTrackPlaybackParams)
+  }
+
   override fun buildAudioRenderers(
     context: Context,
     extensionRendererMode: Int,
