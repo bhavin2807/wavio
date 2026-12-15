@@ -172,6 +172,7 @@ export interface Child {
   mediaType?: string;
   channelCount?: number;
   samplingRate?: number;
+  bitDepth?: number;
   played?: Date;
   genres?: { name: string }[];
   replayGain?: {
