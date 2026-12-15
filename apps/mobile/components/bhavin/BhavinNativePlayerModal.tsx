@@ -144,7 +144,7 @@ export default function BhavinNativePlayerModal({
     }
     setImmersiveFullscreen(true);
     void ScreenOrientation.lockAsync(
-      ScreenOrientation.OrientationLock.SENSOR_LANDSCAPE,
+      ScreenOrientation.OrientationLock.LANDSCAPE,
     ).catch(() => {});
     return () => {
       setImmersiveFullscreen(false);
