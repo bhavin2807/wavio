@@ -1,5 +1,6 @@
 import Bookmark from "lucide-react-native/icons/bookmark";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
+import Clock from "lucide-react-native/icons/clock";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import Folder from "lucide-react-native/icons/folder";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
@@ -121,6 +122,21 @@ export default function BhavinWatchTabScreen() {
   const iptvFavoriteFolders = useBhavinSettings((s) => s.iptvFavoriteFolders);
   const toggleChannelInFolder = useBhavinSettings(
     (s) => s.toggleChannelInFolder,
+  );
+  const iptvReminders = useBhavinSettings((s) => s.iptvReminders);
+  const toggleIptvReminder = useBhavinSettings((s) => s.toggleIptvReminder);
+  const dismissIptvReminder = useBhavinSettings((s) => s.dismissIptvReminder);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 15000);
+    return () => clearInterval(id);
+  }, []);
+  const dueReminder = useMemo(
+    () =>
+      iptvReminders.find(
+        (r) => r.startSec <= nowSec && nowSec - r.startSec < 1800,
+      ) ?? null,
+    [iptvReminders, nowSec],
   );
   const iptvEpgOffsetHours = useBhavinSettings((s) => s.iptvEpgOffsetHours);
   const xtreamHost = useBhavinSettings((s) => s.xtreamHost);
@@ -692,6 +708,70 @@ export default function BhavinWatchTabScreen() {
     return detailMeta.videos.filter((v) => v.season === selectedSeason);
   }, [detailMeta, selectedSeason]);
 
+  // Nuvio Next Episode lookup for seamless auto-play countdown
+  const nextEpisode = useMemo(() => {
+    const key = playerState.cinemaResumeKey;
+    if (!key || key.type !== "series" || !detailMeta?.videos?.length) {
+      return null;
+    }
+    const sorted = [...detailMeta.videos]
+      .filter((v) => v.season > 0)
+      .sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const curIdx = sorted.findIndex(
+      (v) => v.season === key.season && v.episode === key.episode,
+    );
+    if (curIdx < 0 || curIdx + 1 >= sorted.length) return null;
+    return sorted[curIdx + 1] ?? null;
+  }, [playerState.cinemaResumeKey, detailMeta]);
+
+  const handlePlayNextEpisode = useCallback(async () => {
+    if (!nextEpisode || !detailCard) return;
+    setSelectedSeason(nextEpisode.season);
+    setSelectedEpisode(nextEpisode);
+    const [streams, subs] = await Promise.all([
+      fetchCinemaStreams("series", nextEpisode.id, cinemaExtraAddons),
+      fetchCinemaSubtitles("series", nextEpisode.id),
+    ]);
+    setResolvedStreams(streams);
+    setResolvedSubtitles(subs);
+    if (!streams.length) return;
+    const playable: BhavinPlayableSource[] = streams.map((s) => ({
+      url: s.url,
+      label: [
+        s.resolution,
+        ...s.hdr,
+        ...s.audio,
+        s.size,
+        s.cached ? "RD⚡" : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      subtitle: s.description || s.name,
+      quality: s.resolution,
+      headers: s.headers,
+    }));
+    setPlayerState({
+      visible: true,
+      title: detailMeta?.name || detailCard.name,
+      subtitle: `S${nextEpisode.season}E${nextEpisode.episode} · ${nextEpisode.title}`,
+      isLive: false,
+      sources: playable,
+      initialSourceIdx: 0,
+      startPositionMs: 0,
+      externalSubtitles: subs,
+      cinemaResumeKey: {
+        id: detailCard.id,
+        type: "series",
+        name: detailMeta?.name || detailCard.name,
+        poster: detailMeta?.poster || detailCard.poster,
+        streamId: nextEpisode.id,
+        season: nextEpisode.season,
+        episode: nextEpisode.episode,
+        episodeTitle: nextEpisode.title,
+      },
+    });
+  }, [nextEpisode, detailCard, detailMeta, cinemaExtraAddons]);
+
   const continueWatchingList = useMemo(
     () =>
       Object.values(continueWatching)
@@ -950,6 +1030,67 @@ export default function BhavinWatchTabScreen() {
             );
           })}
         </View>
+
+        {/* TiviMate Active EPG Programme Reminder Banner */}
+        {dueReminder && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              backgroundColor: "#2b2109",
+              borderWidth: 1,
+              borderColor: "#f59e0b",
+              borderRadius: 12,
+              paddingHorizontal: 11,
+              paddingVertical: 8,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+              <Clock size={14} color="#f59e0b" />
+              <View style={{ flex: 1 }}>
+                <Text
+                  numberOfLines={1}
+                  style={{ color: "#fde68a", fontSize: 10, fontWeight: "900" }}
+                >
+                  STARTING NOW · {dueReminder.channelName}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{ color: "#fff", fontSize: 12, fontWeight: "800" }}
+                >
+                  {dueReminder.title}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => {
+                const targetCh = visibleChannels.find(
+                  (c) => c.id === dueReminder.channelId,
+                );
+                dismissIptvReminder(dueReminder.id);
+                if (targetCh) openChannelPlayer(targetCh);
+              }}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 999,
+                backgroundColor: "#f59e0b",
+              }}
+            >
+              <Text style={{ color: "#000", fontSize: 11, fontWeight: "900" }}>
+                Zap Live
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => dismissIptvReminder(dueReminder.id)}
+              hitSlop={8}
+            >
+              <X size={15} color="#fde68a" />
+            </Pressable>
+          </View>
+        )}
       </View>
 
       {/* ==================== MODE 1: TIVIMATE LIVE TV + MINI-PREVIEW + EPG ==================== */}
@@ -1512,36 +1653,93 @@ export default function BhavinWatchTabScreen() {
                       </Pressable>
                     )}
 
-                    {ch.next && (
-                      <Pressable
-                        onPress={() => void openEpgGuide(ch)}
-                        style={{
-                          width: 170,
-                          backgroundColor: "#1a1f2c",
-                          borderRadius: 9,
-                          padding: 8,
-                          borderWidth: 1,
-                          borderColor: "#283044",
-                          justifyContent: "space-between",
-                          gap: 4,
-                        }}
-                      >
-                        <Text style={{ color: "#9ca3af", fontSize: 9.5 }}>
-                          UP NEXT ·{" "}
-                          {formatClockTime(ch.next.start, iptvEpgOffsetHours)}
-                        </Text>
-                        <Text
-                          numberOfLines={2}
+                    {ch.next && (() => {
+                      const nextProg = ch.next;
+                      const remId = `${ch.id}:${nextProg.start}`;
+                      const isReminded = iptvReminders.some(
+                        (r) => r.id === remId,
+                      );
+                      return (
+                        <Pressable
+                          onPress={() => void openEpgGuide(ch)}
                           style={{
-                            color: "#e5e7eb",
-                            fontSize: 11,
-                            fontWeight: "700",
+                            width: 182,
+                            backgroundColor: isReminded ? "#261e0c" : "#1a1f2c",
+                            borderRadius: 9,
+                            padding: 8,
+                            borderWidth: 1,
+                            borderColor: isReminded ? "#f59e0b" : "#283044",
+                            justifyContent: "space-between",
+                            gap: 4,
                           }}
                         >
-                          {ch.next.title}
-                        </Text>
-                      </Pressable>
-                    )}
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 4,
+                            }}
+                          >
+                            <Text style={{ color: "#9ca3af", fontSize: 9.5 }}>
+                              UP NEXT ·{" "}
+                              {formatClockTime(
+                                nextProg.start,
+                                iptvEpgOffsetHours,
+                              )}
+                            </Text>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                toggleIptvReminder({
+                                  id: remId,
+                                  channelId: ch.id,
+                                  channelName: ch.name,
+                                  title: nextProg.title,
+                                  startSec: nextProg.start,
+                                });
+                              }}
+                              hitSlop={6}
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 3,
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: isReminded
+                                  ? "#f59e0b"
+                                  : "#252c3e",
+                              }}
+                            >
+                              <Clock
+                                size={9}
+                                color={isReminded ? "#000" : "#e5e7eb"}
+                              />
+                              <Text
+                                style={{
+                                  color: isReminded ? "#000" : "#e5e7eb",
+                                  fontSize: 8.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                {isReminded ? "Set" : "Remind"}
+                              </Text>
+                            </Pressable>
+                          </View>
+                          <Text
+                            numberOfLines={2}
+                            style={{
+                              color: "#e5e7eb",
+                              fontSize: 11,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {nextProg.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })()}
                   </ScrollView>
                 </Pressable>
               ))}
@@ -3007,6 +3205,14 @@ export default function BhavinWatchTabScreen() {
         imdbId={playerState.cinemaResumeKey?.id}
         season={playerState.cinemaResumeKey?.season}
         episode={playerState.cinemaResumeKey?.episode}
+        nextEpisodeLabel={
+          nextEpisode
+            ? `S${nextEpisode.season}E${nextEpisode.episode} · ${nextEpisode.title}`
+            : undefined
+        }
+        onPlayNextEpisode={
+          nextEpisode ? () => void handlePlayNextEpisode() : undefined
+        }
         recentChannels={playerState.isLive ? recentChannelItems : []}
         onSelectRecentChannel={
           playerState.isLive

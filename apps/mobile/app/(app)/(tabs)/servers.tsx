@@ -241,6 +241,10 @@ export default function BhavinSuperHubScreen() {
   const syncDspForCurrentOutput = useBhavinSettings(
     (s) => s.syncDspForCurrentOutput,
   );
+  const sweetFadeSec = useBhavinSettings((s) => s.sweetFadeSec);
+  const setSweetFadeSec = useBhavinSettings((s) => s.setSweetFadeSec);
+  const offlineCacheCapGb = useBhavinSettings((s) => s.offlineCacheCapGb);
+  const setOfflineCacheCapGb = useBhavinSettings((s) => s.setOfflineCacheCapGb);
 
   // TiviMate AFR + Nuvio IntroDB + Xtream + EPG Offset
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
@@ -1260,12 +1264,11 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v4.0 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    All Systems Ready (v4.1 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
-                  Music Assistant · Wavio · Symfonium DSP · Nuvio 4K · TiviMate
-                  6× Multiview — pre-wired with zero setup.
+                  Music Assistant · Roon Signal Path · Plexamp · Symfonium DSP · Nuvio 4K · TiviMate 9× Multiview — zero setup.
                 </Text>
               </View>
               <Pressable
@@ -1293,10 +1296,13 @@ export default function BhavinSuperHubScreen() {
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {[
                 "MA 32-bit Hi-Res",
+                "Roon Signal Path",
                 "IPTV 576+ ch",
-                "6× Multiview",
+                "9× Studio Multi",
+                "Audio-Only TV",
+                "EPG Reminders",
                 "4K RD Cinema",
-                "Live EPG",
+                "Auto-Next Ep",
                 "AI Taste DNA",
                 "Hardware DSP",
                 ...(isAdmin && lidarrConnected ? ["Lidarr"] : []),
@@ -1996,6 +2002,80 @@ export default function BhavinSuperHubScreen() {
                   </Pressable>
                 );
               })}
+            </View>
+
+            {/* Plexamp Sweet Fades */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
+                Plexamp Sweet Fades ({sweetFadeSec === 0 ? "Off" : `${sweetFadeSec}s Crossfade`})
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {[0, 3, 5, 8].map((sec) => {
+                  const active = sweetFadeSec === sec;
+                  return (
+                    <Pressable
+                      key={sec}
+                      onPress={() => setSweetFadeSec(sec)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 7,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {sec === 0 ? "Off" : `${sec}s`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Symfonium Smart Rolling Offline Cache Cap */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
+                Symfonium Rolling Offline Cache ({offlineCacheCapGb === 0 ? "Unlimited" : `${offlineCacheCapGb} GB Cap`})
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {[2, 5, 10, 0].map((gb) => {
+                  const active = offlineCacheCapGb === gb;
+                  return (
+                    <Pressable
+                      key={gb}
+                      onPress={() => setOfflineCacheCapGb(gb)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 7,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {gb === 0 ? "∞ Unlim" : `${gb} GB`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           </View>
 

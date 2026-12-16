@@ -1,6 +1,6 @@
-/* Bhavin Desktop Super-App v4.0 — Windows (.exe) & MacBook (.dmg)
- * Unified Feishin Music + TiviMate Live TV/EPG/9x Multiview + Nuvio 4K Cinema/IntroDB +
- * Symfonium 36 AutoEQ WebAudio Hardware DSP + Official Nuvio Cloud Sync (api.nuvio.tv)
+/* Bhavin Desktop & iOS PWA Super-App v4.1 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
+ * Unified Feishin Music + Roon Signal Path + Plexamp FFT Visualizer + TiviMate Live TV/EPG/9x Multiview +
+ * Nuvio 4K Cinema/IntroDB + Symfonium 36 AutoEQ WebAudio Hardware DSP + Official Nuvio Cloud Sync
  */
 const MA_BASE = "https://ma.bhavin.lat/subsonic";
 const NUVIO_API = "https://api.nuvio.tv";
@@ -73,9 +73,57 @@ function fmtClock(unixSec) {
   return new Date((unixSec + off * 3600) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-// ---- WebAudio 10-Band Symfonium DSP Engine ----
+// ---- WebAudio 10-Band Symfonium DSP Engine + Live Plexamp FFT Visualizer ----
 let audioCtx = null;
 let eqNodes = [];
+let analyserNode = null;
+let specLoopActive = false;
+
+function updateSignalPill() {
+  const pill = $("signal-pill");
+  if (!pill) return;
+  const activeDsp = state.dspBands.some((b) => Math.abs(b) > 0.1);
+  if (activeDsp) {
+    pill.textContent = "◆ AutoEQ DSP";
+    pill.style.background = "#12352c";
+    pill.style.color = "#6ee7b7";
+    pill.style.borderColor = "#10b981";
+  } else {
+    pill.textContent = "★ Bit-Perfect";
+    pill.style.background = "#1f1530";
+    pill.style.color = "#c084fc";
+    pill.style.borderColor = "#a855f7";
+  }
+}
+
+function startSpectrumLoop() {
+  if (specLoopActive || !analyserNode) return;
+  const canvas = $("spec-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  specLoopActive = true;
+  const buf = new Uint8Array(analyserNode.frequencyBinCount);
+  const draw = () => {
+    requestAnimationFrame(draw);
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    analyserNode.getByteFrequencyData(buf);
+    const bars = 16;
+    const gap = 2;
+    const bw = Math.max(2, (w - gap * (bars + 1)) / bars);
+    const isDsp = state.dspBands.some((b) => Math.abs(b) > 0.1);
+    for (let i = 0; i < bars; i++) {
+      const v = (buf[i] || 0) / 255;
+      const bh = Math.max(3, Math.round(v * (h - 4)));
+      ctx.fillStyle = isDsp ? "#10b981" : "#a855f7";
+      ctx.fillRect(gap + i * (bw + gap), h - bh - 2, bw, bh);
+    }
+  };
+  requestAnimationFrame(draw);
+}
+
 function ensureWebAudioDsp() {
   if (audioCtx) return;
   try {
@@ -93,12 +141,19 @@ function ensureWebAudioDsp() {
       prev = f;
       return f;
     });
-    prev.connect(audioCtx.destination);
+    analyserNode = audioCtx.createAnalyser();
+    analyserNode.fftSize = 64;
+    analyserNode.smoothingTimeConstant = 0.8;
+    prev.connect(analyserNode);
+    analyserNode.connect(audioCtx.destination);
+    startSpectrumLoop();
+    updateSignalPill();
   } catch {}
 }
 function applyWebAudioBands(bands) {
   state.dspBands = [...bands];
   eqNodes.forEach((n, i) => { n.gain.value = bands[i] || 0; });
+  updateSignalPill();
 }
 
 // ---- OpenSubsonic / Bhavin Bridge Helpers ----
@@ -717,7 +772,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v4.0 · ${isAdmin() ? "Personal" : "Desktop"}`;
+  $("edition-badge").textContent = `v4.1 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 

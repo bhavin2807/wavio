@@ -1,5 +1,6 @@
 import * as ScreenOrientation from "expo-screen-orientation";
 import AudioLines from "lucide-react-native/icons/audio-lines";
+import BookHeadphones from "lucide-react-native/icons/book-headphones";
 import Captions from "lucide-react-native/icons/captions";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
@@ -66,6 +67,8 @@ interface BhavinNativePlayerModalProps {
   imdbId?: string;
   season?: number;
   episode?: number;
+  nextEpisodeLabel?: string;
+  onPlayNextEpisode?: () => void;
   recentChannels?: { id: string; name: string }[];
   onSelectRecentChannel?: (channelId: string) => void;
   onChannelStep?: (delta: -1 | 1) => void;
@@ -97,6 +100,8 @@ export default function BhavinNativePlayerModal({
   imdbId,
   season,
   episode,
+  nextEpisodeLabel,
+  onPlayNextEpisode,
   recentChannels = [],
   onSelectRecentChannel,
   onChannelStep,
@@ -111,6 +116,7 @@ export default function BhavinNativePlayerModal({
   const autoSkipIntro = useBhavinSettings((s) => s.autoSkipIntro);
   const autoSkipRecap = useBhavinSettings((s) => s.autoSkipRecap);
   const autoSkipOutro = useBhavinSettings((s) => s.autoSkipOutro);
+  const nextEpisodeAutoPlay = useBhavinSettings((s) => s.nextEpisodeAutoPlay);
   const subtitleSize = useBhavinSettings((s) => s.subtitleSize);
   const setSubtitleSize = useBhavinSettings((s) => s.setSubtitleSize);
   const subtitleColor = useBhavinSettings((s) => s.subtitleColor);
@@ -128,7 +134,10 @@ export default function BhavinNativePlayerModal({
   const [skipSegments, setSkipSegments] = useState<IntroDbSegments | null>(
     null,
   );
+  const [audioOnly, setAudioOnly] = useState(false);
+  const [upNextDismissed, setUpNextDismissed] = useState(false);
   const autoSkippedRef = useRef<Set<string>>(new Set());
+  const autoPlayedNextRef = useRef(false);
 
   const [sourceIdx, setSourceIdx] = useState(initialSourceIdx);
   const [aspectMode, setAspectMode] =
@@ -187,6 +196,9 @@ export default function BhavinNativePlayerModal({
       consecutiveChannelFailsRef.current = 0;
     }
     setSpeed(1.0);
+    setAudioOnly(false);
+    setUpNextDismissed(false);
+    autoPlayedNextRef.current = false;
     setActiveExtSubUrl(undefined);
     setResumeOffsetMs(startPositionMs);
     setPositionMs(startPositionMs);
@@ -300,11 +312,53 @@ export default function BhavinNativePlayerModal({
     if (!isLive && onProgressSave && posRef.current > 5000) {
       onProgressSave(posRef.current, durRef.current);
     }
+    setAudioOnly(false);
     setImmersiveFullscreen(false);
     void ScreenOrientation.unlockAsync().catch(() => {});
     setSleepEndAt(null);
     onClose();
   }, [isLive, onProgressSave, onClose]);
+
+  // OTT Navigator Audio-Only Live TV toggle (disables video decoder to save battery & mobile data)
+  const toggleAudioOnly = useCallback(() => {
+    setAudioOnly((prev) => {
+      const next = !prev;
+      sendCmd(next ? "videoEnabled:false" : "videoEnabled:true");
+      setStatusBanner(
+        next
+          ? "Audio-Only TV Mode (Video off · saves battery & data)"
+          : "Live Video restored",
+      );
+      setTimeout(() => setStatusBanner(null), 2800);
+      return next;
+    });
+  }, [sendCmd]);
+
+  // Nuvio Next Episode Auto-Play Countdown (last 22 seconds of episode)
+  const upNextSecLeft = useMemo(() => {
+    if (
+      isLive ||
+      !nextEpisodeLabel ||
+      !onPlayNextEpisode ||
+      upNextDismissed ||
+      durationMs < 60000 ||
+      positionMs < 15000
+    ) {
+      return null;
+    }
+    const remMs = durationMs - positionMs;
+    if (remMs <= 22000 && remMs > 0) {
+      return Math.max(1, Math.ceil(remMs / 1000));
+    }
+    return null;
+  }, [
+    isLive,
+    nextEpisodeLabel,
+    onPlayNextEpisode,
+    upNextDismissed,
+    durationMs,
+    positionMs,
+  ]);
 
   // TiviMate / Symfonium Sleep Timer countdown
   useEffect(() => {
@@ -410,6 +464,7 @@ export default function BhavinNativePlayerModal({
           httpStatus?: number;
           code?: string;
           message?: string;
+          state?: string;
         };
         if (msg.type === "progress") {
           const p = msg.positionMs ?? 0;
@@ -437,6 +492,17 @@ export default function BhavinNativePlayerModal({
           setSubTracks(msg.subtitles ?? []);
         } else if (msg.type === "aspectChanged" && msg.mode) {
           setAspectMode(msg.mode);
+        } else if (msg.type === "state" && msg.state === "ended") {
+          if (
+            !isLive &&
+            nextEpisodeAutoPlay &&
+            !upNextDismissed &&
+            onPlayNextEpisode &&
+            !autoPlayedNextRef.current
+          ) {
+            autoPlayedNextRef.current = true;
+            onPlayNextEpisode();
+          }
         } else if (msg.type === "error") {
           const errLabel =
             msg.httpStatus && msg.httpStatus > 0
@@ -448,7 +514,14 @@ export default function BhavinNativePlayerModal({
         // ignore
       }
     },
-    [showFrameRate, triggerAutoFailover],
+    [
+      showFrameRate,
+      triggerAutoFailover,
+      isLive,
+      nextEpisodeAutoPlay,
+      upNextDismissed,
+      onPlayNextEpisode,
+    ],
   );
 
   const cycleAspect = useCallback(() => {
@@ -544,6 +617,141 @@ export default function BhavinNativePlayerModal({
               <Text style={{ color: "#000", fontSize: 12, fontWeight: "800" }}>
                 {statusBanner}
               </Text>
+            </View>
+          )}
+
+          {/* OTT Navigator Audio-Only Live TV Overlay */}
+          {audioOnly && isLive && (
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: "#0a0d14",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 12,
+                paddingHorizontal: 32,
+              }}
+            >
+              <View
+                style={{
+                  width: 68,
+                  height: 68,
+                  borderRadius: 34,
+                  backgroundColor: "#12352c",
+                  borderWidth: 2,
+                  borderColor: "#10b981",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <BookHeadphones size={30} color="#10b981" />
+              </View>
+              <Text style={{ color: "#fff", fontSize: 18, fontWeight: "900" }}>
+                {title}
+              </Text>
+              <Text
+                style={{
+                  color: "#6ee7b7",
+                  fontSize: 12,
+                  fontWeight: "700",
+                  textAlign: "center",
+                }}
+              >
+                Audio-Only Live TV Mode · Video Decoder Off (Battery & Data Saver)
+              </Text>
+              <Pressable
+                onPress={toggleAudioOnly}
+                style={{
+                  marginTop: 4,
+                  paddingHorizontal: 18,
+                  paddingVertical: 10,
+                  borderRadius: 999,
+                  backgroundColor: "#10b981",
+                }}
+              >
+                <Text style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}>
+                  Restore Live Video
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {/* Nuvio Next Episode Auto-Play Countdown Card */}
+          {upNextSecLeft !== null && nextEpisodeLabel && onPlayNextEpisode && (
+            <View
+              style={{
+                position: "absolute",
+                right: 24,
+                bottom: showHud ? 128 : 28,
+                width: 280,
+                backgroundColor: "rgba(15, 19, 28, 0.96)",
+                borderRadius: 16,
+                padding: 14,
+                borderWidth: 1.5,
+                borderColor: "#10b981",
+                gap: 8,
+              }}
+            >
+              <Text
+                style={{
+                  color: "#10b981",
+                  fontSize: 10,
+                  fontWeight: "900",
+                  letterSpacing: 0.7,
+                }}
+              >
+                {nextEpisodeAutoPlay
+                  ? `UP NEXT IN ${upNextSecLeft}s`
+                  : "UP NEXT EPISODE"}
+              </Text>
+              <Text
+                numberOfLines={2}
+                style={{ color: "#fff", fontSize: 13.5, fontWeight: "800" }}
+              >
+                {nextEpisodeLabel}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable
+                  onPress={() => {
+                    autoPlayedNextRef.current = true;
+                    onPlayNextEpisode();
+                  }}
+                  style={{
+                    flex: 1,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 5,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#10b981",
+                  }}
+                >
+                  <Play size={13} color="#000" fill="#000" />
+                  <Text style={{ color: "#000", fontSize: 12, fontWeight: "900" }}>
+                    Play Next
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setUpNextDismissed(true)}
+                  style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#1f2636",
+                  }}
+                >
+                  <Text
+                    style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+                  >
+                    Cancel
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           )}
 
@@ -780,6 +988,38 @@ export default function BhavinNativePlayerModal({
                     Subs
                   </Text>
                 </Pressable>
+
+                {/* OTT Navigator Audio-Only Live TV Mode (Battery & Data Saver) */}
+                {isLive && (
+                  <Pressable
+                    onPress={toggleAudioOnly}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 9,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: audioOnly
+                        ? "#10b981"
+                        : "rgba(255,255,255,0.18)",
+                    }}
+                  >
+                    <BookHeadphones
+                      size={12}
+                      color={audioOnly ? "#000" : "#fff"}
+                    />
+                    <Text
+                      style={{
+                        color: audioOnly ? "#000" : "#fff",
+                        fontSize: 10,
+                        fontWeight: "900",
+                      }}
+                    >
+                      {audioOnly ? "Audio ON" : "Audio"}
+                    </Text>
+                  </Pressable>
+                )}
 
                 {/* OTT Navigator Local PVR Recording Button */}
                 {isLive && (

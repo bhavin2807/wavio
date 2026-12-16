@@ -49,6 +49,14 @@ export interface BhavinNuvioRemoteProfile {
   avatarColorHex: string;
 }
 
+export interface BhavinIptvReminder {
+  id: string;
+  channelId: string;
+  channelName: string;
+  title: string;
+  startSec: number;
+}
+
 interface BhavinSettingsStore {
   audioOutputMode: BhavinAudioOutputMode;
   videoMaxQuality: boolean;
@@ -76,6 +84,8 @@ interface BhavinSettingsStore {
   dspPreampDb: number;
   dspAutoSwitchByOutput: boolean;
   dspPresetByOutput: Record<BhavinAudioOutputKind, string>;
+  sweetFadeSec: number;
+  offlineCacheCapGb: number;
 
   // ---- TiviMate Premium + iMPlayer + Sparkle TV + Nuvio Live TV ----
   iptvAutoBackup: boolean;
@@ -93,6 +103,7 @@ interface BhavinSettingsStore {
   xtreamPass: string;
   iptvFavoriteIds: string[];
   iptvFavoriteFolders: Record<string, string[]>;
+  iptvReminders: BhavinIptvReminder[];
   iptvRecentIds: string[];
   iptvHiddenChannelNames: string[];
   iptvHiddenGroups: string[];
@@ -140,6 +151,8 @@ interface BhavinSettingsStore {
   setDspVirtualizer: (pct: number) => void;
   setDspPreampDb: (db: number) => void;
   setDspAutoSwitchByOutput: (v: boolean) => void;
+  setSweetFadeSec: (sec: number) => void;
+  setOfflineCacheCapGb: (gb: number) => void;
   syncDspForCurrentOutput: () => { type: BhavinAudioOutputKind; name: string };
 
   setIptvAutoBackup: (v: boolean) => void;
@@ -156,6 +169,8 @@ interface BhavinSettingsStore {
   toggleIptvFavorite: (channelId: string) => void;
   toggleChannelInFolder: (folder: string, channelId: string) => void;
   addFavoriteFolder: (folder: string) => void;
+  toggleIptvReminder: (rem: BhavinIptvReminder) => void;
+  dismissIptvReminder: (id: string) => void;
   recordIptvRecent: (channelId: string) => void;
   toggleHideIptvChannel: (name: string) => void;
   resetHiddenIptvChannels: () => void;
@@ -241,6 +256,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         wired: "audiophile",
         speaker: "phone_speaker",
       },
+      sweetFadeSec: 3,
+      offlineCacheCapGb: 5,
 
       iptvAutoBackup: true,
       iptvAutoReconnect: true,
@@ -263,6 +280,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         News: [],
         Kids: [],
       },
+      iptvReminders: [],
       iptvRecentIds: [],
       iptvHiddenChannelNames: [
         "1 TV [Backup]",
@@ -358,6 +376,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       },
       setDspAutoSwitchByOutput: (dspAutoSwitchByOutput) =>
         set({ dspAutoSwitchByOutput }),
+      setSweetFadeSec: (sweetFadeSec) => set({ sweetFadeSec }),
+      setOfflineCacheCapGb: (offlineCacheCapGb) => set({ offlineCacheCapGb }),
       syncDspForCurrentOutput: () => {
         const out = getActiveBhavinAudioOutput();
         const st = get();
@@ -424,6 +444,16 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             iptvFavoriteFolders: { ...s.iptvFavoriteFolders, [clean]: [] },
           };
         }),
+      toggleIptvReminder: (rem) =>
+        set((s) => ({
+          iptvReminders: s.iptvReminders.some((r) => r.id === rem.id)
+            ? s.iptvReminders.filter((r) => r.id !== rem.id)
+            : [...s.iptvReminders, rem].slice(-30),
+        })),
+      dismissIptvReminder: (id) =>
+        set((s) => ({
+          iptvReminders: s.iptvReminders.filter((r) => r.id !== id),
+        })),
       recordIptvRecent: (channelId) =>
         set((s) => ({
           iptvRecentIds: [

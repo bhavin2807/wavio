@@ -30,6 +30,7 @@ import AnimatedHeart from "@/components/AnimatedHeart";
 import AudiobookChaptersSheet from "@/components/audiobooks/AudiobookChaptersSheet";
 import AudiobookFavoriteToggle from "@/components/audiobooks/AudiobookFavoriteToggle";
 import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
+import BhavinSignalPathModal from "@/components/bhavin/BhavinSignalPathModal";
 import BhavinVideoModal from "@/components/bhavin/BhavinVideoModal";
 import FadeOut from "@/components/FadeOut";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
@@ -87,6 +88,7 @@ import {
 } from "@/services/player";
 import useApp from "@/stores/app";
 import useAudiobookProgressBase from "@/stores/audiobookProgress";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import useCast from "@/stores/cast";
 import useJukebox from "@/stores/jukebox";
 import usePodcasts from "@/stores/podcasts";
@@ -266,6 +268,8 @@ export default function PlayerScreen() {
   const [coverArea, setCoverArea] = useState({ width: 0, height: 0 });
   const [showBhavinVideo, setShowBhavinVideo] = useState(false);
   const [showBhavinHub, setShowBhavinHub] = useState(false);
+  const [showSignalPath, setShowSignalPath] = useState(false);
+  const bhavinDspEnabled = useBhavinSettings((s) => s.dspEnabled);
   const coverSize = Math.max(
     0,
     Math.min(coverArea.width - 48, coverArea.height),
@@ -1066,6 +1070,18 @@ export default function PlayerScreen() {
                   </FadeOut>
                 )}
                 <FadeOut
+                  testID="player-bhavin-signal-path-button"
+                  hitSlop={ICON_HIT_SLOP}
+                  onPress={() => setShowSignalPath(true)}
+                  disabled={!playingTrack}
+                  accessibilityLabel="Audiophile Signal Path & Spectrum"
+                >
+                  <AudioLines
+                    size={22}
+                    color={bhavinDspEnabled ? emerald500 : "#c084fc"}
+                  />
+                </FadeOut>
+                <FadeOut
                   testID="player-bhavin-video-button"
                   hitSlop={ICON_HIT_SLOP}
                   onPress={() => setShowBhavinVideo(true)}
@@ -1106,6 +1122,12 @@ export default function PlayerScreen() {
         visible={showBhavinHub}
         track={playingTrack ?? null}
         onClose={() => setShowBhavinHub(false)}
+      />
+      <BhavinSignalPathModal
+        visible={showSignalPath}
+        track={playingTrack ?? null}
+        isPlaying={isPlaying}
+        onClose={() => setShowSignalPath(false)}
       />
       <PlayerSheets
         actionsSheetRef={actionsSheetRef}

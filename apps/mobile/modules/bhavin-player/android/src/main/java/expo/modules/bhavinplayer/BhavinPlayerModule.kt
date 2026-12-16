@@ -652,6 +652,12 @@ class BhavinNativeMediaPlayerView(
         "liveEdge" -> {
           exo.seekToDefaultPosition()
         }
+        "videoEnabled" -> {
+          val enableVid = parts.getOrNull(1) != "false"
+          exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enableVid)
+            .build()
+        }
         "speed" -> {
           val spd = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0.5f, 2.5f) ?: 1.0f
           exo.playbackParameters = PlaybackParameters(spd)
