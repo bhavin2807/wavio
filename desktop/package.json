@@ -1,0 +1,64 @@
+{
+  "name": "bhavin-desktop",
+  "productName": "Bhavin",
+  "version": "4.0.0",
+  "description": "Bhavin Super-App for Windows & macOS — Hi-Res Music, 4K Cinema, Live IPTV 9x Multiview, Cable EPG, 36 AutoEQ DSP & Nuvio Cloud Sync",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:mac": "electron-builder --mac dmg --arm64 --x64"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.18",
+    "mpegts.js": "^1.7.3"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "lat.bhavin.desktop",
+    "productName": "Bhavin",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "build-config.json",
+      "assets/**/*",
+      "renderer/**/*",
+      "node_modules/hls.js/dist/hls.min.js",
+      "node_modules/mpegts.js/dist/mpegts.js"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "Bhavin-Windows-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Bhavin"
+    },
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "icon": "assets/icon.png",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "artifactName": "Bhavin-Mac-${arch}-${version}.dmg"
+    }
+  }
+}

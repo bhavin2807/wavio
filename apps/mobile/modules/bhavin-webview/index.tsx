@@ -24,7 +24,7 @@ type BhavinWebViewNativeModule = {
 };
 
 const Native =
-  Platform.OS === "android"
+  Platform.OS === "android" || Platform.OS === "ios"
     ? requireOptionalNativeModule<BhavinWebViewNativeModule>("BhavinWebView")
     : null;
 

@@ -1,0 +1,102 @@
+name: Build Bhavin iOS IPA (iPhone & iPad)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/modules/bhavin-player/ios/**"
+      - "apps/mobile/modules/bhavin-webview/ios/**"
+      - ".github/workflows/build-bhavin-ios.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: friends
+            ipa_name: Bhavin-iOS-4.0.0.ipa
+          - edition: personal
+            ipa_name: Bhavin-iOS-Personal-4.0.0.ipa
+    env:
+      EXPO_PUBLIC_DISTRIBUTION: store
+      EXPO_PUBLIC_OPENSUBSONIC_API_VERSION: "1.16.1"
+      EXPO_PUBLIC_CLIENT_NAME: bhavin
+      EXPO_PUBLIC_ENV: production
+      EXPO_PUBLIC_BHAVIN_EDITION: ${{ matrix.edition }}
+      EXPO_PUBLIC_NUVIO_ANON_KEY: ${{ secrets.NUVIO_ANON_KEY }}
+      EXPO_PUBLIC_BHAVIN_AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || '' }}
+      EXPO_PUBLIC_BHAVIN_AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || '' }}
+      APP_VARIANT: production
+      SENTRY_DISABLE_AUTO_UPLOAD: "true"
+      NODE_OPTIONS: "--max-old-space-size=6144"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Expo prebuild (iOS)
+        working-directory: apps/mobile
+        run: bunx expo prebuild --platform ios --non-interactive --no-install
+
+      - name: Install CocoaPods
+        working-directory: apps/mobile/ios
+        run: pod install --repo-update
+
+      - name: Build unsigned Release .app & package .ipa (${{ matrix.edition }})
+        working-directory: apps/mobile/ios
+        run: |
+          WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c "import sys,json; s=json.load(sys.stdin)['workspace']['schemes']; print(next((x for x in s if 'bhavin' in x.lower() or 'wavio' in x.lower()), s[0]))")
+          echo "Building workspace=$WORKSPACE scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "Found .app: $APP_PATH"
+          mkdir -p ../../dist/Payload
+          cp -R "$APP_PATH" ../../dist/Payload/
+          cd ../../dist
+          zip -qry "${{ matrix.ipa_name }}" Payload
+          ls -lh "${{ matrix.ipa_name }}"
+
+      - name: Upload iOS IPA Artifact (${{ matrix.edition }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bhavin-iOS-${{ matrix.edition }}-ipa
+          path: dist/${{ matrix.ipa_name }}
+          retention-days: 30
+
+      - name: Publish clean public iOS IPA to GitHub Release v4.0.0
+        if: matrix.edition == 'friends'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v4.0.0 "dist/${{ matrix.ipa_name }}" --clobber -R "${{ github.repository }}"

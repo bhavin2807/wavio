@@ -63,7 +63,7 @@ type BhavinPlayerNativeMod = {
 };
 
 const NativePlayerModule =
-  Platform.OS === "android"
+  Platform.OS === "android" || Platform.OS === "ios"
     ? requireOptionalNativeModule<BhavinPlayerNativeMod>("BhavinPlayer")
     : null;
 
@@ -128,7 +128,7 @@ export function getBhavinPvrStatus(): {
 }
 
 const NativeBhavinPlayerView =
-  Platform.OS === "android"
+  Platform.OS === "android" || Platform.OS === "ios"
     ? requireNativeView<BhavinPlayerViewProps>("BhavinPlayer")
     : null;
 

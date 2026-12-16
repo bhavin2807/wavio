@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bhavin Super-App</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="../node_modules/hls.js/dist/hls.min.js"></script>
+  <script src="../node_modules/mpegts.js/dist/mpegts.js"></script>
+</head>
+<body>
+  <!-- Login Overlay -->
+  <div id="login-overlay" class="login-overlay">
+    <div class="login-card">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <img src="../assets/icon.png" style="width:48px;height:48px;border-radius:12px;" />
+        <div>
+          <h2 style="margin:0;font-size:20px;">Bhavin Desktop</h2>
+          <small style="color:#10b981;font-weight:700;">32-bit Hi-Res · 4K Cinema · 9× IPTV · Nuvio Sync</small>
+        </div>
+      </div>
+      <input id="login-url" class="field" value="https://ma.bhavin.lat/subsonic" placeholder="Server URL" />
+      <input id="login-user" class="field" placeholder="Username (ma.bhavin.lat)" />
+      <input id="login-pass" class="field" type="password" placeholder="Password" />
+      <button id="login-btn" class="btn" style="padding:11px;font-size:14px;">Sign In</button>
+      <div id="login-err" style="color:#f87171;font-size:12px;min-height:16px;"></div>
+    </div>
+  </div>
+
+  <!-- Main Feishin + TiviMate + Nuvio Shell -->
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="../assets/icon.png" />
+        <div>
+          <h1>Bhavin</h1>
+          <small id="edition-badge">v4.0 Super-App</small>
+        </div>
+      </div>
+      <button class="nav-btn active" data-view="music">🎵 Indian Music &amp; Hi-Res</button>
+      <button class="nav-btn" data-view="search">🔎 Global Search</button>
+      <button class="nav-btn" data-view="livetv">📺 Live TV (576+ ch)</button>
+      <button class="nav-btn" data-view="epg">📅 Cable EPG Grid</button>
+      <button class="nav-btn" data-view="multiview">⊞ 9× Studio Multiview</button>
+      <button class="nav-btn" data-view="cinema">🎬 4K Cinema (RD)</button>
+      <button class="nav-btn" data-view="ai">✨ AI Taste Mixes</button>
+      <button class="nav-btn" data-view="dsp">🎚 10-Band AutoEQ DSP</button>
+      <button class="nav-btn" data-view="sync">☁️ Nuvio Cloud Sync</button>
+      <button class="nav-btn" id="nav-servers" data-view="servers" style="display:none;">🖥 3 Servers (Admin)</button>
+      <div style="margin-top:auto;padding-top:10px;border-top:1px solid #232a3b;">
+        <div id="user-pill" style="font-size:11px;color:#9ca3af;margin-bottom:8px;"></div>
+        <button id="logout-btn" class="btn danger" style="width:100%;">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="search-box">
+          <input id="global-search" placeholder="Universal Search: Songs (Spotify/Tidal/Qobuz), Live TV &amp; EPG, 4K Movies &amp; Series..." />
+        </div>
+        <button id="global-search-btn" class="btn">Search All</button>
+        <button id="quick-sync-btn" class="btn secondary">☁️ Nuvio Sync</button>
+      </header>
+      <main id="content" class="content"></main>
+    </div>
+  </div>
+
+  <!-- Persistent Feishin Audiophile Audio Bar -->
+  <div class="player-bar">
+    <img id="audio-art" src="../assets/icon.png" style="width:48px;height:48px;border-radius:8px;object-fit:cover;" />
+    <div style="width:240px;min-width:0;">
+      <div id="audio-title" style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Ready to play Hi-Res FLAC</div>
+      <div id="audio-artist" style="font-size:11px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">32-bit / 192 kHz · 10-Band WebAudio DSP</div>
+    </div>
+    <button id="audio-prev" class="btn secondary">⏮</button>
+    <button id="audio-play" class="btn">▶</button>
+    <button id="audio-next" class="btn secondary">⏭</button>
+    <input id="audio-seek" type="range" min="0" max="100" value="0" style="flex:1;accent-color:#10b981;" />
+    <span id="audio-time" style="font-size:11px;color:#9ca3af;width:85px;text-align:right;">0:00 / 0:00</span>
+    <audio id="audio-el" crossorigin="anonymous"></audio>
+  </div>
+
+  <!-- Fullscreen Video Modal (Live TV + 4K Cinema + IntroDB Auto-Skip + PiP + Auto-Failover) -->
+  <div id="video-modal" class="video-modal">
+    <div class="video-hud-top">
+      <div>
+        <div id="vid-title" style="font-weight:800;font-size:16px;"></div>
+        <div id="vid-sub" style="font-size:12px;color:#10b981;"></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="vid-toast" style="font-size:11px;color:#6ee7b7;font-weight:700;"></span>
+        <button id="vid-next-src" class="btn secondary">Switch Backup</button>
+        <button id="vid-pip" class="btn secondary">PiP</button>
+        <button id="vid-fs" class="btn secondary">Fullscreen</button>
+        <button id="vid-close" class="btn danger">✕ Close</button>
+      </div>
+    </div>
+    <video id="video-el" autoplay playsinline></video>
+    <button id="skip-intro-btn" class="skip-pill">Skip Intro ⏭</button>
+    <div class="video-hud-bot">
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button id="vid-rew" class="btn secondary">-10s</button>
+        <button id="vid-toggle" class="btn">Pause</button>
+        <button id="vid-fwd" class="btn secondary">+10s</button>
+        <button id="vid-live" class="btn secondary" style="display:none;">● LIVE</button>
+      </div>
+      <input id="vid-seek" type="range" min="0" max="100" value="0" style="flex:1;accent-color:#10b981;" />
+      <span id="vid-time" style="font-size:12px;color:#e5e7eb;min-width:95px;text-align:right;">LIVE</span>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

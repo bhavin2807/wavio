@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "android": {
     "modules": ["expo.modules.bhavinwebview.BhavinWebViewModule"]
+  },
+  "apple": {
+    "modules": ["BhavinWebViewModule"]
   }
 }
