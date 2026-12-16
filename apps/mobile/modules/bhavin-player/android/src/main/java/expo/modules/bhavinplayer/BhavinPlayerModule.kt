@@ -24,11 +24,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import expo.modules.kotlin.AppContext
@@ -242,8 +245,27 @@ class BhavinNativeMediaPlayerView(
       .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
       .build()
 
+    // Instant fail on HTTP 401/403/404/410/451/5xx so backup/channel switch takes <300ms!
+    val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(if (isLiveMode) 1 else 2) {
+      override fun getRetryDelayMsFor(
+        loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo
+      ): Long {
+        val ex = loadErrorInfo.exception
+        if (ex is HttpDataSource.InvalidResponseCodeException) {
+          val code = ex.responseCode
+          if (code == 401 || code == 403 || code == 404 || code == 410 || code == 451 || code >= 500) {
+            return C.TIME_UNSET
+          }
+        }
+        return if (isLiveMode) 350L else super.getRetryDelayMsFor(loadErrorInfo)
+      }
+    }
+
+    val mediaSourceFactory = DefaultMediaSourceFactory(dsFactory)
+      .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
     val exo = ExoPlayer.Builder(context, renderersFactory)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+      .setMediaSourceFactory(mediaSourceFactory)
       .setLoadControl(loadControl)
       .setAudioAttributes(audioAttrs, !isMuted)
       .setHandleAudioBecomingNoisy(!isMuted)
@@ -267,10 +289,22 @@ class BhavinNativeMediaPlayerView(
       }
 
       override fun onPlayerError(error: PlaybackException) {
+        var httpStatus = 0
+        var cur: Throwable? = error
+        var depth = 0
+        while (cur != null && depth < 6) {
+          if (cur is HttpDataSource.InvalidResponseCodeException) {
+            httpStatus = cur.responseCode
+            break
+          }
+          cur = cur.cause
+          depth += 1
+        }
         emitEvent(
           JSONObject()
             .put("type", "error")
             .put("code", error.errorCodeName)
+            .put("httpStatus", httpStatus)
             .put("message", error.message ?: "Playback error")
         )
       }

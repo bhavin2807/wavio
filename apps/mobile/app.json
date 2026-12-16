@@ -2,9 +2,9 @@
   "expo": {
     "name": "Bhavin",
     "slug": "bhavin-music",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "orientation": "default",
-    "icon": "./assets/images/splash-icon-dark.png",
+    "icon": "./assets/images/icon.png",
     "scheme": ["bhavin-music", "lat.bhavin.music", "wavio"],
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#000000",
@@ -26,7 +26,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "backgroundColor": "#1c1c1c"
       },
       "package": "lat.bhavin.music",
       "permissions": [
@@ -48,9 +48,9 @@
           "image": "./assets/images/splash-icon-dark.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#000000",
+          "backgroundColor": "#1c1c1c",
           "dark": {
-            "backgroundColor": "#000000"
+            "backgroundColor": "#1c1c1c"
           }
         }
       ],

@@ -7,11 +7,10 @@ import EyeIcon from "lucide-react-native/icons/eye";
 import EyeOffIcon from "lucide-react-native/icons/eye-off";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Linking, Platform } from "react-native";
+import { Image, Linking, Platform } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
-import Logo from "@/assets/images/logo.svg";
 import ApiKeyNotice from "@/components/auth/ApiKeyNotice";
 import CertificateTrustDialog from "@/components/auth/CertificateTrustDialog";
 import LocalLibraryInfoDialog from "@/components/auth/LocalLibraryInfoDialog";
@@ -736,7 +735,14 @@ export default function LoginScreen() {
       >
         <Box className="px-6 w-full max-w-[480px] self-center">
           <Center className="mb-4 ">
-            <Logo width={64} height={64} />
+            <Image
+              source={require("@/assets/images/icon.png")}
+              style={{
+                width: 76,
+                height: 76,
+                borderRadius: 18,
+              }}
+            />
           </Center>
           <Heading size="2xl" className="text-white font-bold mb-4">
             Bhavin Music

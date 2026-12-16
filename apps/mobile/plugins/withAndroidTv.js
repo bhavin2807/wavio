@@ -98,7 +98,15 @@ const withAndroidTv = (config) => {
         "app/src/main/res/drawable-xhdpi",
       );
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "tv_banner.png"), generateTvBannerPng());
+      const customBanner = path.join(
+        cfg.modRequest.projectRoot,
+        "assets/images/tv-banner.png",
+      );
+      if (fs.existsSync(customBanner)) {
+        fs.copyFileSync(customBanner, path.join(dir, "tv_banner.png"));
+      } else {
+        fs.writeFileSync(path.join(dir, "tv_banner.png"), generateTvBannerPng());
+      }
       return cfg;
     },
   ]);

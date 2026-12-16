@@ -96,9 +96,11 @@ export default function BhavinWatchTabScreen() {
   // Sports State
   const [sportsChannels, setSportsChannels] = useState<BhavinIptvChannel[]>([]);
 
-  // Multiview State (2 live screens simultaneously!)
+  // Multiview State (2 live screens simultaneously + per-slot auto-backup failover!)
   const [multiSlot1, setMultiSlot1] = useState<BhavinIptvChannel | null>(null);
   const [multiSlot2, setMultiSlot2] = useState<BhavinIptvChannel | null>(null);
+  const [multiStreamIdx1, setMultiStreamIdx1] = useState(0);
+  const [multiStreamIdx2, setMultiStreamIdx2] = useState(0);
   const [multiAudioSlot, setMultiAudioSlot] = useState<1 | 2>(1);
   const [multiPickerSlot, setMultiPickerSlot] = useState<1 | 2 | null>(null);
   const [multiPickerQuery, setMultiPickerQuery] = useState("");
@@ -278,6 +280,32 @@ export default function BhavinWatchTabScreen() {
       playerState.activeChannelId,
       openChannelPlayer,
     ],
+  );
+
+  // Multiview auto-failover: tries next backup stream first, then switches to next channel on 401/error!
+  const handleMultiviewError = useCallback(
+    (slot: 1 | 2) => {
+      const ch = slot === 1 ? multiSlot1 : multiSlot2;
+      const curStreamIdx = slot === 1 ? multiStreamIdx1 : multiStreamIdx2;
+      if (ch && curStreamIdx + 1 < ch.streams.length) {
+        if (slot === 1) setMultiStreamIdx1(curStreamIdx + 1);
+        else setMultiStreamIdx2(curStreamIdx + 1);
+        return;
+      }
+      const pool = sportsChannels.length > 1 ? sportsChannels : channels;
+      if (!pool.length) return;
+      const idx = ch ? pool.findIndex((c) => c.id === ch.id) : -1;
+      const nextCh = pool[(idx + 1 + pool.length) % pool.length];
+      if (!nextCh) return;
+      if (slot === 1) {
+        setMultiSlot1(nextCh);
+        setMultiStreamIdx1(0);
+      } else {
+        setMultiSlot2(nextCh);
+        setMultiStreamIdx2(0);
+      }
+    },
+    [multiSlot1, multiSlot2, multiStreamIdx1, multiStreamIdx2, sportsChannels, channels],
   );
 
   const openEpgGuide = useCallback(async (ch: BhavinIptvChannel) => {
@@ -1336,11 +1364,12 @@ export default function BhavinWatchTabScreen() {
         >
           {(
             [
-              { slot: 1 as const, ch: multiSlot1 },
-              { slot: 2 as const, ch: multiSlot2 },
+              { slot: 1 as const, ch: multiSlot1, sIdx: multiStreamIdx1 },
+              { slot: 2 as const, ch: multiSlot2, sIdx: multiStreamIdx2 },
             ] as const
-          ).map(({ slot, ch }) => {
+          ).map(({ slot, ch, sIdx }) => {
             const audioOn = multiAudioSlot === slot;
+            const streamUrl = ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url;
             return (
               <View
                 key={slot}
@@ -1353,15 +1382,25 @@ export default function BhavinWatchTabScreen() {
                   borderColor: audioOn ? "#10b981" : "#262d3d",
                 }}
               >
-                {ch?.streams[0]?.url ? (
+                {streamUrl ? (
                   <BhavinPlayerView
                     style={{ flex: 1, width: "100%", height: "100%" }}
-                    url={ch.streams[0].url}
+                    url={streamUrl}
                     isLive
                     muted={!audioOn}
                     aspectMode="stretch"
                     pinchZoomEnabled={false}
                     cutoutFullscreen={false}
+                    onPlayerEvent={(ev) => {
+                      try {
+                        const m = JSON.parse(ev.nativeEvent.data) as {
+                          type?: string;
+                        };
+                        if (m.type === "error") handleMultiviewError(slot);
+                      } catch {
+                        // ignore
+                      }
+                    }}
                   />
                 ) : (
                   <View
@@ -1645,8 +1684,14 @@ export default function BhavinWatchTabScreen() {
                   <Pressable
                     key={c.id}
                     onPress={() => {
-                      if (multiPickerSlot === 1) setMultiSlot1(c);
-                      if (multiPickerSlot === 2) setMultiSlot2(c);
+                      if (multiPickerSlot === 1) {
+                        setMultiSlot1(c);
+                        setMultiStreamIdx1(0);
+                      }
+                      if (multiPickerSlot === 2) {
+                        setMultiSlot2(c);
+                        setMultiStreamIdx2(0);
+                      }
                       setMultiPickerSlot(null);
                     }}
                     style={{

@@ -106,6 +106,8 @@ export default function BhavinNativePlayerModal({
 
   const cmdSeqRef = useRef(0);
   const failCountRef = useRef(0);
+  const consecutiveChannelFailsRef = useRef(0);
+  const keepBannerOnNextResetRef = useRef(false);
   const posRef = useRef(startPositionMs);
   const durRef = useRef(0);
 
@@ -116,7 +118,10 @@ export default function BhavinNativePlayerModal({
 
   // Reset state whenever modal opens or content/channel changes
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      consecutiveChannelFailsRef.current = 0;
+      return;
+    }
     try {
       pauseMusicPlayer();
     } catch {
@@ -127,7 +132,12 @@ export default function BhavinNativePlayerModal({
     setDrawer("none");
     setShowHud(true);
     setIsBuffering(true);
-    setStatusBanner(null);
+    if (keepBannerOnNextResetRef.current) {
+      keepBannerOnNextResetRef.current = false;
+    } else {
+      setStatusBanner(null);
+      consecutiveChannelFailsRef.current = 0;
+    }
     setSpeed(1.0);
     setActiveExtSubUrl(undefined);
     setResumeOffsetMs(startPositionMs);
@@ -184,6 +194,54 @@ export default function BhavinNativePlayerModal({
     [sources, isLive],
   );
 
+  const triggerAutoFailover = useCallback(
+    (errLabel: string) => {
+      // Layer 1: Try all remaining verified backups of the current channel/movie first
+      if (
+        autoBackup &&
+        sources.length > 1 &&
+        failCountRef.current < sources.length - 1
+      ) {
+        failCountRef.current += 1;
+        const nextIdx = (sourceIdx + 1) % sources.length;
+        switchSource(
+          nextIdx,
+          `${errLabel} — switching to ${sources[nextIdx]?.label ?? `Backup #${nextIdx}`}...`,
+        );
+        return;
+      }
+
+      // Layer 2: For Live TV, if every backup of this channel failed (401 or other error),
+      // automatically switch to the next live channel (capped at 10 consecutive skips).
+      if (isLive && onChannelStep && consecutiveChannelFailsRef.current < 10) {
+        consecutiveChannelFailsRef.current += 1;
+        keepBannerOnNextResetRef.current = true;
+        setStatusBanner(
+          `${errLabel} on ${title} — auto-switching to next channel...`,
+        );
+        setTimeout(() => {
+          onChannelStep(1);
+        }, 350);
+        return;
+      }
+
+      setIsBuffering(false);
+      setStatusBanner(
+        `${errLabel}. Tap ${isLive ? "Backups" : "Video"} or CH+ to try another stream.`,
+      );
+    },
+    [autoBackup, sources, sourceIdx, switchSource, isLive, onChannelStep, title],
+  );
+
+  // Live buffering stall watchdog (9s): auto-switches backup/channel if a portal hangs silently
+  useEffect(() => {
+    if (!visible || !isLive || !isBuffering || !activeSource?.url) return;
+    const timer = setTimeout(() => {
+      triggerAutoFailover("Stream timeout");
+    }, 9000);
+    return () => clearTimeout(timer);
+  }, [visible, isLive, isBuffering, activeSource?.url, sourceIdx, triggerAutoFailover]);
+
   const handlePlayerEvent = useCallback(
     (ev: BhavinPlayerEvent) => {
       try {
@@ -200,6 +258,8 @@ export default function BhavinNativePlayerModal({
           audio?: BhavinPlayerTrackItem[];
           video?: BhavinPlayerTrackItem[];
           subtitles?: BhavinPlayerTrackItem[];
+          httpStatus?: number;
+          code?: string;
           message?: string;
         };
         if (msg.type === "progress") {
@@ -220,6 +280,7 @@ export default function BhavinNativePlayerModal({
           }
           if (msg.isPlaying) {
             failCountRef.current = 0;
+            consecutiveChannelFailsRef.current = 0;
           }
         } else if (msg.type === "tracks") {
           setAudioTracks(msg.audio ?? []);
@@ -228,26 +289,17 @@ export default function BhavinNativePlayerModal({
         } else if (msg.type === "aspectChanged" && msg.mode) {
           setAspectMode(msg.mode);
         } else if (msg.type === "error") {
-          // Instant Auto-Failover to next verified backup stream!
-          if (autoBackup && sources.length > 1 && failCountRef.current < sources.length - 1) {
-            failCountRef.current += 1;
-            const nextIdx = (sourceIdx + 1) % sources.length;
-            switchSource(
-              nextIdx,
-              `Stream failed — auto-switching to ${sources[nextIdx]?.label ?? `Backup #${nextIdx}`}...`,
-            );
-          } else {
-            setIsBuffering(false);
-            setStatusBanner(
-              `Playback error: ${msg.message ?? "stream unreachable"}. Tap Sources to try another link.`,
-            );
-          }
+          const errLabel =
+            msg.httpStatus && msg.httpStatus > 0
+              ? `Error ${msg.httpStatus}`
+              : msg.code || msg.message || "Stream error";
+          triggerAutoFailover(errLabel);
         }
       } catch {
         // ignore
       }
     },
-    [autoBackup, sources, sourceIdx, showFrameRate, switchSource],
+    [showFrameRate, triggerAutoFailover],
   );
 
   const cycleAspect = useCallback(() => {
