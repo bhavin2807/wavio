@@ -31,6 +31,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BhavinNativePlayerModal, {
   type BhavinPlayableSource,
 } from "@/components/bhavin/BhavinNativePlayerModal";
+import {
+  type BhavinLiveMatchOverlay,
+  BhavinOneCalendarView,
+  BhavinSportsHubView,
+} from "@/components/bhavin/BhavinSportsAndCalendarViews";
 import { TAB_BAR_CONTENT_HEIGHT } from "@/components/FloatingPlayer";
 import { BhavinPlayerView } from "@/modules/bhavin-player";
 import {
@@ -58,7 +63,7 @@ import useBhavinSettings, {
   type BhavinNuvioProfileId,
 } from "@/stores/bhavinSettings";
 
-type WatchMode = "livetv" | "epg" | "cinema" | "sports" | "multiview";
+type WatchMode = "livetv" | "epg" | "sports" | "calendar" | "cinema" | "multiview";
 
 const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
 
@@ -122,6 +127,10 @@ export default function BhavinWatchTabScreen() {
   const iptvFavoriteFolders = useBhavinSettings((s) => s.iptvFavoriteFolders);
   const toggleChannelInFolder = useBhavinSettings(
     (s) => s.toggleChannelInFolder,
+  );
+  const pinnedIptvGroups = useBhavinSettings((s) => s.pinnedIptvGroups);
+  const togglePinnedIptvGroup = useBhavinSettings(
+    (s) => s.togglePinnedIptvGroup,
   );
   const iptvReminders = useBhavinSettings((s) => s.iptvReminders);
   const toggleIptvReminder = useBhavinSettings((s) => s.toggleIptvReminder);
@@ -247,6 +256,7 @@ export default function BhavinWatchTabScreen() {
     startPositionMs: number;
     externalSubtitles: BhavinCinemaSubtitle[];
     activeChannelId?: string;
+    liveMatchOverlay?: BhavinLiveMatchOverlay | null;
     cinemaResumeKey?: {
       id: string;
       type: "movie" | "series";
@@ -436,7 +446,7 @@ export default function BhavinWatchTabScreen() {
   }, [visibleChannels, iptvRecentIds]);
 
   const openChannelPlayer = useCallback(
-    (ch: BhavinIptvChannel) => {
+    (ch: BhavinIptvChannel, matchOverlay?: BhavinLiveMatchOverlay) => {
       setPreviewChannel(null);
       recordIptvRecent(ch.id);
       const sources: BhavinPlayableSource[] = ch.streams.map((s) => ({
@@ -448,13 +458,18 @@ export default function BhavinWatchTabScreen() {
       setPlayerState({
         visible: true,
         title: ch.name,
-        subtitle: ch.now?.title ? `Now: ${ch.now.title}` : ch.group,
+        subtitle: matchOverlay
+          ? `${matchOverlay.league} · ${matchOverlay.homeTeam}${matchOverlay.awayTeam ? ` vs ${matchOverlay.awayTeam}` : ""}`
+          : ch.now?.title
+            ? `Now: ${ch.now.title}`
+            : ch.group,
         isLive: true,
         sources,
         initialSourceIdx: 0,
         startPositionMs: 0,
         externalSubtitles: [],
         activeChannelId: ch.id,
+        liveMatchOverlay: matchOverlay ?? null,
       });
     },
     [recordIptvRecent],
@@ -991,9 +1006,10 @@ export default function BhavinWatchTabScreen() {
             [
               { id: "livetv", label: "Live", Icon: Tv },
               { id: "epg", label: "EPG", Icon: CalendarDays },
-              { id: "cinema", label: "Cinema", Icon: Sparkles },
               { id: "sports", label: "Sports", Icon: RadioIcon },
-              { id: "multiview", label: "9× Multi", Icon: LayoutGrid },
+              { id: "calendar", label: "Cal", Icon: Clock },
+              { id: "cinema", label: "Cinema", Icon: Sparkles },
+              { id: "multiview", label: "9×", Icon: LayoutGrid },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = mode === id;
@@ -1250,16 +1266,30 @@ export default function BhavinWatchTabScreen() {
                   id: `FOLDER:${fname}`,
                   label: `📁 ${fname}${fids.length ? ` (${fids.length})` : ""}`,
                 })),
-                ...groups.map((g) => ({
-                  id: g.name,
-                  label: `${g.name} (${g.count})`,
-                })),
+                ...[...groups]
+                  .sort((a, b) => {
+                    const ap = pinnedIptvGroups.includes(a.name) ? 0 : 1;
+                    const bp = pinnedIptvGroups.includes(b.name) ? 0 : 1;
+                    return ap - bp;
+                  })
+                  .map((g) => ({
+                    id: g.name,
+                    label: `${pinnedIptvGroups.includes(g.name) ? "📌 " : ""}${g.name} (${g.count})`,
+                  })),
               ].map((chip) => {
                 const active = selectedGroup === chip.id;
+                const isGroupChip =
+                  chip.id !== "ALL" &&
+                  chip.id !== "FAVORITES" &&
+                  chip.id !== "RECENT" &&
+                  !chip.id.startsWith("FOLDER:");
                 return (
                   <Pressable
                     key={chip.id}
                     onPress={() => setSelectedGroup(chip.id)}
+                    onLongPress={() => {
+                      if (isGroupChip) togglePinnedIptvGroup(chip.id);
+                    }}
                     style={{
                       paddingHorizontal: 11,
                       paddingVertical: 6,
@@ -2156,149 +2186,43 @@ export default function BhavinWatchTabScreen() {
         </View>
       )}
 
-      {/* ==================== MODE 3: LIVE SPORTS HUB ==================== */}
+      {/* ==================== MODE 3: NUVIO+IPTV / MYTVONLINE3 GAME DAY SPORTS HUB ==================== */}
       {mode === "sports" && (
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={{
-            paddingHorizontal: 16,
-            paddingBottom: bottomPad,
-            gap: 10,
+        <BhavinSportsHubView
+          visibleChannels={visibleChannels}
+          sportsChannels={sportsChannels}
+          bottomPad={bottomPad}
+          onPlayChannel={(ch, matchOverlay) =>
+            openChannelPlayer(ch, matchOverlay)
+          }
+          onAddToMultiview={(ch) => {
+            setMultiSlots((prev) => {
+              const next = [...prev];
+              next[0] = ch;
+              persistMultiLineup(next);
+              return next;
+            });
+            setMode("multiview");
           }}
-        >
-          <View
-            style={{
-              backgroundColor: "#142220",
-              borderRadius: 14,
-              padding: 14,
-              borderWidth: 1,
-              borderColor: "#10b981",
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-            }}
-          >
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{ color: "#10b981", fontSize: 13, fontWeight: "800" }}
-              >
-                LIVE SPORTS HUB ({sportsChannels.length} Channels)
-              </Text>
-              <Text style={{ color: "#d1d5db", fontSize: 11, marginTop: 2 }}>
-                Cricket · Premier League · Sky Sports · TNT · Willow · Star
-                Sports · AceStream HD
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => {
-                fillSixMultiview("sports");
-                setMultiviewLayout("6");
-                setMode("multiview");
-              }}
-              style={{
-                paddingHorizontal: 11,
-                paddingVertical: 8,
-                borderRadius: 999,
-                backgroundColor: "#10b981",
-              }}
-            >
-              <Text style={{ color: "#000", fontSize: 11, fontWeight: "900" }}>
-                Watch 6× Live
-              </Text>
-            </Pressable>
-          </View>
+          onLaunchSixSports={() => {
+            fillSixMultiview("sports");
+            setMultiviewLayout("6");
+            setMode("multiview");
+          }}
+        />
+      )}
 
-          {sportsChannels.map((ch) => (
-            <Pressable
-              key={ch.id}
-              onPress={() => openChannelPlayer(ch)}
-              style={{
-                backgroundColor: "#161922",
-                borderRadius: 14,
-                padding: 13,
-                borderWidth: 1,
-                borderColor: "#232836",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 12,
-              }}
-            >
-              {ch.logo ? (
-                <Image
-                  source={{ uri: ch.logo }}
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 8,
-                    backgroundColor: "#0e1015",
-                  }}
-                  resizeMode="contain"
-                />
-              ) : (
-                <View
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 8,
-                    backgroundColor: "#1f2534",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <RadioIcon size={20} color="#10b981" />
-                </View>
-              )}
-              <View style={{ flex: 1, gap: 3 }}>
-                <Text
-                  numberOfLines={1}
-                  style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}
-                >
-                  {ch.name}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: ch.now ? "#10b981" : "#9ca3af",
-                    fontSize: 12,
-                    fontWeight: "600",
-                  }}
-                >
-                  {ch.now?.title ?? ch.group}
-                </Text>
-                {ch.backupCount > 0 && (
-                  <Text style={{ color: "#38bdf8", fontSize: 10.5 }}>
-                    {ch.backupCount} verified auto-backups ready
-                  </Text>
-                )}
-              </View>
-              <Pressable
-                onPress={(e) => {
-                  e.stopPropagation();
-                  setMultiSlots((prev) => {
-                    const next = [...prev];
-                    next[0] = ch;
-                    persistMultiLineup(next);
-                    return next;
-                  });
-                  setMode("multiview");
-                }}
-                style={{
-                  paddingHorizontal: 9,
-                  paddingVertical: 6,
-                  borderRadius: 8,
-                  backgroundColor: "#1f2534",
-                }}
-              >
-                <Text
-                  style={{ color: "#e5e7eb", fontSize: 10, fontWeight: "700" }}
-                >
-                  +Multi
-                </Text>
-              </Pressable>
-            </Pressable>
-          ))}
-        </ScrollView>
+      {/* ==================== MODE 3B: NUVIO+IPTV ONE CALENDAR ==================== */}
+      {mode === "calendar" && (
+        <BhavinOneCalendarView
+          visibleChannels={visibleChannels}
+          bottomPad={bottomPad}
+          onPlayChannel={(ch) => openChannelPlayer(ch)}
+          onOpenCinema={(card) => {
+            setMode("cinema");
+            void openCinemaDetail(card);
+          }}
+        />
       )}
 
       {/* ==================== MODE 4: 6-SCREEN SIMULTANEOUS IPTV MULTIVIEW ==================== */}
@@ -3213,6 +3137,7 @@ export default function BhavinWatchTabScreen() {
         onPlayNextEpisode={
           nextEpisode ? () => void handlePlayNextEpisode() : undefined
         }
+        liveMatchOverlay={playerState.liveMatchOverlay ?? null}
         recentChannels={playerState.isLive ? recentChannelItems : []}
         onSelectRecentChannel={
           playerState.isLive

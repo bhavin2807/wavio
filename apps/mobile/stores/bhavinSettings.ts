@@ -19,6 +19,13 @@ export type BhavinNuvioProfileId =
   | "p4_sports";
 export type BhavinSubtitleSize = "small" | "medium" | "large" | "xlarge";
 export type BhavinSubtitleColor = "white" | "yellow" | "cyan";
+export type BhavinVpnMode =
+  | "off"
+  | "http_only"
+  | "all_streams"
+  | "mediaflow_proxy";
+export type BhavinPlaylistMixMode = "off" | "auto" | "smooth" | "club";
+export type BhavinSpatialAudioMode = "off" | "dolby_atmos" | "sony_360";
 
 export interface BhavinContinueWatchItem {
   id: string;
@@ -86,6 +93,23 @@ interface BhavinSettingsStore {
   dspPresetByOutput: Record<BhavinAudioOutputKind, string>;
   sweetFadeSec: number;
   offlineCacheCapGb: number;
+  playlistMixMode: BhavinPlaylistMixMode;
+  loudnessNormalization: boolean;
+  spatialAudioMode: BhavinSpatialAudioMode;
+  tasteExcludedArtists: string[];
+  tasteExcludedTrackIds: string[];
+  activeJamCode: string;
+  activeJamIsHost: boolean;
+
+  // ---- Nuvio+IPTV Sports Hub, One Calendar, MYTVOnline3 Pinned & VPN ----
+  followedSportsTeams: string[];
+  sportsHideScores: boolean;
+  sportsGameAutoplay: boolean;
+  sportsScoreAlerts: boolean;
+  pinnedIptvGroups: string[];
+  calendarHideSpoilers: boolean;
+  vpnMode: BhavinVpnMode;
+  vpnAllowLan: boolean;
 
   // ---- TiviMate Premium + iMPlayer + Sparkle TV + Nuvio Live TV ----
   iptvAutoBackup: boolean;
@@ -153,6 +177,23 @@ interface BhavinSettingsStore {
   setDspAutoSwitchByOutput: (v: boolean) => void;
   setSweetFadeSec: (sec: number) => void;
   setOfflineCacheCapGb: (gb: number) => void;
+  setPlaylistMixMode: (m: BhavinPlaylistMixMode) => void;
+  setLoudnessNormalization: (v: boolean) => void;
+  setSpatialAudioMode: (m: BhavinSpatialAudioMode) => void;
+  toggleExcludeTasteArtist: (artist: string) => void;
+  toggleExcludeTasteTrack: (trackId: string) => void;
+  setActiveJam: (code: string, isHost: boolean) => void;
+  clearActiveJam: () => void;
+  toggleFollowedSportsTeam: (team: string) => void;
+  setSportsHideScores: (v: boolean) => void;
+  setSportsGameAutoplay: (v: boolean) => void;
+  setSportsScoreAlerts: (v: boolean) => void;
+  togglePinnedIptvGroup: (group: string) => void;
+  setCalendarHideSpoilers: (v: boolean) => void;
+  setVpnMode: (m: BhavinVpnMode) => void;
+  setVpnAllowLan: (v: boolean) => void;
+  exportBackupJson: () => string;
+  importBackupJson: (raw: string) => { ok: boolean; message: string };
   syncDspForCurrentOutput: () => { type: BhavinAudioOutputKind; name: string };
 
   setIptvAutoBackup: (v: boolean) => void;
@@ -258,6 +299,22 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       },
       sweetFadeSec: 3,
       offlineCacheCapGb: 5,
+      playlistMixMode: "auto",
+      loudnessNormalization: true,
+      spatialAudioMode: "dolby_atmos",
+      tasteExcludedArtists: [],
+      tasteExcludedTrackIds: [],
+      activeJamCode: "",
+      activeJamIsHost: false,
+
+      followedSportsTeams: ["India", "Arsenal", "Mumbai Indians", "Lakers"],
+      sportsHideScores: false,
+      sportsGameAutoplay: true,
+      sportsScoreAlerts: true,
+      pinnedIptvGroups: [],
+      calendarHideSpoilers: false,
+      vpnMode: "mediaflow_proxy",
+      vpnAllowLan: true,
 
       iptvAutoBackup: true,
       iptvAutoReconnect: true,
@@ -596,6 +653,137 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
               : [item, ...s.watchlist],
           };
         }),
+
+      setPlaylistMixMode: (playlistMixMode) => set({ playlistMixMode }),
+      setLoudnessNormalization: (loudnessNormalization) =>
+        set({ loudnessNormalization }),
+      setSpatialAudioMode: (spatialAudioMode) => set({ spatialAudioMode }),
+      toggleExcludeTasteArtist: (artist) =>
+        set((s) => {
+          const clean = artist.trim();
+          if (!clean) return s;
+          const has = s.tasteExcludedArtists.some(
+            (a) => a.toLowerCase() === clean.toLowerCase(),
+          );
+          return {
+            tasteExcludedArtists: has
+              ? s.tasteExcludedArtists.filter(
+                  (a) => a.toLowerCase() !== clean.toLowerCase(),
+                )
+              : [...s.tasteExcludedArtists, clean].slice(-40),
+          };
+        }),
+      toggleExcludeTasteTrack: (trackId) =>
+        set((s) => ({
+          tasteExcludedTrackIds: s.tasteExcludedTrackIds.includes(trackId)
+            ? s.tasteExcludedTrackIds.filter((id) => id !== trackId)
+            : [...s.tasteExcludedTrackIds, trackId].slice(-100),
+        })),
+      setActiveJam: (activeJamCode, activeJamIsHost) =>
+        set({ activeJamCode: activeJamCode.trim().toUpperCase(), activeJamIsHost }),
+      clearActiveJam: () => set({ activeJamCode: "", activeJamIsHost: false }),
+      toggleFollowedSportsTeam: (team) =>
+        set((s) => {
+          const clean = team.trim();
+          if (!clean) return s;
+          const has = s.followedSportsTeams.some(
+            (t) => t.toLowerCase() === clean.toLowerCase(),
+          );
+          return {
+            followedSportsTeams: has
+              ? s.followedSportsTeams.filter(
+                  (t) => t.toLowerCase() !== clean.toLowerCase(),
+                )
+              : [clean, ...s.followedSportsTeams].slice(0, 40),
+          };
+        }),
+      setSportsHideScores: (sportsHideScores) => set({ sportsHideScores }),
+      setSportsGameAutoplay: (sportsGameAutoplay) => set({ sportsGameAutoplay }),
+      setSportsScoreAlerts: (sportsScoreAlerts) => set({ sportsScoreAlerts }),
+      togglePinnedIptvGroup: (group) =>
+        set((s) => ({
+          pinnedIptvGroups: s.pinnedIptvGroups.includes(group)
+            ? s.pinnedIptvGroups.filter((g) => g !== group)
+            : [group, ...s.pinnedIptvGroups].slice(0, 12),
+        })),
+      setCalendarHideSpoilers: (calendarHideSpoilers) =>
+        set({ calendarHideSpoilers }),
+      setVpnMode: (vpnMode) => set({ vpnMode }),
+      setVpnAllowLan: (vpnAllowLan) => set({ vpnAllowLan }),
+      exportBackupJson: () => {
+        const s = get();
+        return JSON.stringify(
+          {
+            bhavinBackupVersion: 5,
+            exportedAt: new Date().toISOString(),
+            audioOutputMode: s.audioOutputMode,
+            dspPresetId: s.dspPresetId,
+            dspBands: s.dspBands,
+            sweetFadeSec: s.sweetFadeSec,
+            offlineCacheCapGb: s.offlineCacheCapGb,
+            playlistMixMode: s.playlistMixMode,
+            loudnessNormalization: s.loudnessNormalization,
+            spatialAudioMode: s.spatialAudioMode,
+            tasteExcludedArtists: s.tasteExcludedArtists,
+            iptvFavoriteIds: s.iptvFavoriteIds,
+            iptvFavoriteFolders: s.iptvFavoriteFolders,
+            iptvReminders: s.iptvReminders,
+            pinnedIptvGroups: s.pinnedIptvGroups,
+            followedSportsTeams: s.followedSportsTeams,
+            multiviewLayout: s.multiviewLayout,
+            multiviewSavedChannelIds: s.multiviewSavedChannelIds,
+            watchlist: s.watchlist,
+            vpnMode: s.vpnMode,
+            afrEnabled: s.afrEnabled,
+            autoSkipIntro: s.autoSkipIntro,
+            autoSkipRecap: s.autoSkipRecap,
+          },
+          null,
+          2,
+        );
+      },
+      importBackupJson: (raw) => {
+        try {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          if (!parsed || typeof parsed !== "object") {
+            return { ok: false, message: "Invalid JSON backup format." };
+          }
+          const patch: Partial<BhavinSettingsStore> = {};
+          if (Array.isArray(parsed.iptvFavoriteIds))
+            patch.iptvFavoriteIds = parsed.iptvFavoriteIds as string[];
+          if (
+            parsed.iptvFavoriteFolders &&
+            typeof parsed.iptvFavoriteFolders === "object"
+          )
+            patch.iptvFavoriteFolders = parsed.iptvFavoriteFolders as Record<
+              string,
+              string[]
+            >;
+          if (Array.isArray(parsed.pinnedIptvGroups))
+            patch.pinnedIptvGroups = parsed.pinnedIptvGroups as string[];
+          if (Array.isArray(parsed.followedSportsTeams))
+            patch.followedSportsTeams = parsed.followedSportsTeams as string[];
+          if (Array.isArray(parsed.iptvReminders))
+            patch.iptvReminders = parsed.iptvReminders as BhavinIptvReminder[];
+          if (Array.isArray(parsed.tasteExcludedArtists))
+            patch.tasteExcludedArtists = parsed.tasteExcludedArtists as string[];
+          if (Array.isArray(parsed.watchlist))
+            patch.watchlist = parsed.watchlist as BhavinWatchlistItem[];
+          if (typeof parsed.sweetFadeSec === "number")
+            patch.sweetFadeSec = parsed.sweetFadeSec;
+          if (typeof parsed.offlineCacheCapGb === "number")
+            patch.offlineCacheCapGb = parsed.offlineCacheCapGb;
+          if (typeof parsed.afrEnabled === "boolean")
+            patch.afrEnabled = parsed.afrEnabled;
+          set(patch);
+          return {
+            ok: true,
+            message: `Restored ${Object.keys(patch).length} setting groups successfully!`,
+          };
+        } catch {
+          return { ok: false, message: "Could not parse backup JSON." };
+        }
+      },
     }),
     {
       name: "bhavinSettingsStore",

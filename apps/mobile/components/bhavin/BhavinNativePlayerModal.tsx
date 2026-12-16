@@ -69,6 +69,14 @@ interface BhavinNativePlayerModalProps {
   episode?: number;
   nextEpisodeLabel?: string;
   onPlayNextEpisode?: () => void;
+  liveMatchOverlay?: {
+    league: string;
+    homeTeam: string;
+    awayTeam: string;
+    homeScore: string;
+    awayScore: string;
+    statusText: string;
+  } | null;
   recentChannels?: { id: string; name: string }[];
   onSelectRecentChannel?: (channelId: string) => void;
   onChannelStep?: (delta: -1 | 1) => void;
@@ -102,6 +110,7 @@ export default function BhavinNativePlayerModal({
   episode,
   nextEpisodeLabel,
   onPlayNextEpisode,
+  liveMatchOverlay,
   recentChannels = [],
   onSelectRecentChannel,
   onChannelStep,
@@ -598,6 +607,41 @@ export default function BhavinNativePlayerModal({
               }}
             >
               <ActivityIndicator size="large" color="#10b981" />
+            </View>
+          )}
+
+          {/* Nuvio+IPTV Live Game Score Panel Overlay */}
+          {isLive && liveMatchOverlay && (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: 18,
+                top: showHud ? 76 : 18,
+                backgroundColor: "rgba(10, 14, 22, 0.88)",
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderWidth: 1,
+                borderColor: "#10b981",
+                gap: 2,
+              }}
+            >
+              <Text
+                style={{
+                  color: "#10b981",
+                  fontSize: 9.5,
+                  fontWeight: "900",
+                }}
+              >
+                ● {liveMatchOverlay.league} · {liveMatchOverlay.statusText}
+              </Text>
+              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "900" }}>
+                {liveMatchOverlay.homeTeam} {liveMatchOverlay.homeScore}
+                {liveMatchOverlay.awayTeam
+                  ? `  vs  ${liveMatchOverlay.awayTeam} ${liveMatchOverlay.awayScore}`
+                  : ""}
+              </Text>
             </View>
           )}
 

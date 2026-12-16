@@ -618,30 +618,198 @@ async function renderView() {
     });
   }
 
+  else if (state.view === "sports") {
+    root.innerHTML = `
+      <div class="panel-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="color:#10b981;font-size:11px;font-weight:900;">NUVIO+IPTV &amp; MYTVONLINE3 GAME DAY SPORTS HUB</div>
+            <h2 style="margin:4px 0 0;">Live Scores, League Tables &amp; Auto-Matched IPTV Channels</h2>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="sp-table-btn" class="btn secondary">🏆 EPL Table</button>
+            <button id="sp-refresh-btn" class="btn">↻ Refresh Live</button>
+          </div>
+        </div>
+        <div class="chips" style="margin-top:10px;">
+          ${[["all","All Sports"],["cricket","Cricket Live"],["soccer/eng.1","Premier League"],["soccer/uefa.champions","UCL"],["soccer/esp.1","LaLiga"],["basketball/nba","NBA"],["football/nfl","NFL"],["hockey/nhl","NHL"],["racing/f1","F1"],["mma/ufc","UFC"]].map(([id,lbl]) => `<button class="chip ${(state.sportsLeague||"all")===id?"active":""}" data-splg="${id}">${lbl}</button>`).join("")}
+        </div>
+      </div>
+      <div id="sp-body" class="channel-list" style="margin-top:12px;"><div style="color:#9ca3af;">Loading live matches...</div></div>
+    `;
+    const loadSportsView = async () => {
+      const lg = state.sportsLeague || "all";
+      const box = $("sp-body");
+      if (!box) return;
+      const evs = [];
+      if (lg === "all" || lg === "cricket") {
+        try {
+          const cr = await bhavinApi("/bhavin/sports?league=cricket&day=0");
+          if (cr?.events) evs.push(...cr.events);
+        } catch {}
+      }
+      const espnMap = [
+        ["soccer/eng.1", "Premier League", ["sky sports premier","sky sports main","tnt sports","usa network","peacock","bein","star sports"]],
+        ["soccer/uefa.champions", "Champions League", ["tnt sports","cbs sports","paramount","sony ten","sony sports","bein"]],
+        ["soccer/esp.1", "LaLiga", ["laliga","premier sports","espn","bein"]],
+        ["basketball/nba", "NBA", ["nba","tnt","espn","sky sports arena"]],
+        ["football/nfl", "NFL", ["nfl","sky sports nfl","espn","fox","cbs","nbc"]],
+        ["hockey/nhl", "NHL", ["nhl","espn","tnt","sportsnet"]],
+        ["racing/f1", "Formula 1", ["sky sports f1","f1","espn"]],
+        ["mma/ufc", "UFC", ["ufc","tnt sports","espn","sony ten"]],
+      ].filter(([id]) => lg === "all" || lg === id);
+      await Promise.all(espnMap.map(async ([path, label, kws]) => {
+        try {
+          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`);
+          const d = await r.json();
+          for (const ev of (d.events || []).slice(0, 12)) {
+            const comp = (ev.competitions || [])[0] || {};
+            const cs = comp.competitors || [];
+            const hm = cs.find((c) => c.homeAway === "home") || cs[0] || {};
+            const aw = cs.find((c) => c.homeAway === "away") || cs[1] || {};
+            const hName = hm.team?.shortDisplayName || hm.athlete?.displayName || ev.name || "";
+            const aName = aw.team?.shortDisplayName || aw.athlete?.displayName || "";
+            const st = ev.status?.type?.state || "pre";
+            const matched = state.channels.filter((ch) => {
+              const hay = `${ch.name} ${ch.now?.title || ""}`.toLowerCase();
+              return kws.some((k) => hay.includes(k));
+            }).slice(0, 3);
+            evs.push({
+              leagueName: label,
+              status: st,
+              statusText: ev.status?.type?.shortDetail || "",
+              homeTeam: hName,
+              awayTeam: aName,
+              homeScore: hm.score || "",
+              awayScore: aw.score || "",
+              channels: matched,
+            });
+          }
+        } catch {}
+      }));
+      evs.sort((a, b) => ({ in: 0, pre: 1, post: 2 }[a.status] ?? 1) - ({ in: 0, pre: 1, post: 2 }[b.status] ?? 1));
+      if (!evs.length) {
+        box.innerHTML = `<div class="panel-box" style="color:#9ca3af;">No matches found for this filter right now.</div>`;
+        return;
+      }
+      box.innerHTML = evs.slice(0, 40).map((ev, idx) => `
+        <div class="channel-row" style="align-items:flex-start;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;width:100%;">
+            <span style="font-size:11px;font-weight:900;color:${ev.status==="in"?"#ef4444":"#10b981"};">${ev.status==="in"?"● LIVE · ":""}${ev.leagueName} · ${ev.statusText}</span>
+            <span style="font-weight:900;font-size:14px;color:#fff;">${ev.homeTeam} ${ev.homeScore}${ev.awayTeam ? ` — ${ev.awayScore} ${ev.awayTeam}` : ""}</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${(ev.channels || []).slice(0, 3).map((ch, ci) => `<button class="btn secondary" style="padding:4px 9px;font-size:11px;" data-sp-ev="${idx}" data-sp-ch="${ci}">▶ ${ch.name}</button>`).join("") || `<span style="font-size:11px;color:#6b7280;">Tap Live TV to browse sports networks</span>`}
+          </div>
+        </div>`).join("");
+      box.querySelectorAll("[data-sp-ev]").forEach((btn) => {
+        btn.onclick = () => {
+          const ev = evs[Number(btn.dataset.spEv)];
+          const mch = ev.channels[Number(btn.dataset.spCh)];
+          const full = state.channels.find((c) => c.id === mch.id) || mch;
+          if (full?.streams?.length) {
+            openVideoModal({ title: full.name, subtitle: `${ev.leagueName} · ${ev.homeTeam} vs ${ev.awayTeam}`, isLive: true, sources: full.streams, channelIdx: state.channels.indexOf(full) });
+          } else if (mch.streamUrl) {
+            openVideoModal({ title: mch.name, subtitle: ev.leagueName, isLive: true, sources: [{ url: mch.streamUrl, label: mch.quality || "HD" }], channelIdx: 0 });
+          }
+        };
+      });
+    };
+    root.querySelectorAll("[data-splg]").forEach((b) => { b.onclick = () => { state.sportsLeague = b.dataset.splg; renderView(); }; });
+    $("sp-refresh-btn").onclick = () => loadSportsView();
+    $("sp-table-btn").onclick = async () => {
+      const box = $("sp-body");
+      box.innerHTML = `<div style="color:#9ca3af;">Loading Premier League Standings...</div>`;
+      try {
+        const r = await fetch("https://site.api.espn.com/apis/v2/sports/soccer/eng.1/standings");
+        const d = await r.json();
+        const ents = d?.children?.[0]?.standings?.entries || [];
+        box.innerHTML = `<div class="panel-box"><h3 style="margin:0 0 10px;">🏆 ${d.name || "Premier League Standings"}</h3>` + ents.map((e, i) => {
+          const st = Object.fromEntries((e.stats || []).map((x) => [x.name, x.displayValue]));
+          return `<div style="display:flex;justify-content:space-between;padding:6px 4px;border-bottom:1px solid #232a3b;font-size:12.5px;"><span><b>${st.rank || i+1}.</b> ${e.team?.shortDisplayName}</span><span style="color:#10b981;font-weight:800;">P:${st.gamesPlayed||""} W:${st.wins||""} D:${st.ties||""} L:${st.losses||""} · <b>${st.points||""} pts</b></span></div>`;
+        }).join("") + `</div>`;
+      } catch {
+        box.innerHTML = `<div class="panel-box" style="color:#f87171;">Could not load standings table.</div>`;
+      }
+    };
+    void loadSportsView();
+  }
+
   else if (state.view === "ai") {
     const mixes = state.aiData?.mixes || [];
     root.innerHTML = `
-      <div class="panel-box">
-        <div style="color:#10b981;font-size:11px;font-weight:800;">AI TASTE DNA</div>
-        <h2 style="margin:4px 0 8px;">${state.aiData?.analytics?.personality || "Personalized Hi-Res Bollywood & Gujarati Mixes"}</h2>
+      <div class="panel-box" style="border-color:#10b981;">
+        <div style="color:#10b981;font-size:11px;font-weight:900;">🎙️ SPOTIFY AI DJ ("DJ BHAVIN") · HOST A JAM</div>
+        <h2 style="margin:4px 0 8px;">${state.aiData?.analytics?.personality || "Personalized Hi-Res Bollywood & Gujarati DJ"}</h2>
+        <div class="chips">
+          ${[["auto","🎙️ Spin AI DJ"],["upbeat","Bollywood Party"],["bollywood90s","90s Gold"],["gujarati","Gujarati Garba"],["sufi","Sufi Unplugged"],["workout","Workout Bass"],["chill","Late Night Chill"]].map(([v,lbl]) => `<button class="chip" data-dj="${v}">${lbl}</button>`).join("")}
+        </div>
+        <div id="dj-msg" style="color:#6ee7b7;font-size:12px;min-height:16px;margin-bottom:8px;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button id="jam-host-btn" class="btn">🎧 Start Live Jam Room</button>
+          <input id="jam-join-code" class="field" style="max-width:190px;" placeholder="Jam Code (BHV...)" />
+          <button id="jam-join-btn" class="btn secondary">Join Jam</button>
+          <span id="jam-status" style="color:#10b981;font-size:12px;align-self:center;font-weight:800;">${state.jamCode ? `Active Jam: ${state.jamCode}` : ""}</span>
+        </div>
         <div style="display:flex;gap:8px;">
-          <input id="ai-prompt" class="field" placeholder="e.g. Rainy drive Arijit, Gujarati Garba, 90s Kumar Sanu..." />
+          <input id="ai-prompt" class="field" placeholder="Custom AI Prompt: e.g. Rainy drive Arijit, Gujarati Garba, 90s Kumar Sanu..." />
           <button id="ai-gen" class="btn">Generate &amp; Play</button>
         </div>
       </div>
-      <div class="channel-list">${mixes.map((m, i) => `
+      <div class="channel-list" style="margin-top:10px;">${mixes.map((m, i) => `
         <div class="channel-row" data-mix="${i}">
           <div class="info"><div style="font-weight:800;font-size:14px;">${m.title}</div><div style="font-size:11.5px;color:#9ca3af;">${m.subtitle} (${m.tracks?.length || 0} Hi-Res tracks)</div></div>
           <button class="btn">▶ Play</button>
         </div>`).join("")}
       </div>`;
+    root.querySelectorAll("[data-dj]").forEach((btn) => {
+      btn.onclick = async () => {
+        $("dj-msg").textContent = "🎙️ DJ Bhavin is spinning your Hi-Res set...";
+        const res = await bhavinApi("/bhavin/ai-dj", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ vibe: btn.dataset.dj }),
+        });
+        if (res?.mix?.tracks?.length) {
+          $("dj-msg").textContent = res.djIntro || "Spinning DJ Bhavin!";
+          playTrackList(res.mix.tracks, 0);
+        }
+      };
+    });
+    $("jam-host-btn").onclick = async () => {
+      const cur = state.queue[state.qIdx] || null;
+      const res = await bhavinApi("/bhavin/jam/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track: cur ? { id: cur.id, title: cur.title, artist: cur.artist } : null, positionMs: 0, isPlaying: true }),
+      });
+      if (res?.code) {
+        state.jamCode = res.code;
+        $("jam-status").textContent = `Hosting Jam: ${res.code} (share with friends!)`;
+      }
+    };
+    $("jam-join-btn").onclick = async () => {
+      const code = $("jam-join-code").value.trim().toUpperCase();
+      if (!code) return;
+      const res = await bhavinApi(`/bhavin/jam/${encodeURIComponent(code)}`);
+      if (res?.ok) {
+        state.jamCode = code;
+        $("jam-status").textContent = `Joined ${res.host}'s Jam (${code}) · ${res.listeners?.length || 1} listeners`;
+      } else {
+        $("jam-status").textContent = `Jam "${code}" not found`;
+      }
+    };
     root.querySelectorAll("[data-mix]").forEach((el) => {
       el.onclick = () => playTrackList(mixes[Number(el.dataset.mix)].tracks || [], 0);
     });
     $("ai-gen").onclick = async () => {
       const p = $("ai-prompt").value.trim();
       if (!p) return;
-      const res = await bhavinApi(`/bhavin/ai-playlists?prompt=${encodeURIComponent(p)}`);
+      const res = await bhavinApi("/bhavin/ai-playlists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: p }),
+      });
       if (res?.mix?.tracks?.length) playTrackList(res.mix.tracks, 0);
     };
   }
@@ -772,7 +940,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v4.1 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v5.0 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 
@@ -805,6 +973,27 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("audio-play").onclick = () => { if (aEl.paused) { aEl.play(); $("audio-play").textContent = "⏸"; } else { aEl.pause(); $("audio-play").textContent = "▶"; } };
   $("audio-prev").onclick = () => { if (state.queue.length) playTrackList(state.queue, (state.qIdx - 1 + state.queue.length) % state.queue.length); };
   $("audio-next").onclick = () => { if (state.queue.length) playTrackList(state.queue, (state.qIdx + 1) % state.queue.length); };
+  if ($("audio-dna")) {
+    $("audio-dna").onclick = async () => {
+      const tr = state.queue[state.qIdx];
+      if (!tr) return;
+      const dna = await bhavinApi(`/bhavin/songdna?title=${encodeURIComponent(tr.title || "")}&artist=${encodeURIComponent(tr.artist || "")}&album=${encodeURIComponent(tr.album || "")}`);
+      const root = $("content");
+      if (root && dna?.ok) {
+        root.innerHTML = `
+          <div class="panel-box" style="border-color:#10b981;">
+            <div style="color:#10b981;font-size:11px;font-weight:900;">🧬 SPOTIFY SONGDNA · QOBUZ LINER NOTES · AMAZON X-RAY</div>
+            <h2 style="margin:6px 0 2px;">${dna.title}</h2>
+            <div style="color:#9ca3af;font-size:13px;margin-bottom:12px;">${dna.artist}${dna.album ? ` · ${dna.album}` : ""}${dna.releaseDate ? ` · ${dna.releaseDate}` : ""}</div>
+            <h4 style="color:#c084fc;margin:10px 0 4px;">Qobuz Digital Liner Notes</h4>
+            <p style="color:#e5e7eb;font-size:13px;line-height:1.6;">${dna.linerNotes || ""}</p>
+            <h4 style="color:#38bdf8;margin:10px 0 4px;">Amazon Music X-Ray &amp; Track Credits</h4>
+            <ul style="color:#d1d5db;font-size:12.5px;line-height:1.7;">${(dna.xrayFacts || []).map((f) => `<li>${f}</li>`).join("")}</ul>
+            ${dna.artistBio ? `<h4 style="color:#10b981;margin:10px 0 4px;">About ${dna.artist}</h4><p style="color:#9ca3af;font-size:12.5px;line-height:1.6;">${dna.artistBio}</p>` : ""}
+          </div>`;
+      }
+    };
+  }
   aEl.ontimeupdate = () => {
     if (aEl.duration) {
       $("audio-seek").value = String(Math.round((aEl.currentTime / aEl.duration) * 100));

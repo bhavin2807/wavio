@@ -3,9 +3,11 @@ import { LinearGradient } from "expo-linear-gradient";
 import { type Href, useIsFocused, useRouter } from "expo-router";
 import AudioLines from "lucide-react-native/icons/audio-lines";
 import Captions from "lucide-react-native/icons/captions";
+import Car from "lucide-react-native/icons/car";
 import Cast from "lucide-react-native/icons/cast";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import EllipsisVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Info from "lucide-react-native/icons/info";
 import ListMusic from "lucide-react-native/icons/list-music";
 import ListTree from "lucide-react-native/icons/list-tree";
 import Mic2 from "lucide-react-native/icons/mic-vocal";
@@ -29,8 +31,10 @@ import { Uniwind } from "uniwind";
 import AnimatedHeart from "@/components/AnimatedHeart";
 import AudiobookChaptersSheet from "@/components/audiobooks/AudiobookChaptersSheet";
 import AudiobookFavoriteToggle from "@/components/audiobooks/AudiobookFavoriteToggle";
+import BhavinCarModeModal from "@/components/bhavin/BhavinCarModeModal";
 import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
 import BhavinSignalPathModal from "@/components/bhavin/BhavinSignalPathModal";
+import BhavinSongDnaModal from "@/components/bhavin/BhavinSongDnaModal";
 import BhavinVideoModal from "@/components/bhavin/BhavinVideoModal";
 import FadeOut from "@/components/FadeOut";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
@@ -77,6 +81,7 @@ import { useIsOnline } from "@/hooks/useIsOnline";
 import { useKeepScreenAwake } from "@/hooks/useKeepScreenAwake";
 import { useTrackArtwork } from "@/hooks/useTrackArtwork";
 import { indexPastAudiobook } from "@/services/audiobookPlayback";
+import { syncBhavinJam } from "@/services/bhavinV5Hub";
 import { useEnabledFeatures } from "@/services/features";
 import {
   PODCAST_SEEK_BACKWARD_SECONDS,
@@ -269,7 +274,34 @@ export default function PlayerScreen() {
   const [showBhavinVideo, setShowBhavinVideo] = useState(false);
   const [showBhavinHub, setShowBhavinHub] = useState(false);
   const [showSignalPath, setShowSignalPath] = useState(false);
+  const [showSongDna, setShowSongDna] = useState(false);
+  const [showCarMode, setShowCarMode] = useState(false);
   const bhavinDspEnabled = useBhavinSettings((s) => s.dspEnabled);
+  const activeJamCode = useBhavinSettings((s) => s.activeJamCode);
+  const activeJamIsHost = useBhavinSettings((s) => s.activeJamIsHost);
+
+  // Live Spotify Host a Jam broadcast when hosting a room
+  useEffect(() => {
+    if (!activeJamCode || !activeJamIsHost || !playingTrack) return;
+    const pushJam = () => {
+      void syncBhavinJam(
+        activeJamCode,
+        {
+          id: playingTrack.id,
+          title: playingTrack.title ?? "Track",
+          artist: playingTrack.artist ?? "",
+          album: playingTrack.album,
+          artwork: playingTrack.artwork,
+          url: playingTrack.url,
+        },
+        0,
+        isPlaying,
+      );
+    };
+    pushJam();
+    const id = setInterval(pushJam, 8000);
+    return () => clearInterval(id);
+  }, [activeJamCode, activeJamIsHost, playingTrack, isPlaying]);
   const coverSize = Math.max(
     0,
     Math.min(coverArea.width - 48, coverArea.height),
@@ -1077,9 +1109,29 @@ export default function PlayerScreen() {
                   accessibilityLabel="Audiophile Signal Path & Spectrum"
                 >
                   <AudioLines
-                    size={22}
+                    size={21}
                     color={bhavinDspEnabled ? emerald500 : "#c084fc"}
                   />
+                </FadeOut>
+                <FadeOut
+                  testID="player-bhavin-songdna-button"
+                  hitSlop={ICON_HIT_SLOP}
+                  onPress={() => setShowSongDna(true)}
+                  disabled={!playingTrack}
+                  accessibilityLabel="SongDNA, Liner Notes & Host a Jam"
+                >
+                  <Info
+                    size={21}
+                    color={activeJamCode ? emerald500 : "#38bdf8"}
+                  />
+                </FadeOut>
+                <FadeOut
+                  testID="player-bhavin-carmode-button"
+                  hitSlop={ICON_HIT_SLOP}
+                  onPress={() => setShowCarMode(true)}
+                  accessibilityLabel="Car Mode"
+                >
+                  <Car size={21} color="white" />
                 </FadeOut>
                 <FadeOut
                   testID="player-bhavin-video-button"
@@ -1128,6 +1180,18 @@ export default function PlayerScreen() {
         track={playingTrack ?? null}
         isPlaying={isPlaying}
         onClose={() => setShowSignalPath(false)}
+      />
+      <BhavinSongDnaModal
+        visible={showSongDna}
+        track={playingTrack ?? null}
+        isPlaying={isPlaying}
+        onClose={() => setShowSongDna(false)}
+      />
+      <BhavinCarModeModal
+        visible={showCarMode}
+        track={playingTrack ?? null}
+        isPlaying={isPlaying}
+        onClose={() => setShowCarMode(false)}
       />
       <PlayerSheets
         actionsSheetRef={actionsSheetRef}

@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import { type Href, useRouter } from "expo-router";
 import AudioLines from "lucide-react-native/icons/audio-lines";
 import Check from "lucide-react-native/icons/check";
@@ -62,6 +63,7 @@ import {
   fetchBhavinAiPlaylists,
   generateBhavinAiPromptMix,
 } from "@/services/bhavinAi";
+import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
 import {
   type BhavinBootstrapSummary,
   runBhavinAutoBootstrap,
@@ -245,6 +247,32 @@ export default function BhavinSuperHubScreen() {
   const setSweetFadeSec = useBhavinSettings((s) => s.setSweetFadeSec);
   const offlineCacheCapGb = useBhavinSettings((s) => s.offlineCacheCapGb);
   const setOfflineCacheCapGb = useBhavinSettings((s) => s.setOfflineCacheCapGb);
+  const playlistMixMode = useBhavinSettings((s) => s.playlistMixMode);
+  const setPlaylistMixMode = useBhavinSettings((s) => s.setPlaylistMixMode);
+  const loudnessNormalization = useBhavinSettings(
+    (s) => s.loudnessNormalization,
+  );
+  const setLoudnessNormalization = useBhavinSettings(
+    (s) => s.setLoudnessNormalization,
+  );
+  const spatialAudioMode = useBhavinSettings((s) => s.spatialAudioMode);
+  const setSpatialAudioMode = useBhavinSettings((s) => s.setSpatialAudioMode);
+  const tasteExcludedArtists = useBhavinSettings((s) => s.tasteExcludedArtists);
+  const tasteExcludedTrackIds = useBhavinSettings(
+    (s) => s.tasteExcludedTrackIds,
+  );
+  const vpnMode = useBhavinSettings((s) => s.vpnMode);
+  const setVpnMode = useBhavinSettings((s) => s.setVpnMode);
+  const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
+  const setVpnAllowLan = useBhavinSettings((s) => s.setVpnAllowLan);
+  const exportBackupJson = useBhavinSettings((s) => s.exportBackupJson);
+  const importBackupJson = useBhavinSettings((s) => s.importBackupJson);
+
+  const [djBusy, setDjBusy] = useState(false);
+  const [djIntro, setDjIntro] = useState<string | null>(null);
+  const [settingsSearch, setSettingsSearch] = useState("");
+  const [backupDraft, setBackupDraft] = useState("");
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
 
   // TiviMate AFR + Nuvio IntroDB + Xtream + EPG Offset
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
@@ -337,6 +365,43 @@ export default function BhavinSuperHubScreen() {
       source: { type: "mix", name: mix.title },
     });
   }, []);
+
+  const handleLaunchAiDj = useCallback(
+    async (vibe: string) => {
+      if (djBusy) return;
+      setDjBusy(true);
+      setDjIntro("DJ Bhavin is curating your Hi-Res set...");
+      try {
+        const res = await fetchBhavinAiDj({
+          vibe,
+          excludeIds: tasteExcludedTrackIds,
+          excludeArtists: tasteExcludedArtists,
+        });
+        if (res?.mix?.tracks?.length) {
+          setDjIntro(res.djIntro);
+          setMixes((prev) => [
+            res.mix,
+            ...prev.filter((m) => m.id !== res.mix.id),
+          ]);
+          handlePlayMix(res.mix, 0);
+        } else {
+          setDjIntro("Could not reach DJ Bhavin — check ma.bhavin.lat login.");
+        }
+      } finally {
+        setDjBusy(false);
+      }
+    },
+    [djBusy, tasteExcludedTrackIds, tasteExcludedArtists, handlePlayMix],
+  );
+
+  const ctrlMatches = useCallback(
+    (keywords: string) => {
+      const q = settingsSearch.trim().toLowerCase();
+      if (!q) return true;
+      return keywords.toLowerCase().includes(q);
+    },
+    [settingsSearch],
+  );
 
   const handleCreatePromptMix = useCallback(
     async (rawPrompt?: string) => {
@@ -757,6 +822,128 @@ export default function BhavinSuperHubScreen() {
 
             {aiError && (
               <Text style={{ color: "#f87171", fontSize: 12 }}>{aiError}</Text>
+            )}
+          </View>
+
+          {/* Spotify AI DJ ("DJ Bhavin") Interactive Card */}
+          <View
+            style={{
+              backgroundColor: "#11241e",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1.5,
+              borderColor: "#10b981",
+              gap: 10,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    color: "#6ee7b7",
+                    fontSize: 10,
+                    fontWeight: "900",
+                    letterSpacing: 0.7,
+                  }}
+                >
+                  SPOTIFY AI DJ · TIDAL & QOBUZ HI-RES
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}
+                >
+                  DJ Bhavin — Live Personal Radio
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void handleLaunchAiDj("auto")}
+                disabled={djBusy}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  paddingHorizontal: 14,
+                  paddingVertical: 9,
+                  borderRadius: 999,
+                  backgroundColor: "#10b981",
+                }}
+              >
+                {djBusy ? (
+                  <ActivityIndicator size="small" color="#000" />
+                ) : (
+                  <Play size={13} color="#000" fill="#000" />
+                )}
+                <Text
+                  style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                >
+                  Spin DJ
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {[
+                { id: "auto", label: "Auto Vibe" },
+                { id: "upbeat", label: "Bollywood Party" },
+                { id: "bollywood90s", label: "90s Gold" },
+                { id: "gujarati", label: "Gujarati Garba" },
+                { id: "sufi", label: "Sufi Unplugged" },
+                { id: "workout", label: "Workout Bass" },
+                { id: "chill", label: "Late Night Chill" },
+              ].map((v) => (
+                <Pressable
+                  key={v.id}
+                  onPress={() => void handleLaunchAiDj(v.id)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    backgroundColor: "#0c1b16",
+                    borderWidth: 1,
+                    borderColor: "#1a4d3c",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#d1fae5",
+                      fontSize: 11,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {v.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            {djIntro && (
+              <Text
+                style={{
+                  color: "#a7f3d0",
+                  fontSize: 12,
+                  lineHeight: 17,
+                  fontWeight: "600",
+                }}
+              >
+                🎙️ {djIntro}
+              </Text>
+            )}
+            {(tasteExcludedArtists.length > 0 ||
+              tasteExcludedTrackIds.length > 0) && (
+              <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                Taste Exclusions active: {tasteExcludedArtists.length} artists ·{" "}
+                {tasteExcludedTrackIds.length} tracks skipped by DJ
+              </Text>
             )}
           </View>
 
@@ -1237,7 +1424,36 @@ export default function BhavinSuperHubScreen() {
             gap: 14,
           }}
         >
+          {/* Nuvio+IPTV Search Settings Bar */}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              backgroundColor: "#161922",
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              borderWidth: 1,
+              borderColor: "#252b3b",
+            }}
+          >
+            <Search size={15} color="#10b981" />
+            <TextInput
+              value={settingsSearch}
+              onChangeText={setSettingsSearch}
+              placeholder="Search settings: DSP, EQ, Atmos, Mix, VPN, AFR, Nuvio, Backup..."
+              placeholderTextColor="#6b7280"
+              style={{
+                flex: 1,
+                color: "#fff",
+                fontSize: 13,
+                paddingVertical: 9,
+                paddingHorizontal: 8,
+              }}
+            />
+          </View>
+
           {/* Connected Systems Status Dashboard (Zero Setup Clutter) */}
+          {ctrlMatches("status ready sync v5 nuvio iptv roon plexamp") && (
           <View
             style={{
               backgroundColor: "#11241e",
@@ -1264,11 +1480,11 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v4.1 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    All Systems Ready (v5.0 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
-                  Music Assistant · Roon Signal Path · Plexamp · Symfonium DSP · Nuvio 4K · TiviMate 9× Multiview — zero setup.
+                  Spotify AI DJ/Jam/SongDNA · Tidal/Qobuz/Amazon · Roon · Symfonium · Nuvio Sports & Calendar · TiviMate 9×.
                 </Text>
               </View>
               <Pressable
@@ -1349,8 +1565,10 @@ export default function BhavinSuperHubScreen() {
               </Text>
             )}
           </View>
+          )}
 
           {/* Nuvio Official Cloud Sync (Android + TV + iPhone/iPad + PC + MacBook) */}
+          {ctrlMatches("nuvio cloud sync account profile login") && (
           <View
             style={{
               backgroundColor: "#161922",
@@ -1571,8 +1789,10 @@ export default function BhavinSuperHubScreen() {
               </Text>
             )}
           </View>
+          )}
 
           {/* Symfonium Premium Native Hardware DSP & 10-Band AutoEQ Console */}
+          {ctrlMatches("symfonium dsp eq equalizer autoeq bass spatial preamp dac") && (
           <View
             style={{
               backgroundColor: "#161922",
@@ -1937,8 +2157,10 @@ export default function BhavinSuperHubScreen() {
               </View>
             </View>
           </View>
+          )}
 
           {/* Hi-Res 32-bit/192kHz Audio Engine */}
+          {ctrlMatches("hires audio 32 bit 192 flac pcm sweet fade mix atmos sony 360 loudness cache spotify tidal qobuz amazon") && (
           <View
             style={{
               backgroundColor: "#161922",
@@ -2077,7 +2299,114 @@ export default function BhavinSuperHubScreen() {
                 })}
               </View>
             </View>
+
+            {/* Spotify Playlist Mix Mode */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
+                Spotify Playlist Mix Transitions ({playlistMixMode.toUpperCase()})
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {(["off", "auto", "smooth", "club"] as const).map((m) => {
+                  const active = playlistMixMode === m;
+                  return (
+                    <Pressable
+                      key={m}
+                      onPress={() => setPlaylistMixMode(m)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 7,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 11,
+                          fontWeight: "800",
+                          textTransform: "capitalize",
+                        }}
+                      >
+                        {m}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Tidal & Amazon Spatial Audio (Dolby Atmos / Sony 360) */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
+                Tidal / Amazon Immersive Spatial Audio
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {(
+                  [
+                    { id: "off", label: "Stereo Pure" },
+                    { id: "dolby_atmos", label: "Dolby Atmos" },
+                    { id: "sony_360", label: "Sony 360" },
+                  ] as const
+                ).map((sp) => {
+                  const active = spatialAudioMode === sp.id;
+                  return (
+                    <Pressable
+                      key={sp.id}
+                      onPress={() => setSpatialAudioMode(sp.id)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 7,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {sp.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Tidal / Spotify / Amazon Loudness Normalization */}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
+                  Loudness Normalization (ReplayGain)
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                  Keeps volume consistent across Spotify, Tidal, Qobuz & FLAC
+                </Text>
+              </View>
+              <Switch
+                value={loudnessNormalization}
+                onValueChange={setLoudnessNormalization}
+                trackColor={{ false: "#2b3242", true: "#059669" }}
+                thumbColor={loudnessNormalization ? "#ecfdf5" : "#9ca3af"}
+              />
+            </View>
           </View>
+          )}
 
           {/* Video Quality, Stretch-Ignore-Notch & 100% Acoustic Sync */}
           <View
@@ -2802,6 +3131,185 @@ export default function BhavinSuperHubScreen() {
                 </FocusCard>
               ))}
           </View>
+
+          {/* Nuvio+IPTV Built-in VPN / Proxy Routing Control */}
+          {ctrlMatches("vpn proxy wireguard openvpn mediaflow lan network") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: vpnMode !== "off" ? "#10b981" : "#242938",
+                gap: 11,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  NUVIO+IPTV STREAM PRIVACY & PROXY ROUTING
+                </Text>
+                <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                  Stream VPN & MediaFlow Proxy Mode
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {(
+                  [
+                    { id: "off", label: "Direct (Off)" },
+                    { id: "http_only", label: "HTTP Streams" },
+                    { id: "all_streams", label: "HTTP + HTTPS" },
+                    { id: "mediaflow_proxy", label: "MediaFlow Proxy ✓" },
+                  ] as const
+                ).map((opt) => {
+                  const active = vpnMode === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => setVpnMode(opt.id)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 7,
+                        borderRadius: 9,
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
+                    Allow Local LAN & Home Devices
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Keeps Chromecast, UPnP & local servers reachable
+                  </Text>
+                </View>
+                <Switch
+                  value={vpnAllowLan}
+                  onValueChange={setVpnAllowLan}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={vpnAllowLan ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+            </View>
+          )}
+
+          {/* MYTVOnline3 / Nuvio Full Backup & Restore (JSON) */}
+          {ctrlMatches("backup restore export import json settings transfer") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  MYTVONLINE3 · FULL BACKUP & RESTORE
+                </Text>
+                <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                  Export / Restore All Settings & Favorites
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Transfers EQ, Pinned Groups, Sports Teams, Reminders, Folders &
+                  Watchlist in 1 tap.
+                </Text>
+              </View>
+              <Pressable
+                onPress={async () => {
+                  const json = exportBackupJson();
+                  await Clipboard.setStringAsync(json);
+                  setBackupStatus(
+                    `Copied full v5.0 backup (${json.length} chars) to clipboard!`,
+                  );
+                }}
+                style={{
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#10b981",
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}>
+                  Copy Full Backup JSON
+                </Text>
+              </Pressable>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={backupDraft}
+                  onChangeText={setBackupDraft}
+                  placeholder="Paste backup JSON here to restore..."
+                  placeholderTextColor="#6b7280"
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <Pressable
+                  onPress={() => {
+                    const res = importBackupJson(backupDraft);
+                    setBackupStatus(res.message);
+                    if (res.ok) setBackupDraft("");
+                  }}
+                  disabled={!backupDraft.trim()}
+                  style={{
+                    paddingHorizontal: 14,
+                    borderRadius: 10,
+                    backgroundColor: "#1e293b",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{ color: "#10b981", fontSize: 12, fontWeight: "900" }}
+                  >
+                    Restore
+                  </Text>
+                </Pressable>
+              </View>
+              {backupStatus && (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {backupStatus}
+                </Text>
+              )}
+            </View>
+          )}
         </ScrollView>
       )}
 
