@@ -1,4 +1,4 @@
-import { requireNativeViewManager, requireOptionalNativeModule } from "expo";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
 import type { ViewProps } from "react-native";
 import { Platform, View } from "react-native";
 
@@ -129,7 +129,7 @@ export function getBhavinPvrStatus(): {
 
 const NativeBhavinPlayerView =
   Platform.OS === "android"
-    ? requireNativeViewManager<BhavinPlayerViewProps>("BhavinPlayer")
+    ? requireNativeView<BhavinPlayerViewProps>("BhavinPlayer")
     : null;
 
 export function BhavinPlayerView(props: BhavinPlayerViewProps) {
