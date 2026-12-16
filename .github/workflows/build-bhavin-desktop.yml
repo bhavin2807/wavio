@@ -30,10 +30,12 @@ jobs:
           NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
           AUTO_USER: ${{ secrets.BHAVIN_PERSONAL_USER }}
           AUTO_PASS: ${{ secrets.BHAVIN_PERSONAL_PASS }}
+          FRIENDS_USER: ${{ secrets.BHAVIN_FRIENDS_USER }}
+          FRIENDS_PASS: ${{ secrets.BHAVIN_FRIENDS_PASS }}
         run: |
           set -euo pipefail
           mkdir -p out-friends out-personal
-          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"friends", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:"", autoPass:""}))'
+          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"friends", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:process.env.FRIENDS_USER||"", autoPass:process.env.FRIENDS_PASS||""}))'
           npm run dist:win
           cp dist/Bhavin-*.exe out-friends/
           rm -rf dist
@@ -45,12 +47,12 @@ jobs:
           name: Bhavin-Desktop-win-personal
           path: desktop/out-personal/*.exe
           retention-days: 30
-      - name: Publish clean Windows installer to GitHub Release v5.0.0
+      - name: Publish clean Windows installer to GitHub Release v5.1.0
         working-directory: desktop/out-friends
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v5.0.0 Bhavin-*.exe --clobber -R "${{ github.repository }}"
+        run: gh release upload v5.1.0 Bhavin-*.exe --clobber -R "${{ github.repository }}"
 
   build-mac:
     runs-on: macos-15
@@ -70,10 +72,12 @@ jobs:
           NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
           AUTO_USER: ${{ secrets.BHAVIN_PERSONAL_USER }}
           AUTO_PASS: ${{ secrets.BHAVIN_PERSONAL_PASS }}
+          FRIENDS_USER: ${{ secrets.BHAVIN_FRIENDS_USER }}
+          FRIENDS_PASS: ${{ secrets.BHAVIN_FRIENDS_PASS }}
         run: |
           set -euo pipefail
           mkdir -p out-friends out-personal
-          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"friends", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:"", autoPass:""}))'
+          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"friends", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:process.env.FRIENDS_USER||"", autoPass:process.env.FRIENDS_PASS||""}))'
           npm run dist:mac
           cp dist/Bhavin-*.dmg out-friends/
           rm -rf dist
@@ -86,9 +90,9 @@ jobs:
           name: Bhavin-Desktop-mac-personal
           path: desktop/out-personal/*.dmg
           retention-days: 30
-      - name: Publish clean MacBook DMGs to GitHub Release v5.0.0
+      - name: Publish clean MacBook DMGs to GitHub Release v5.1.0
         working-directory: desktop/out-friends
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v5.0.0 Bhavin-*.dmg --clobber -R "${{ github.repository }}"
+        run: gh release upload v5.1.0 Bhavin-*.dmg --clobber -R "${{ github.repository }}"

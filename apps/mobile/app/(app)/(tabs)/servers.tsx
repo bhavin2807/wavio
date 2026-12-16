@@ -1480,7 +1480,7 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v5.0 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    All Systems Ready (v5.1 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
@@ -3148,19 +3148,23 @@ export default function BhavinSuperHubScreen() {
                 <Text
                   style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
                 >
-                  NUVIO+IPTV STREAM PRIVACY & PROXY ROUTING
+                  PRIVADOVPN LIVE TUNNEL · STREAM PRIVACY & PROXY
                 </Text>
                 <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
-                  Stream VPN & MediaFlow Proxy Mode
+                  Built-In PrivadoVPN (HTTP Streams)
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Routes http:// IPTV streams via your live PrivadoVPN tunnel
+                  automatically (bypasses ISP blocks, zero extra VPN app).
                 </Text>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 {(
                   [
+                    { id: "http_only", label: "🔒 PrivadoVPN HTTP ✓" },
+                    { id: "all_streams", label: "HTTP + HTTPS VPN" },
+                    { id: "mediaflow_proxy", label: "MediaFlow Only" },
                     { id: "off", label: "Direct (Off)" },
-                    { id: "http_only", label: "HTTP Streams" },
-                    { id: "all_streams", label: "HTTP + HTTPS" },
-                    { id: "mediaflow_proxy", label: "MediaFlow Proxy ✓" },
                   ] as const
                 ).map((opt) => {
                   const active = vpnMode === opt.id;

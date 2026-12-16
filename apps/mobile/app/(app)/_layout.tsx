@@ -374,10 +374,13 @@ export default function AppLayout() {
     // switch); NetInfo's optimistic default would otherwise leave us "online".
     void probeServer();
 
-    // Auto-wire AudioMuse-AI & Lidarr integrations right after hydration
+    // Auto-wire AudioMuse-AI, Audiobookshelf, Lidarr & SoulSync AFTER scoped stores finish rehydrating!
     setTimeout(() => {
-      void runBhavinAutoBootstrap();
-    }, 600);
+      void runBhavinAutoBootstrap(true);
+    }, 1000);
+    setTimeout(() => {
+      void runBhavinAutoBootstrap(true);
+    }, 3500);
   }, [isAuthenticated]);
 
   // Persist the play queue to the server, and the in-flight track and podcast

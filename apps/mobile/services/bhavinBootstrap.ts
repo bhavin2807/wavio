@@ -80,8 +80,8 @@ export async function runBhavinAutoBootstrap(
     if (!integ) return { ok: false, connected, ready };
     const isAdmin = isBhavinAdminUser(useAuthBase.getState().username);
 
-    // 1. AudioMuse-AI (admin only)
-    if (isAdmin && integ.audioMuse?.serverUrl) {
+    // 1. AudioMuse-AI (available for BOTH Bhavin & Friends — sonic discovery only!)
+    if (integ.audioMuse?.serverUrl) {
       const am = useAudioMuseBase.getState();
       if (!am.isConnected || force) {
         try {

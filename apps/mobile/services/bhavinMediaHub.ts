@@ -91,11 +91,54 @@ export interface BhavinCinemaStream {
   resRank: number;
   hdr: string[];
   audio: string[];
+  languages?: string[];
   size: string;
   cached: boolean;
   source: string;
   headers: Record<string, string>;
   filename: string;
+}
+
+/**
+ * Routes plain http:// (or all) IPTV streams through VPS 1's live PrivadoVPN tunnel
+ * (/subsonic/bhavin/vpn-stream) while leaving local LAN / *.bhavin.lat untouched.
+ */
+export function wrapBhavinVpnStreamUrl(
+  rawUrl: string,
+  vpnMode: "off" | "http_only" | "all_streams" | "mediaflow_proxy",
+  allowLan: boolean,
+  username?: string | null,
+  password?: string | null,
+): string {
+  if (!rawUrl || vpnMode === "off" || vpnMode === "mediaflow_proxy") {
+    return rawUrl;
+  }
+  const lower = rawUrl.toLowerCase();
+  const isHttp = lower.startsWith("http://");
+  const isHttps = lower.startsWith("https://");
+  if (!isHttp && !isHttps) return rawUrl;
+  if (vpnMode === "http_only" && !isHttp) return rawUrl;
+  if (lower.includes("/bhavin/vpn-stream")) return rawUrl;
+  if (
+    allowLan &&
+    (lower.includes(".bhavin.lat") ||
+      lower.includes("://192.168.") ||
+      lower.includes("://10.") ||
+      lower.includes("://127.0.0.1") ||
+      lower.includes("://localhost"))
+  ) {
+    return rawUrl;
+  }
+  if (!username || !password) return rawUrl;
+  const qs = new URLSearchParams({
+    url: rawUrl,
+    u: username,
+    p: password,
+    v: "1.16.1",
+    c: "bhavin",
+    f: "json",
+  });
+  return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/vpn-stream?${qs.toString()}`;
 }
 
 export interface BhavinCinemaSubtitle {

@@ -35,6 +35,7 @@ export type BhavinPlayerViewProps = ViewProps & {
   subtitleColor?: "white" | "yellow" | "cyan";
   subtitleBgOpacity?: number;
   aspectMode?: BhavinPlayerAspectMode;
+  preferHindiAudio?: boolean;
   pinchZoomEnabled?: boolean;
   cutoutFullscreen?: boolean;
   command?: string;

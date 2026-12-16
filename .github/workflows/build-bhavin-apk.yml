@@ -36,8 +36,8 @@ jobs:
       EXPO_PUBLIC_ENV: production
       EXPO_PUBLIC_BHAVIN_EDITION: ${{ matrix.edition }}
       EXPO_PUBLIC_NUVIO_ANON_KEY: ${{ secrets.NUVIO_ANON_KEY }}
-      EXPO_PUBLIC_BHAVIN_AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || '' }}
-      EXPO_PUBLIC_BHAVIN_AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || '' }}
+      EXPO_PUBLIC_BHAVIN_AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || secrets.BHAVIN_FRIENDS_USER }}
+      EXPO_PUBLIC_BHAVIN_AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || secrets.BHAVIN_FRIENDS_PASS }}
       APP_VARIANT: production
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"
@@ -64,11 +64,11 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Android SDK Licenses & Platforms
+      - name: Install Android SDK Licenses, Platforms & NDK
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" || true
           "$SDKMANAGER" "platforms;android-37" || true
 
       - name: Install dependencies
@@ -138,10 +138,10 @@ jobs:
           path: dist/${{ matrix.apk_filename }}
           retention-days: 30
 
-      - name: Publish clean Friends APK to GitHub Release v5.0.0
+      - name: Publish clean Friends APK to GitHub Release v5.1.0
         if: matrix.edition == 'friends'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/Bhavin-Friends.apk dist/Bhavin.apk
-          gh release upload v5.0.0 dist/Bhavin-Friends.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"
+          gh release upload v5.1.0 dist/Bhavin-Friends.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"

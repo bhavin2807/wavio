@@ -726,7 +726,6 @@ export default function LoginScreen() {
   useEffect(() => {
     if (
       autoLoginAttemptedRef.current ||
-      !IS_PERSONAL_EDITION ||
       !BHAVIN_PERSONAL_AUTO_LOGIN.username ||
       !BHAVIN_PERSONAL_AUTO_LOGIN.password ||
       servers.length > 0 ||

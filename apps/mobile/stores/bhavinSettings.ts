@@ -313,7 +313,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       sportsScoreAlerts: true,
       pinnedIptvGroups: [],
       calendarHideSpoilers: false,
-      vpnMode: "mediaflow_proxy",
+      vpnMode: "http_only",
       vpnAllowLan: true,
 
       iptvAutoBackup: true,

@@ -1,6 +1,6 @@
-/* Bhavin Desktop & iOS PWA Super-App v4.1 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
+/* Bhavin Desktop & iOS PWA Super-App v5.1 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
  * Unified Feishin Music + Roon Signal Path + Plexamp FFT Visualizer + TiviMate Live TV/EPG/9x Multiview +
- * Nuvio 4K Cinema/IntroDB + Symfonium 36 AutoEQ WebAudio Hardware DSP + Official Nuvio Cloud Sync
+ * Built-In PrivadoVPN HTTP Tunnel + Nuvio 4K Cinema (Hindi/Gujarati Auto-Best) + Symfonium AutoEQ DSP + Nuvio Cloud Sync
  */
 const MA_BASE = "https://ma.bhavin.lat/subsonic";
 const NUVIO_API = "https://api.nuvio.tv";
@@ -178,7 +178,11 @@ async function bhavinApi(path, opts = {}) {
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
   const headers = { ...(opts.headers || {}) };
   if (state.auth?.maToken) headers.Authorization = `Bearer ${state.auth.maToken}`;
-  const r = await fetch(`${base}${path}`, { ...opts, headers });
+  const sep = path.includes("?") ? "&" : "?";
+  const authQs = !state.auth?.maToken && state.auth?.username
+    ? `${sep}u=${encodeURIComponent(state.auth.username)}&p=${encodeURIComponent(state.auth.password || "")}`
+    : "";
+  const r = await fetch(`${base}${path}${authQs}`, { ...opts, headers });
   return r.json();
 }
 function coverUrl(id) {
@@ -189,6 +193,37 @@ function coverUrl(id) {
 function streamUrl(id) {
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
   return `${base}/rest/stream?${subsonicParams({ id, format: "raw", maxBitRate: "0" })}`;
+}
+function wrapVpnStreamUrl(rawUrl) {
+  const clean = (rawUrl || "").trim();
+  if (!clean || !clean.startsWith("http://")) return clean;
+  if (/^http:\/\/(127\.|10\.|192\.168\.|100\.|localhost)/i.test(clean)) return clean;
+  if (clean.includes("bhavin.lat") || clean.includes("/bhavin/vpn-stream")) return clean;
+  const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
+  const qs = new URLSearchParams({
+    url: clean,
+    u: state.auth?.username || "",
+    p: state.auth?.password || "",
+  });
+  return `${base}/bhavin/vpn-stream?${qs.toString()}`;
+}
+function rankCinemaStreams(list) {
+  const score = (s) => {
+    const langs = (s.languages || []).join(" ").toLowerCase();
+    const hay = `${s.name || ""} ${s.label || ""} ${langs} ${(s.audio || []).join(" ")}`.toLowerCase();
+    let sc = 0;
+    if (/gujarati|\bguj\b/.test(hay)) sc += 320;
+    if (/hindi|\bhin\b|bollywood/.test(hay)) sc += 260;
+    if (/dual[\s._-]?audio|multi[\s._-]?audio/.test(hay)) sc += 140;
+    if (s.cached) sc += 120;
+    const res = String(s.resolution || "").toLowerCase();
+    if (res.includes("2160") || res.includes("4k")) sc += 95;
+    else if (res.includes("1080")) sc += 75;
+    else if (res.includes("720")) sc += 45;
+    if (/atmos|truehd|dts|dd\+|eac3|5\.1/.test(hay)) sc += 25;
+    return sc;
+  };
+  return [...list].sort((a, b) => score(b) - score(a));
 }
 
 // ---- Official Nuvio Cloud Sync (api.nuvio.tv — 100% shared with Android, TV & iOS!) ----
@@ -285,13 +320,14 @@ function playTrackList(tracks, idx = 0) {
   $("audio-play").textContent = "⏸";
 }
 
-// ---- Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV) ----
-function attachStream(videoEl, url, onError) {
+// ---- Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + PrivadoVPN HTTP Tunnel) ----
+function attachStream(videoEl, rawUrl, onError) {
   let hls = null;
   let ts = null;
-  const lower = (url || "").toLowerCase();
-  const isM3u8 = lower.includes(".m3u8");
-  const isTs = lower.includes(".ts") || (!lower.includes(".mp4") && !lower.includes(".mkv") && !isM3u8 && /:\d+\/|^http/.test(lower) && !lower.includes("mediaflow"));
+  const url = wrapVpnStreamUrl(rawUrl);
+  const probe = (rawUrl || url || "").toLowerCase();
+  const isM3u8 = probe.includes(".m3u8");
+  const isTs = probe.includes(".ts") || (!probe.includes(".mp4") && !probe.includes(".mkv") && !isM3u8 && /:\d+\/|^http/.test(probe) && !probe.includes("mediaflow"));
 
   if (isM3u8 && videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
     // Native Apple iOS/iPadOS/macOS Safari HLS engine (supports AirPlay & iOS PiP!)
@@ -900,14 +936,22 @@ async function playCinemaCard(card) {
   const id = card.imdbId || card.id;
   const target = card.type === "series" ? `${id}:1:1` : id;
   const res = await bhavinApi(`/bhavin/cinema/streams?type=${card.type}&id=${encodeURIComponent(target)}`);
-  const streams = (res?.streams || []).map((s) => ({
+  const ranked = rankCinemaStreams(res?.streams || []);
+  const streams = ranked.map((s) => ({
     url: s.url,
-    label: [s.resolution, ...(s.hdr || []), ...(s.audio || []), s.size].filter(Boolean).join(" · "),
+    label: [
+      ...(s.languages || []).map((l) => (/hindi|gujarati/i.test(l) ? `🇮🇳 ${l}` : l)),
+      s.cached ? "⚡RD" : "",
+      s.resolution,
+      ...(s.hdr || []),
+      ...(s.audio || []).map((a) => `🔊 ${a}`),
+      s.size,
+    ].filter(Boolean).join(" · "),
   }));
   if (streams.length) {
     openVideoModal({
       title: card.name,
-      subtitle: card.year || "",
+      subtitle: streams[0].label || card.year || "",
       isLive: false,
       sources: streams,
       imdbId: id,
@@ -930,17 +974,17 @@ async function performLogin(url, username, password) {
     const tr = await fetch("https://ma.bhavin.lat/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ credentials: { username, password } }),
+      body: JSON.stringify({ provider_id: "builtin", credentials: { username, password } }),
     });
     const tj = await tr.json();
-    maToken = tj?.access_token || "";
+    maToken = tj?.access_token || tj?.token || "";
   } catch {}
   state.auth = { url: cleanUrl, username, password, maToken };
   localStorage.setItem("bhavin_auth", JSON.stringify(state.auth));
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v5.0 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v5.1 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 
@@ -1043,7 +1087,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (state.auth?.username && state.auth?.password) {
     try { await performLogin(state.auth.url, state.auth.username, state.auth.password); return; } catch {}
   }
-  if (state.buildCfg.edition === "personal" && state.buildCfg.autoUser && state.buildCfg.autoPass) {
+  if (state.buildCfg.autoUser && state.buildCfg.autoPass) {
     $("login-user").value = state.buildCfg.autoUser;
     $("login-pass").value = state.buildCfg.autoPass;
     try { await performLogin(MA_BASE, state.buildCfg.autoUser, state.buildCfg.autoPass); } catch {}

@@ -81,8 +81,24 @@ class BhavinNativeMediaPlayerView(
   private var startPositionMs: Long = 0L
   private var lastCommand: String? = null
   private var aspectMode: String = "stretch"
+  private var preferHindiAudio: Boolean = true
   private var pinchZoomEnabled: Boolean = true
   private var zoomScale: Float = 1.0f
+
+  private val measureAndLayout = Runnable {
+    if (width > 0 && height > 0) {
+      measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+      )
+      layout(left, top, right, bottom)
+    }
+  }
+
+  override fun requestLayout() {
+    super.requestLayout()
+    post(measureAndLayout)
+  }
 
   private val playerView: PlayerView = PlayerView(context).apply {
     layoutParams = ViewGroup.LayoutParams(
@@ -309,18 +325,26 @@ class BhavinNativeMediaPlayerView(
       C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
     }
 
+    val tParamsBuilder = exo.trackSelectionParameters.buildUpon()
+    if (preferHindiAudio) {
+      tParamsBuilder.setPreferredAudioLanguages("gu", "guj", "hi", "hin", "en")
+    }
     if (isUltraLiteMode) {
       // Cap adaptive studio multiview streams to 360p25 so 9 concurrent screens stay fluid
-      exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+      tParamsBuilder
         .setMaxVideoSize(640, 360)
         .setMaxVideoFrameRate(25)
-        .build()
     } else if (isLiteMode) {
       // Cap adaptive multiview streams to 540p30 so 6 concurrent players run smoothly
-      exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+      tParamsBuilder
         .setMaxVideoSize(960, 540)
         .setMaxVideoFrameRate(30)
-        .build()
+    }
+    exo.trackSelectionParameters = tParamsBuilder.build()
+    exo.videoScalingMode = if (aspectMode == "zoom") {
+      C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+    } else {
+      C.VIDEO_SCALING_MODE_SCALE_TO_FIT
     }
 
     exo.volume = if (isMuted) 0f else 1f
@@ -612,15 +636,44 @@ class BhavinNativeMediaPlayerView(
     }
   }
 
+  fun setPreferHindiAudio(enabled: Boolean) {
+    preferHindiAudio = enabled
+    player?.let { exo ->
+      val b = exo.trackSelectionParameters.buildUpon()
+      if (enabled) {
+        b.setPreferredAudioLanguages("gu", "guj", "hi", "hin", "en")
+      } else {
+        b.setPreferredAudioLanguages()
+      }
+      exo.trackSelectionParameters = b.build()
+    }
+  }
+
   fun setAspectMode(mode: String?) {
     aspectMode = mode ?: "stretch"
     zoomScale = 1.0f
     playerView.scaleX = 1.0f
     playerView.scaleY = 1.0f
-    playerView.resizeMode = when (aspectMode) {
+    val targetResize = when (aspectMode) {
       "fit" -> AspectRatioFrameLayout.RESIZE_MODE_FIT
       "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
       else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    }
+    post {
+      playerView.resizeMode = targetResize
+      val contentFrame = playerView.findViewById<AspectRatioFrameLayout>(
+        androidx.media3.ui.R.id.exo_content_frame
+      )
+      contentFrame?.resizeMode = targetResize
+      player?.videoScalingMode = if (aspectMode == "zoom") {
+        C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+      } else {
+        C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+      }
+      contentFrame?.requestLayout()
+      playerView.requestLayout()
+      measureAndLayout.run()
+      invalidate()
     }
   }
 
@@ -947,6 +1000,10 @@ class BhavinPlayerModule : Module() {
 
       Prop("aspectMode") { view: BhavinNativeMediaPlayerView, mode: String? ->
         view.setAspectMode(mode)
+      }
+
+      Prop("preferHindiAudio") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->
+        view.setPreferHindiAudio(enabled)
       }
 
       Prop("pinchZoomEnabled") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->

@@ -39,12 +39,16 @@ import {
   stopBhavinPvrRecording,
 } from "@/modules/bhavin-player";
 import { setImmersiveFullscreen } from "@/modules/bhavin-webview";
-import type { BhavinCinemaSubtitle } from "@/services/bhavinMediaHub";
+import {
+  type BhavinCinemaSubtitle,
+  wrapBhavinVpnStreamUrl,
+} from "@/services/bhavinMediaHub";
 import {
   fetchIntroDbSegments,
   type IntroDbSegments,
 } from "@/services/introDb";
 import { pause as pauseMusicPlayer } from "@/services/player";
+import useAuth from "@/stores/auth";
 import useBhavinSettings from "@/stores/bhavinSettings";
 
 export interface BhavinPlayableSource {
@@ -133,6 +137,13 @@ export default function BhavinNativePlayerModal({
   const subtitleBgOpacity = useBhavinSettings((s) => s.subtitleBgOpacity);
   const setSubtitleBgOpacity = useBhavinSettings((s) => s.setSubtitleBgOpacity);
   const customUserAgent = useBhavinSettings((s) => s.iptvCustomUserAgent);
+  const vpnMode = useBhavinSettings((s) => s.vpnMode);
+  const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
+  const cinemaPreferHindiAudio = useBhavinSettings(
+    (s) => s.cinemaPreferHindiAudio,
+  );
+  const authUsername = useAuth((s) => s.username);
+  const authPassword = useAuth((s) => s.password);
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
   const [sleepMinLeft, setSleepMinLeft] = useState<number>(0);
   const [isRecording, setIsRecording] = useState(false);
@@ -232,6 +243,19 @@ export default function BhavinNativePlayerModal({
   }, [visible]);
 
   const activeSource = sources[sourceIdx] ?? sources[0] ?? null;
+  const effectivePlayUrl = useMemo(() => {
+    const raw = activeSource?.url ?? "";
+    if (!raw || !isLive) return raw;
+    return wrapBhavinVpnStreamUrl(
+      raw,
+      vpnMode,
+      vpnAllowLan,
+      authUsername,
+      authPassword,
+    );
+  }, [activeSource?.url, isLive, vpnMode, vpnAllowLan, authUsername, authPassword]);
+  const usingPrivadoVpn =
+    isLive && Boolean(effectivePlayUrl) && effectivePlayUrl !== activeSource?.url;
   const headersJson = useMemo(() => {
     const merged: Record<string, string> = { ...(activeSource?.headers ?? {}) };
     if (isLive && customUserAgent.trim() && !merged["User-Agent"]) {
@@ -554,10 +578,10 @@ export default function BhavinNativePlayerModal({
       onRequestClose={handleClose}
     >
       <View style={{ flex: 1, backgroundColor: "#000" }}>
-        {activeSource?.url ? (
+        {effectivePlayUrl ? (
           <BhavinPlayerView
             style={{ flex: 1, width: "100%", height: "100%" }}
-            url={activeSource.url}
+            url={effectivePlayUrl}
             headersJson={headersJson}
             isLive={isLive}
             afrEnabled={afrEnabled}
@@ -567,6 +591,7 @@ export default function BhavinNativePlayerModal({
             subtitleColor={subtitleColor}
             subtitleBgOpacity={subtitleBgOpacity}
             aspectMode={aspectMode}
+            preferHindiAudio={cinemaPreferHindiAudio}
             pinchZoomEnabled
             cutoutFullscreen
             command={command}
@@ -877,6 +902,28 @@ export default function BhavinNativePlayerModal({
                   >
                     {title}
                   </Text>
+                  {usingPrivadoVpn && (
+                    <View
+                      style={{
+                        backgroundColor: "#1e1b4b",
+                        paddingHorizontal: 7,
+                        paddingVertical: 2,
+                        borderRadius: 5,
+                        borderWidth: 1,
+                        borderColor: "#818cf8",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#c7d2fe",
+                          fontSize: 9.5,
+                          fontWeight: "900",
+                        }}
+                      >
+                        🔒 PrivadoVPN
+                      </Text>
+                    </View>
+                  )}
                   {videoInfo ? (
                     <View
                       style={{

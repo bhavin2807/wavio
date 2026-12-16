@@ -6,15 +6,14 @@ export const BHAVIN_EDITION: BhavinEdition =
 export const IS_PERSONAL_EDITION = BHAVIN_EDITION === "personal";
 
 /**
- * Encrypted build-time credentials injected ONLY into private Personal APK builds
- * via GitHub Actions Secrets. Always empty in public Friends APK builds.
+ * Encrypted build-time auto-login credentials injected via GitHub Actions Secrets:
+ * - Personal APK receives Bhavin's admin login (unlocks all 3 VPS 55 apps + Lidarr/SoulSync + Amp IR).
+ * - Friends APK receives a clean non-admin friend login (zero admin/VPS/downloader access).
  */
-export const BHAVIN_PERSONAL_AUTO_LOGIN = IS_PERSONAL_EDITION
-  ? {
-      username: (process.env.EXPO_PUBLIC_BHAVIN_AUTO_USER ?? "").trim(),
-      password: process.env.EXPO_PUBLIC_BHAVIN_AUTO_PASS ?? "",
-    }
-  : { username: "", password: "" };
+export const BHAVIN_PERSONAL_AUTO_LOGIN = {
+  username: (process.env.EXPO_PUBLIC_BHAVIN_AUTO_USER ?? "").trim(),
+  password: process.env.EXPO_PUBLIC_BHAVIN_AUTO_PASS ?? "",
+};
 
 /** Official Nuvio Cloud Sync backend (shared across Android, TV, iOS, PC, Mac) */
 export const BHAVIN_NUVIO_API_URL = "https://api.nuvio.tv";

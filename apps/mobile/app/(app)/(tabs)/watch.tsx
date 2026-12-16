@@ -175,6 +175,18 @@ export default function BhavinWatchTabScreen() {
   );
   const nuvioProfile = useBhavinSettings((s) => s.nuvioProfile);
   const setNuvioProfile = useBhavinSettings((s) => s.setNuvioProfile);
+  const cinemaAutoPlayMaxQuality = useBhavinSettings(
+    (s) => s.cinemaAutoPlayMaxQuality,
+  );
+  const setCinemaAutoPlayMaxQuality = useBhavinSettings(
+    (s) => s.setCinemaAutoPlayMaxQuality,
+  );
+  const cinemaPreferHindiAudio = useBhavinSettings(
+    (s) => s.cinemaPreferHindiAudio,
+  );
+  const setCinemaPreferHindiAudio = useBhavinSettings(
+    (s) => s.setCinemaPreferHindiAudio,
+  );
   const cinemaExtraAddons = useBhavinSettings((s) => s.cinemaExtraAddons);
   const continueWatching = useBhavinSettings((s) => s.continueWatching);
   const saveContinueWatching = useBhavinSettings((s) => s.saveContinueWatching);
@@ -600,8 +612,42 @@ export default function BhavinWatchTabScreen() {
     }
   }, [cinemaQuery]);
 
+  const autoLaunchedStreamTargetRef = useRef<string>("");
+
+  const rankCinemaStreams = useCallback(
+    (rawList: BhavinCinemaStream[]) => {
+      return [...rawList].sort((a, b) => {
+        if (cinemaPreferHindiAudio) {
+          const scoreLang = (st: BhavinCinemaStream) => {
+            const hay = `${(st.languages ?? []).join(" ")} ${(st.audio ?? []).join(" ")} ${st.name} ${st.description} ${st.filename}`.toLowerCase();
+            if (hay.includes("gujarati") || /\bguj\b/.test(hay)) return 4;
+            if (hay.includes("hindi") || /\bhin\b/.test(hay) || hay.includes("🇮🇳")) return 3;
+            if (hay.includes("dual") || hay.includes("multi")) return 2;
+            return 0;
+          };
+          const ld = scoreLang(b) - scoreLang(a);
+          if (ld !== 0) return ld;
+        }
+        const cd = (b.cached ? 1 : 0) - (a.cached ? 1 : 0);
+        if (cd !== 0) return cd;
+        const rd = (b.resRank ?? 1) - (a.resRank ?? 1);
+        if (rd !== 0) return rd;
+        return (b.audio?.length ?? 0) - (a.audio?.length ?? 0);
+      });
+    },
+    [cinemaPreferHindiAudio],
+  );
+
   const loadStreamsForTarget = useCallback(
-    async (mtype: "movie" | "series", targetId: string) => {
+    async (
+      mtype: "movie" | "series",
+      targetId: string,
+      autoPlayCtx?: {
+        card: BhavinCinemaCard;
+        meta: BhavinCinemaMeta | null;
+        ep: BhavinCinemaEpisode | null;
+      },
+    ) => {
       setStreamsLoading(true);
       setResolvedStreams([]);
       setResolvedSubtitles([]);
@@ -610,17 +656,73 @@ export default function BhavinWatchTabScreen() {
           fetchCinemaStreams(mtype, targetId, cinemaExtraAddons),
           fetchCinemaSubtitles(mtype, targetId),
         ]);
-        setResolvedStreams(streams);
+        const ranked = rankCinemaStreams(streams);
+        setResolvedStreams(ranked);
         setResolvedSubtitles(subs);
+        // Nuvio Auto-Select Best Source (Hindi/Gujarati preferred + RD 4K!)
+        if (
+          cinemaAutoPlayMaxQuality &&
+          autoPlayCtx &&
+          ranked.length > 0 &&
+          autoLaunchedStreamTargetRef.current !== targetId
+        ) {
+          autoLaunchedStreamTargetRef.current = targetId;
+          const playable: BhavinPlayableSource[] = ranked.map((s) => ({
+            url: s.url,
+            label: [
+              s.resolution,
+              ...(s.languages ?? []).slice(0, 2),
+              ...s.hdr,
+              ...s.audio.filter((a) => !(s.languages ?? []).includes(a)),
+              s.size,
+              s.cached ? "RD⚡" : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            subtitle: s.description || s.name,
+            quality: s.resolution,
+            headers: s.headers,
+          }));
+          const cw = continueWatching[autoPlayCtx.card.id];
+          const resumeMs = cw && cw.streamId === targetId ? cw.positionMs : 0;
+          setPlayerState({
+            visible: true,
+            title: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
+            subtitle: autoPlayCtx.ep
+              ? `S${autoPlayCtx.ep.season}E${autoPlayCtx.ep.episode} · ${autoPlayCtx.ep.title}`
+              : autoPlayCtx.card.year,
+            isLive: false,
+            sources: playable,
+            initialSourceIdx: 0,
+            startPositionMs: resumeMs,
+            externalSubtitles: subs,
+            cinemaResumeKey: {
+              id: autoPlayCtx.card.id,
+              type: autoPlayCtx.card.type,
+              name: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
+              poster: autoPlayCtx.meta?.poster || autoPlayCtx.card.poster,
+              streamId: targetId,
+              season: autoPlayCtx.ep?.season,
+              episode: autoPlayCtx.ep?.episode,
+              episodeTitle: autoPlayCtx.ep?.title,
+            },
+          });
+        }
       } finally {
         setStreamsLoading(false);
       }
     },
-    [cinemaExtraAddons],
+    [
+      cinemaExtraAddons,
+      rankCinemaStreams,
+      cinemaAutoPlayMaxQuality,
+      continueWatching,
+    ],
   );
 
   const openCinemaDetail = useCallback(
     async (card: BhavinCinemaCard) => {
+      autoLaunchedStreamTargetRef.current = "";
       setDetailCard(card);
       setDetailMeta(null);
       setSelectedEpisode(null);
@@ -632,7 +734,7 @@ export default function BhavinWatchTabScreen() {
         setDetailMeta(meta);
         if (card.type === "movie") {
           const streamId = meta?.imdbId || card.imdbId || card.id;
-          void loadStreamsForTarget("movie", streamId);
+          void loadStreamsForTarget("movie", streamId, { card, meta, ep: null });
         } else if (meta?.videos?.length) {
           const seasons = Array.from(
             new Set(meta.videos.map((v) => v.season).filter((s) => s > 0)),
@@ -643,7 +745,11 @@ export default function BhavinWatchTabScreen() {
             meta.videos.find((v) => v.season === firstSeason) ?? meta.videos[0];
           if (firstEp) {
             setSelectedEpisode(firstEp);
-            void loadStreamsForTarget("series", firstEp.id);
+            void loadStreamsForTarget("series", firstEp.id, {
+              card,
+              meta,
+              ep: firstEp,
+            });
           }
         }
       } finally {
@@ -660,8 +766,9 @@ export default function BhavinWatchTabScreen() {
         url: s.url,
         label: [
           s.resolution,
+          ...(s.languages ?? []).slice(0, 2),
           ...s.hdr,
-          ...s.audio,
+          ...s.audio.filter((a) => !(s.languages ?? []).includes(a)),
           s.size,
           s.cached ? "RD⚡" : "",
         ]
@@ -2861,6 +2968,8 @@ export default function BhavinWatchTabScreen() {
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 6,
                 }}
               >
                 <Text
@@ -2873,6 +2982,58 @@ export default function BhavinWatchTabScreen() {
                 >
                   Available Streams ({resolvedStreams.length})
                 </Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  <Pressable
+                    onPress={() =>
+                      setCinemaPreferHindiAudio(!cinemaPreferHindiAudio)
+                    }
+                    style={{
+                      paddingHorizontal: 9,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: cinemaPreferHindiAudio
+                        ? "#12352c"
+                        : "#1f2636",
+                      borderWidth: 1,
+                      borderColor: cinemaPreferHindiAudio
+                        ? "#10b981"
+                        : "#2f384d",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: cinemaPreferHindiAudio ? "#6ee7b7" : "#9ca3af",
+                        fontSize: 10,
+                        fontWeight: "900",
+                      }}
+                    >
+                      🇮🇳 Hindi/Guj {cinemaPreferHindiAudio ? "ON" : "OFF"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() =>
+                      setCinemaAutoPlayMaxQuality(!cinemaAutoPlayMaxQuality)
+                    }
+                    style={{
+                      paddingHorizontal: 9,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: cinemaAutoPlayMaxQuality
+                        ? "#10b981"
+                        : "#1f2636",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: cinemaAutoPlayMaxQuality ? "#000" : "#9ca3af",
+                        fontSize: 10,
+                        fontWeight: "900",
+                      }}
+                    >
+                      Auto-Best {cinemaAutoPlayMaxQuality ? "ON" : "OFF"}
+                    </Text>
+                  </Pressable>
+                </View>
                 {streamsLoading && (
                   <View
                     style={{
@@ -2975,27 +3136,57 @@ export default function BhavinWatchTabScreen() {
                           </Text>
                         </View>
                       ))}
-                      {st.audio.map((a) => (
-                        <View
-                          key={a}
-                          style={{
-                            backgroundColor: "#1e293b",
-                            paddingHorizontal: 6,
-                            paddingVertical: 2,
-                            borderRadius: 5,
-                          }}
-                        >
-                          <Text
+                      {(st.languages ?? []).map((lang) => {
+                        const isIndian = /hindi|gujarati|punjabi|dual|multi/i.test(
+                          lang,
+                        );
+                        return (
+                          <View
+                            key={`lang-${lang}`}
                             style={{
-                              color: "#38bdf8",
-                              fontSize: 10,
-                              fontWeight: "800",
+                              backgroundColor: isIndian ? "#3b1735" : "#1e293b",
+                              paddingHorizontal: 6,
+                              paddingVertical: 2,
+                              borderRadius: 5,
+                              borderWidth: 1,
+                              borderColor: isIndian ? "#f472b6" : "#334155",
                             }}
                           >
-                            {a}
-                          </Text>
-                        </View>
-                      ))}
+                            <Text
+                              style={{
+                                color: isIndian ? "#fbcfe8" : "#cbd5e1",
+                                fontSize: 10,
+                                fontWeight: "900",
+                              }}
+                            >
+                              {isIndian ? `🇮🇳 ${lang}` : `🔊 ${lang}`}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                      {st.audio
+                        .filter((a) => !(st.languages ?? []).includes(a))
+                        .map((a) => (
+                          <View
+                            key={a}
+                            style={{
+                              backgroundColor: "#1e293b",
+                              paddingHorizontal: 6,
+                              paddingVertical: 2,
+                              borderRadius: 5,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: "#38bdf8",
+                                fontSize: 10,
+                                fontWeight: "800",
+                              }}
+                            >
+                              🔊 {a}
+                            </Text>
+                          </View>
+                        ))}
                       {st.size ? (
                         <Text
                           style={{

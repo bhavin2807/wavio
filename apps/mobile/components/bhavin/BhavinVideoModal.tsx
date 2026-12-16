@@ -17,6 +17,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
 import {
   BhavinWebView,
   type BhavinWebViewMessageEvent,
@@ -43,214 +44,6 @@ interface BhavinVideoModalProps {
   track: QueueTrack | null;
   isPlaying: boolean;
   onClose: () => void;
-}
-
-function buildYouTubePlayerHtml(videoId: string, maxQuality: boolean): string {
-  const safeId = videoId.replace(/[^A-Za-z0-9_-]/g, "");
-  const qHint = maxQuality ? "hd2160" : "hd1080";
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<style>
-  html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}
-  #player{position:fixed;inset:0;width:100%;height:100%;}
-</style>
-</head>
-<body>
-<div id="player"></div>
-<script>
-  var ytPlayer = null;
-  var ytReady = false;
-  var lastKickAt = 0;
-  var lastHardSeekAt = 0;
-  var desiredPlaying = true;
-  var freeYtMode = false;
-  var lastRate = 1;
-  var wantMaxQ = ${maxQuality ? "true" : "false"};
-
-  function send(obj){
-    try { if (window.BhavinBridge) window.BhavinBridge.postMessage(JSON.stringify(obj)); } catch(e){}
-  }
-
-  function applyMaxQuality(){
-    if (!wantMaxQ || !ytReady || !ytPlayer) return;
-    try {
-      var levels = ytPlayer.getAvailableQualityLevels ? ytPlayer.getAvailableQualityLevels() : [];
-      var best = (levels && levels.length) ? levels[0] : "${qHint}";
-      if (ytPlayer.setPlaybackQualityRange) ytPlayer.setPlaybackQualityRange(best, best);
-      if (ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality(best);
-    } catch(e){}
-  }
-
-  function kickPlayIfNeeded(){
-    if (!ytReady || !ytPlayer || !desiredPlaying) return;
-    var now = Date.now();
-    if (now - lastKickAt < 900) return;
-    try {
-      var st = ytPlayer.getPlayerState();
-      if (st !== 1 && st !== 3) {
-        lastKickAt = now;
-        ytPlayer.playVideo();
-      }
-    } catch(e){}
-  }
-
-  window.__bhavinLoadVideo = function(vid, startSec){
-    if (!ytReady || !ytPlayer || !vid) return;
-    try {
-      ytPlayer.setPlaybackRate(1);
-      lastRate = 1;
-      lastHardSeekAt = Date.now();
-      ytPlayer.loadVideoById({ videoId: vid, startSeconds: Math.max(0, startSec || 0) });
-      setTimeout(applyMaxQuality, 500);
-      if (freeYtMode) {
-        ytPlayer.unMute();
-        ytPlayer.setVolume(100);
-      } else {
-        ytPlayer.mute();
-      }
-    } catch(e){}
-  };
-
-  window.__bhavinForceSeek = function(targetSec){
-    if (!ytReady || !ytPlayer) return;
-    try {
-      ytPlayer.setPlaybackRate(1);
-      lastRate = 1;
-      lastHardSeekAt = Date.now();
-      ytPlayer.seekTo(Math.max(0, targetSec), true);
-      if (desiredPlaying) ytPlayer.playVideo();
-    } catch(e){}
-  };
-
-  // Free YT Audio Mode: YouTube owns playback & audio with zero ExoPlayer seek contention
-  window.__bhavinYtFree = function(playing){
-    freeYtMode = true;
-    desiredPlaying = !!playing;
-    if (!ytReady || !ytPlayer) return;
-    try {
-      if (lastRate !== 1) { ytPlayer.setPlaybackRate(1); lastRate = 1; }
-      if (ytPlayer.isMuted()) ytPlayer.unMute();
-      ytPlayer.setVolume(100);
-      if (desiredPlaying) {
-        ytPlayer.playVideo();
-      } else {
-        ytPlayer.pauseVideo();
-      }
-      applyMaxQuality();
-    } catch(e){}
-  };
-
-  // Locked Hi-Res Audio Mode: YouTube muted and PLL-locked to MA FLAC audio clock
-  window.__bhavinSync = function(targetSec, playing){
-    freeYtMode = false;
-    desiredPlaying = !!playing;
-    if (!ytReady || !ytPlayer) return;
-    try {
-      if (!ytPlayer.isMuted()) ytPlayer.mute();
-      var st = ytPlayer.getPlayerState();
-      if (!desiredPlaying) {
-        if (st === 1 || st === 3) ytPlayer.pauseVideo();
-        return;
-      }
-      if (st === 3) return;
-      var cur = ytPlayer.getCurrentTime() || 0;
-      var dur = ytPlayer.getDuration() || 0;
-      var clamped = dur > 1 ? Math.min(Math.max(0, targetSec), dur - 0.4) : Math.max(0, targetSec);
-      var diff = clamped - cur;
-      var absDiff = Math.abs(diff);
-      var now = Date.now();
-
-      if (absDiff > 0.42 && (now - lastHardSeekAt > 1200)) {
-        if (lastRate !== 1) { ytPlayer.setPlaybackRate(1); lastRate = 1; }
-        lastHardSeekAt = now;
-        ytPlayer.seekTo(Math.max(0, clamped + 0.08), true);
-        kickPlayIfNeeded();
-      } else if (absDiff > 0.075) {
-        var step = absDiff > 0.2 ? 0.07 : 0.035;
-        var rate = diff > 0 ? (1 + step) : (1 - step);
-        if (Math.abs(lastRate - rate) > 0.01) {
-          ytPlayer.setPlaybackRate(rate);
-          lastRate = rate;
-        }
-      } else if (lastRate !== 1) {
-        ytPlayer.setPlaybackRate(1);
-        lastRate = 1;
-      }
-      kickPlayIfNeeded();
-      send({
-        type: "tick",
-        cur: cur,
-        state: st,
-        drift: Math.round(diff * 1000),
-        quality: ytPlayer.getPlaybackQuality ? ytPlayer.getPlaybackQuality() : ""
-      });
-    } catch(e){}
-  };
-
-  window.__bhavinStop = function(){
-    desiredPlaying = false;
-    freeYtMode = false;
-    try { if (ytPlayer) { ytPlayer.mute(); ytPlayer.pauseVideo(); } } catch(e){}
-  };
-
-  setInterval(function(){
-    if (!freeYtMode || !ytReady || !ytPlayer) return;
-    try {
-      send({
-        type: "tick",
-        cur: ytPlayer.getCurrentTime() || 0,
-        state: ytPlayer.getPlayerState(),
-        drift: 0,
-        quality: ytPlayer.getPlaybackQuality ? ytPlayer.getPlaybackQuality() : ""
-      });
-    } catch(e){}
-  }, 400);
-
-  window.onYouTubeIframeAPIReady = function(){
-    ytPlayer = new YT.Player("player", {
-      videoId: "${safeId}",
-      width: "100%",
-      height: "100%",
-      playerVars: {
-        autoplay: 1,
-        mute: 1,
-        controls: 0,
-        rel: 0,
-        modestbranding: 1,
-        playsinline: 1,
-        fs: 0,
-        iv_load_policy: 3,
-        disablekb: 1,
-        vq: "${qHint}",
-        origin: "https://ma.bhavin.lat"
-      },
-      events: {
-        onReady: function(){
-          ytReady = true;
-          applyMaxQuality();
-          send({ type: "ready" });
-          kickPlayIfNeeded();
-        },
-        onStateChange: function(ev){
-          if (ev.data === 1 || ev.data === 3) applyMaxQuality();
-          send({ type: "state", state: ev.data });
-        },
-        onError: function(ev){
-          send({ type: "error", code: ev.data });
-        }
-      }
-    });
-  };
-
-  var tag = document.createElement("script");
-  tag.src = "https://www.youtube.com/iframe_api";
-  document.head.appendChild(tag);
-</script>
-</body>
-</html>`;
 }
 
 export default function BhavinVideoModal({
@@ -589,11 +382,13 @@ export default function BhavinVideoModal({
     sendJs,
   ]);
 
-  // Keep HTML stable for the whole track so video switching & landscape rotation NEVER tear down WebView!
+  // Load Referer-safe HTTPS YouTube player directly from ma.bhavin.lat (eliminates Chrome WebView Error 153!)
   const initialVideoId = videos[0]?.id ?? "";
-  const html = useMemo(() => {
+  const ytPlayerUrl = useMemo(() => {
     if (!initialVideoId) return "";
-    return buildYouTubePlayerHtml(initialVideoId, videoMaxQuality);
+    const safeId = initialVideoId.replace(/[^A-Za-z0-9_-]/g, "");
+    const qHint = videoMaxQuality ? "hd2160" : "hd1080";
+    return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/yt-player?v=${encodeURIComponent(safeId)}&q=${qHint}&max=${videoMaxQuality ? "1" : "0"}`;
   }, [initialVideoId, videoMaxQuality]);
 
   const handleWebMessage = useCallback(
@@ -715,11 +510,10 @@ export default function BhavinVideoModal({
                 {error}
               </Text>
             </View>
-          ) : html ? (
+          ) : ytPlayerUrl ? (
             <BhavinWebView
               style={{ flex: 1, width: "100%", height: "100%" }}
-              html={html}
-              baseUrl="https://ma.bhavin.lat/"
+              url={ytPlayerUrl}
               jsCommand={jsCommand}
               pinchZoomEnabled
               defaultStretch={stretchMode}
