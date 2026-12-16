@@ -21,6 +21,8 @@ import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
+  Dimensions,
   Linking,
   Modal,
   Pressable,
@@ -142,6 +144,11 @@ export default function BhavinNativePlayerModal({
   const cinemaPreferHindiAudio = useBhavinSettings(
     (s) => s.cinemaPreferHindiAudio,
   );
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
+  const preferredAudioLangsCsv = useMemo(
+    () => preferredLanguages.join(","),
+    [preferredLanguages],
+  );
   const authUsername = useAuth((s) => s.username);
   const authPassword = useAuth((s) => s.password);
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
@@ -225,6 +232,38 @@ export default function BhavinNativePlayerModal({
     posRef.current = startPositionMs;
     failCountRef.current = 0;
   }, [visible, title, initialSourceIdx, defaultAspect, startPositionMs]);
+
+  // Fix PiP exit stopping playback: whenever returning from Android PiP (AppState active
+  // or window expanding back from tiny PiP dimensions), rebind ExoPlayer surface & resume!
+  const inPipRef = useRef(false);
+  useEffect(() => {
+    if (!visible) {
+      inPipRef.current = false;
+      return;
+    }
+    const subApp = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        setImmersiveFullscreen(true);
+        sendCmd("resumeFromPip");
+        inPipRef.current = false;
+      }
+    });
+    const subDim = Dimensions.addEventListener("change", ({ window }) => {
+      const tinyPip = window.width < 420 && window.height < 320;
+      if (tinyPip) {
+        inPipRef.current = true;
+      } else if (inPipRef.current) {
+        inPipRef.current = false;
+        setImmersiveFullscreen(true);
+        sendCmd("resumeFromPip");
+        setTimeout(() => sendCmd("resumeFromPip"), 220);
+      }
+    });
+    return () => {
+      subApp.remove();
+      subDim.remove();
+    };
+  }, [visible, sendCmd]);
 
   // Immersive landscape fullscreen ignoring camera hole/notch
   useEffect(() => {
@@ -592,6 +631,7 @@ export default function BhavinNativePlayerModal({
             subtitleBgOpacity={subtitleBgOpacity}
             aspectMode={aspectMode}
             preferHindiAudio={cinemaPreferHindiAudio}
+            preferredAudioLangs={preferredAudioLangsCsv}
             pinchZoomEnabled
             cutoutFullscreen
             command={command}
@@ -1141,9 +1181,44 @@ export default function BhavinNativePlayerModal({
                   </Pressable>
                 )}
 
+                {/* 1-Tap Last Channel Recall (TiviMate / MyTVOnline3) */}
+                {isLive && recentChannels.length >= 2 && onSelectRecentChannel && (
+                  <Pressable
+                    onPress={() => {
+                      const prevCh = recentChannels[1];
+                      if (prevCh) onSelectRecentChannel(prevCh.id);
+                    }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 9,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: "rgba(16,185,129,0.28)",
+                      borderWidth: 1,
+                      borderColor: "#10b981",
+                    }}
+                  >
+                    <RotateCcw size={12} color="#6ee7b7" />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: "#6ee7b7",
+                        fontSize: 10,
+                        fontWeight: "900",
+                        maxWidth: 80,
+                      }}
+                    >
+                      Last
+                    </Text>
+                  </Pressable>
+                )}
+
                 {/* MyTVOnline+ / iMPlayer System Picture-in-Picture (PiP) */}
                 <Pressable
                   onPress={() => {
+                    inPipRef.current = true;
                     setShowHud(false);
                     setDrawer("none");
                     enterBhavinPipMode(16, 9);

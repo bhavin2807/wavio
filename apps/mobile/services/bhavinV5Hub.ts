@@ -10,9 +10,38 @@ export interface BhavinSportsMatchedChannel {
   group: string;
   quality: string;
   backupCount: number;
-  matchTag: "SHOWING IT" | "MAYBE";
+  matchTag: string;
   nowTitle: string;
   streamUrl: string;
+}
+
+export interface BhavinHighlightVideo {
+  ytId: string;
+  title: string;
+  channel: string;
+  duration: string;
+  views: string;
+  official: boolean;
+  thumbnail: string;
+}
+
+export interface BhavinSmartTubeSegment {
+  category: string;
+  start: number;
+  end: number;
+}
+
+export interface BhavinSmartTubeInfo {
+  ok: boolean;
+  videoId: string;
+  segments: BhavinSmartTubeSegment[];
+  ryd: {
+    likes?: number;
+    dislikes?: number;
+    rating?: number;
+    viewCount?: number;
+  };
+  dearrowTitle: string;
 }
 
 export interface BhavinSportsEvent {
@@ -233,62 +262,419 @@ const BROADCAST_ALIASES: Record<string, string[]> = {
   supersport: ["supersport"],
 };
 
+const NON_SPORTS_BLACKLIST = [
+  "aapka colors",
+  "colors",
+  "india today",
+  "india tv",
+  "dd national",
+  "aaj tak",
+  "abp ",
+  "ndtv",
+  "zee ",
+  "star plus",
+  "star gold",
+  "star bharat",
+  "sony max",
+  "sony sab",
+  "sony pal",
+  "sony pix",
+  "sony set",
+  "sony yay",
+  "sky cinema",
+  "sky news",
+  "sky arts",
+  "sky witness",
+  "sky atlantic",
+  "sky comedy",
+  "fox news",
+  "fox business",
+  "cbs news",
+  "nbc news",
+  "abc news",
+  "cnn",
+  "bbc news",
+  "msnbc",
+  "cnbc",
+  "al jazeera",
+  "gb news",
+  "newsnation",
+  "news nation",
+  "paramount",
+  "cinema",
+  "movie",
+  "movies",
+  "film",
+  "drama",
+  "comedy",
+  "kids",
+  "cartoon",
+  "music",
+  "mtv",
+  "vh1",
+  "discovery",
+  "history",
+  "nat geo",
+  "tlc",
+  "food",
+  "travel",
+  "crime",
+  "documentar",
+  "bhajan",
+  "sanskar",
+  "aastha",
+  "bhojpuri",
+  "kannada",
+  "gujarati",
+  "hindi - ",
+  "news 24",
+  "news18",
+  "republic ",
+  "times now",
+];
+
+const SPORTS_NAME_SIGNALS = [
+  "sky sports",
+  "tnt sport",
+  "bt sport",
+  "star sports",
+  "sony sports",
+  "sony ten",
+  "sports18",
+  "willow",
+  "astro cricket",
+  "espn",
+  "bein",
+  "dazn",
+  "supersport",
+  "premier sports",
+  "eurosport",
+  "ufc",
+  "f1 tv",
+  "formula 1",
+  "apple f1",
+  "epl -",
+  "nba",
+  "nfl",
+  "nhl",
+  "mlb",
+  "mutv",
+  "lfctv",
+  "fancode",
+  "a sports",
+  "ptv sports",
+  "fox sports",
+  "fs1",
+  "fs2",
+  "cbs sports",
+  "nbc sports",
+  "tsn",
+  "sportsnet",
+  "optus sport",
+  "hub premier",
+  "viaplay sport",
+  "ten sports",
+  "fight pass",
+  "ppv - ufc",
+];
+
+const TEAM_STOPWORDS = new Set([
+  "india",
+  "south",
+  "north",
+  "east",
+  "west",
+  "united",
+  "city",
+  "women",
+  "mens",
+  "club",
+  "team",
+  "real",
+  "inter",
+  "state",
+  "national",
+  "athletic",
+  "sporting",
+  "royal",
+  "super",
+  "kings",
+  "stars",
+  "lions",
+  "tigers",
+  "eagles",
+  "wolves",
+  "county",
+  "town",
+]);
+
+const SPORT_STRICT_ALLOW: Record<string, string[]> = {
+  cricket: [
+    "cricket",
+    "willow",
+    "star sports",
+    "astro cricket",
+    "sony sports",
+    "sony ten",
+    "sports18",
+    "tnt sport",
+    "sky sports main",
+    "supersport",
+    "ptv sports",
+    "a sports",
+    "fancode",
+  ],
+  football: [
+    "sky sports premier",
+    "sky sports football",
+    "sky sports main",
+    "sky sports+",
+    "tnt sport",
+    "epl -",
+    "premier sports",
+    "supersport",
+    "bein",
+    "dazn",
+    "star sports select",
+    "sony sports",
+    "sony ten",
+    "mutv",
+    "lfctv",
+    "eurosport",
+    "espn",
+    "hub premier",
+  ],
+  racing: [
+    "sky sports f1",
+    "formula 1",
+    "f1 tv",
+    "f1 -",
+    "apple f1",
+    "sky sports main",
+    "espn",
+  ],
+  mma: [
+    "ufc",
+    "ppv - ufc",
+    "fight pass",
+    "tnt sport",
+    "espn",
+    "sony ten",
+    "sony sports",
+  ],
+  basketball: [
+    "nba",
+    "espn",
+    "tnt sport",
+    "sky sports arena",
+    "sky sports mix",
+    "sky sports main",
+    "sky sports+",
+  ],
+  american_football: [
+    "nfl",
+    "redzone",
+    "sky sports nfl",
+    "sky sports main",
+    "espn",
+    "fox sports",
+    "fs1",
+    "cbs sports",
+  ],
+  hockey: ["nhl", "espn", "tnt sport", "premier sports", "sportsnet", "tsn"],
+  baseball: ["mlb", "espn", "tnt sport", "fox sports", "fs1"],
+};
+
+const WRONG_SPORT_TOKENS: Record<string, string[]> = {
+  cricket: [
+    "ufc",
+    "f1",
+    "formula 1",
+    "nfl",
+    "nba",
+    "nhl",
+    "mlb",
+    "mutv",
+    "epl -",
+    "racing",
+    "football",
+    "golf",
+    "tennis",
+    "acc network",
+    "sec network",
+    "deportes",
+  ],
+  football: [
+    "cricket",
+    "willow",
+    "ufc",
+    "f1",
+    "formula 1",
+    "nfl",
+    "nba",
+    "nhl",
+    "mlb",
+    "racing",
+    "golf",
+    "acc network",
+    "sec network",
+  ],
+  racing: [
+    "cricket",
+    "willow",
+    "ufc",
+    "football",
+    "epl -",
+    "mutv",
+    "nfl",
+    "nba",
+    "nhl",
+    "mlb",
+    "tennis",
+    "golf",
+  ],
+  mma: [
+    "cricket",
+    "willow",
+    "f1",
+    "formula 1",
+    "football",
+    "epl -",
+    "mutv",
+    "racing",
+    "golf",
+    "tennis",
+  ],
+  basketball: [
+    "cricket",
+    "willow",
+    "ufc",
+    "f1",
+    "formula 1",
+    "epl -",
+    "mutv",
+    "racing",
+    "golf",
+  ],
+  american_football: [
+    "cricket",
+    "willow",
+    "ufc",
+    "f1",
+    "formula 1",
+    "epl -",
+    "mutv",
+    "racing",
+  ],
+};
+
+function isTrueSportsChannel(ch: BhavinIptvChannel): boolean {
+  const cnameL = ch.name.toLowerCase();
+  const cgroupL = (ch.group || "").toLowerCase();
+  const isSportNews =
+    cnameL.includes("espn news") || cnameL.includes("sky sports news");
+  if (!isSportNews) {
+    if (NON_SPORTS_BLACKLIST.some((bad) => cnameL.includes(bad))) return false;
+    if (
+      /news|movie|entertainment|documentar|music|kids|hindi|gujarati|kannada|bhojpuri|bihari/i.test(
+        cgroupL,
+      ) &&
+      !SPORTS_NAME_SIGNALS.some((sig) => cnameL.includes(sig))
+    ) {
+      return false;
+    }
+  }
+  if (/sport|cricket|acestream/i.test(cgroupL)) return true;
+  return SPORTS_NAME_SIGNALS.some((sig) => cnameL.includes(sig));
+}
+
 export function matchIptvChannelsForGame(
   channels: BhavinIptvChannel[],
   home: string,
   away: string,
   broadcasts: string[],
   leagueKeywords: string[],
+  sport = "",
 ): BhavinSportsMatchedChannel[] {
-  const homeToks = home
-    .toLowerCase()
+  const homeL = home.toLowerCase().trim();
+  const awayL = away.toLowerCase().trim();
+  const homeToks = homeL
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 4);
-  const awayToks = away
-    .toLowerCase()
+    .filter((t) => t.length >= 4 && !TEAM_STOPWORDS.has(t));
+  const awayToks = awayL
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 4);
+    .filter((t) => t.length >= 4 && !TEAM_STOPWORDS.has(t));
+
+  const strictAllow = SPORT_STRICT_ALLOW[sport.toLowerCase()] ?? [];
+  const wrongToks = WRONG_SPORT_TOKENS[sport.toLowerCase()] ?? [];
 
   const bcastTerms: string[] = [];
   for (const b of broadcasts) {
     const bl = b.toLowerCase().trim();
     if (!bl) continue;
-    bcastTerms.push(bl);
-    for (const [k, vals] of Object.entries(BROADCAST_ALIASES)) {
-      if (bl.includes(k)) bcastTerms.push(...vals);
+    if (bl === "fox" || bl === "cbs" || bl === "nbc" || bl === "abc") {
+      bcastTerms.push(`${bl} sports`);
+    } else {
+      bcastTerms.push(bl);
+      for (const [k, vals] of Object.entries(BROADCAST_ALIASES)) {
+        if (bl.includes(k) && !["fox", "cbs", "nbc", "abc"].includes(k)) {
+          bcastTerms.push(...vals);
+        }
+      }
     }
   }
 
-  const scored: { score: number; tag: "SHOWING IT" | "MAYBE"; ch: BhavinIptvChannel }[] = [];
+  const scored: { score: number; tag: string; ch: BhavinIptvChannel }[] = [];
   for (const ch of channels) {
+    if (!isTrueSportsChannel(ch)) continue;
     const cnameL = ch.name.toLowerCase();
+    if (wrongToks.some((wt) => cnameL.includes(wt))) continue;
     const epgText = `${ch.now?.title ?? ""} ${ch.next?.title ?? ""}`.toLowerCase();
     let score = 0;
-    let tag: "SHOWING IT" | "MAYBE" | "" = "";
+    let tag = "";
 
-    const hHit = homeToks.some((t) => epgText.includes(t));
-    const aHit = awayToks.some((t) => epgText.includes(t));
+    const hHit =
+      (homeL.length >= 4 && epgText.includes(homeL)) ||
+      homeToks.some((t) => epgText.includes(t));
+    const aHit =
+      (awayL.length >= 4 && epgText.includes(awayL)) ||
+      awayToks.some((t) => epgText.includes(t));
+
     if (hHit && aHit) {
-      score += 100;
-      tag = "SHOWING IT";
-    } else if (hHit || aHit) {
-      score += 60;
+      score += 140;
+      tag = "LIVE EPG MATCH";
+    } else if (
+      (homeL.length >= 5 && cnameL.includes(homeL)) ||
+      (awayL.length >= 5 && cnameL.includes(awayL))
+    ) {
+      score += 120;
+      tag = "TEAM CHANNEL";
+    } else if (
+      (hHit || aHit) &&
+      (!sport ||
+        epgText.includes(sport.toLowerCase()) ||
+        strictAllow.some((k) => cnameL.includes(k)))
+    ) {
+      score += 75;
       tag = "SHOWING IT";
     }
 
     if (bcastTerms.some((bt) => cnameL.includes(bt))) {
-      score += 45;
-      if (!tag) tag = "SHOWING IT";
+      score += 50;
+      if (!tag) tag = "OFFICIAL CHANNEL";
     }
 
-    if (leagueKeywords.some((kw) => cnameL.includes(kw))) {
+    if (strictAllow.some((kw) => cnameL.includes(kw))) {
+      score += 32;
+      if (!tag) tag = "SPORTS FEED";
+    } else if (leagueKeywords.some((kw) => cnameL.includes(kw))) {
       score += 20;
-      if (!tag) tag = "MAYBE";
+      if (!tag) tag = "SPORTS FEED";
     }
 
     if (score > 0 && tag) {
-      if (/4K|UHD/i.test(ch.quality)) score += 6;
-      else if (/FHD|1080/i.test(ch.quality)) score += 4;
+      if (/4K|UHD/i.test(ch.quality)) score += 8;
+      else if (/FHD|1080/i.test(ch.quality)) score += 5;
       score += Math.min(4, ch.backupCount ?? 0);
       scored.push({ score, tag, ch });
     }
@@ -409,6 +795,7 @@ async function fetchEspnLeagueClient(
           aName,
           broadcasts,
           leagueCfg.keywords,
+          leagueCfg.sport,
         ),
         highlightQuery: `${evName} ${leagueCfg.label} highlights`,
       };
@@ -654,10 +1041,49 @@ export async function addTrackToBhavinJam(
   }
 }
 
+export async function fetchBhavinSportsHighlight(
+  query: string,
+): Promise<BhavinHighlightVideo[]> {
+  const session = await getBhavinMaSession();
+  if (!session?.token || !query.trim()) return [];
+  try {
+    const rsp = await axios.get<{
+      ok: boolean;
+      videos?: BhavinHighlightVideo[];
+    }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/sports/highlight`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+      params: { q: query.trim() },
+      timeout: 12000,
+    });
+    return rsp.data?.videos ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchBhavinSmartTubeInfo(
+  videoId: string,
+): Promise<BhavinSmartTubeInfo | null> {
+  if (!videoId.trim()) return null;
+  try {
+    const rsp = await axios.get<BhavinSmartTubeInfo>(
+      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/smarttube/info`,
+      {
+        params: { v: videoId.trim() },
+        timeout: 6000,
+      },
+    );
+    return rsp.data?.ok ? rsp.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchBhavinAiDj(params: {
   vibe?: string;
   excludeIds?: string[];
   excludeArtists?: string[];
+  langs?: string[];
 }): Promise<BhavinAiDjResponse | null> {
   const session = await getBhavinMaSession();
   if (!session?.token) return null;
@@ -668,6 +1094,7 @@ export async function fetchBhavinAiDj(params: {
         vibe: params.vibe || "auto",
         excludeIds: params.excludeIds ?? [],
         excludeArtists: params.excludeArtists ?? [],
+        langs: params.langs,
       },
       {
         headers: { Authorization: `Bearer ${session.token}` },

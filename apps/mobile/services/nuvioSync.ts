@@ -3,6 +3,7 @@ import {
   BHAVIN_NUVIO_ANON_KEY,
   BHAVIN_NUVIO_API_URL,
 } from "@/config/bhavinEdition";
+import { hydrateCinemaItems } from "@/services/bhavinMediaHub";
 import {
   type BhavinContinueWatchItem,
   type BhavinWatchlistItem,
@@ -180,20 +181,23 @@ export async function nuvioCloudSyncNow(): Promise<NuvioSyncResult> {
     }[]
   >("sync_pull_watch_progress", { p_profile_id: profileId }, token);
 
-  const mergedProgress: Record<string, BhavinContinueWatchItem> = {
-    ...st.continueWatching,
-  };
+  const mergedProgress: Record<string, BhavinContinueWatchItem> = {};
+  for (const [k, v] of Object.entries(st.continueWatching)) {
+    if (!k.startsWith("pp-live:") && !k.includes("tvlist~")) {
+      mergedProgress[k] = v;
+    }
+  }
   if (Array.isArray(remoteProgress)) {
     for (const row of remoteProgress) {
       const id = row.content_id;
-      if (!id) continue;
+      if (!id || id.startsWith("pp-live:") || id.includes("tvlist~")) continue;
       const existing = mergedProgress[id];
       const remoteTs = Number(row.last_watched ?? 0);
       if (!existing || remoteTs > (existing.updatedAt ?? 0)) {
         mergedProgress[id] = {
           id,
           type: row.content_type === "series" ? "series" : "movie",
-          name: existing?.name ?? id,
+          name: existing?.name && !/^tt\d+$/.test(existing.name) ? existing.name : id,
           poster: existing?.poster ?? "",
           streamId: row.video_id || id,
           season: row.season ?? existing?.season,
@@ -206,8 +210,28 @@ export async function nuvioCloudSyncNow(): Promise<NuvioSyncResult> {
         pulledProgress += 1;
       }
     }
-    st.replaceContinueWatching(mergedProgress);
   }
+
+  // Hydrate any raw tt... IDs or missing posters via VPS1 AIOMetadata + ERDB Rated Posters!
+  const needsHydrate = Object.values(mergedProgress).filter(
+    (item) => !item.poster || /^tt\d+/.test(item.name) || item.name === item.id,
+  );
+  if (needsHydrate.length > 0) {
+    const hydrated = await hydrateCinemaItems(
+      needsHydrate.map((x) => ({ id: x.id, type: x.type })),
+    );
+    for (const [hid, meta] of Object.entries(hydrated)) {
+      if (mergedProgress[hid]) {
+        mergedProgress[hid] = {
+          ...mergedProgress[hid]!,
+          name: meta.name || mergedProgress[hid]!.name,
+          poster: meta.poster || mergedProgress[hid]!.poster,
+          type: meta.type === "series" ? "series" : mergedProgress[hid]!.type,
+        };
+      }
+    }
+  }
+  st.replaceContinueWatching(mergedProgress);
 
   // Push local watch progress back to Nuvio Cloud
   const entries = Object.values(mergedProgress)
@@ -284,15 +308,18 @@ export async function nuvioCloudSyncNow(): Promise<NuvioSyncResult> {
 
   const latest = useBhavinSettingsBase.getState();
   const outgoingBlob = {
-    version: 4,
+    version: 6,
     updatedAt: Date.now(),
     iptvFavoriteIds: latest.iptvFavoriteIds,
     iptvFavoriteFolders: latest.iptvFavoriteFolders,
     iptvHiddenChannelNames: latest.iptvHiddenChannelNames,
+    iptvHiddenGroups: latest.iptvHiddenGroups,
     iptvCustomM3uUrl: latest.iptvCustomM3uUrl,
     iptvEpgOffsetHours: latest.iptvEpgOffsetHours,
     multiviewLayout: latest.multiviewLayout,
     multiviewSavedChannelIds: latest.multiviewSavedChannelIds,
+    savedMultiviewPresets: latest.savedMultiviewPresets,
+    preferredLanguages: latest.preferredLanguages,
     cinemaExtraAddons: latest.cinemaExtraAddons,
     dspPresetId: latest.dspPresetId,
     dspPresetByOutput: latest.dspPresetByOutput,

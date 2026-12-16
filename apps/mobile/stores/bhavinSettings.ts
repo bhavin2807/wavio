@@ -64,6 +64,41 @@ export interface BhavinIptvReminder {
   startSec: number;
 }
 
+export interface BhavinMultiviewPreset {
+  id: string;
+  name: string;
+  layout: BhavinMultiviewLayout;
+  channelIds: string[];
+  savedAt: number;
+}
+
+export const BHAVIN_LANGUAGE_OPTIONS: {
+  code: string;
+  label: string;
+  native: string;
+}[] = [
+  { code: "hi", label: "Hindi", native: "हिन्दी" },
+  { code: "gu", label: "Gujarati", native: "ગુજરાતી" },
+  { code: "kn", label: "Kannada", native: "ಕನ್ನಡ" },
+  { code: "bho", label: "Bihari / Bhojpuri", native: "भोजपुरी" },
+  { code: "en", label: "English", native: "English" },
+  { code: "pa", label: "Punjabi", native: "ਪੰਜਾਬੀ" },
+  { code: "ta", label: "Tamil", native: "தமிழ்" },
+  { code: "te", label: "Telugu", native: "తెలుగు" },
+  { code: "mr", label: "Marathi", native: "मराठी" },
+];
+
+export function defaultLanguagesForUser(username?: string | null): string[] {
+  const u = (username ?? "").trim().toLowerCase();
+  if (u.includes("sharad")) return ["bho", "hi", "en"];
+  if (u.includes("mrugesh")) return ["kn", "hi", "en"];
+  if (u.includes("yatin") || u.includes("kaizar") || u.includes("bhavin")) {
+    return ["gu", "hi", "en"];
+  }
+  if (u.includes("friend")) return ["hi", "gu", "kn", "bho", "en"];
+  return ["gu", "hi", "en"];
+}
+
 interface BhavinSettingsStore {
   audioOutputMode: BhavinAudioOutputMode;
   videoMaxQuality: boolean;
@@ -134,6 +169,10 @@ interface BhavinSettingsStore {
   iptvCustomM3uUrl: string;
   multiviewLayout: BhavinMultiviewLayout;
   multiviewSavedChannelIds: string[];
+  savedMultiviewPresets: BhavinMultiviewPreset[];
+  preferredLanguages: string[];
+  languageProfileInitializedFor: string;
+  smartTubeSponsorBlock: boolean;
 
   // ---- Nuvio Official Cloud Sync (Phone + TV + iPhone + PC + Mac) ----
   nuvioEmail: string;
@@ -210,15 +249,29 @@ interface BhavinSettingsStore {
   toggleIptvFavorite: (channelId: string) => void;
   toggleChannelInFolder: (folder: string, channelId: string) => void;
   addFavoriteFolder: (folder: string) => void;
+  deleteFavoriteFolder: (folder: string) => void;
+  setFolderChannels: (folder: string, channelIds: string[]) => void;
   toggleIptvReminder: (rem: BhavinIptvReminder) => void;
   dismissIptvReminder: (id: string) => void;
   recordIptvRecent: (channelId: string) => void;
   toggleHideIptvChannel: (name: string) => void;
+  setHiddenIptvChannelNames: (names: string[]) => void;
   resetHiddenIptvChannels: () => void;
   toggleHideIptvGroup: (group: string) => void;
+  setHiddenIptvGroups: (groups: string[]) => void;
   setIptvCustomM3uUrl: (url: string) => void;
   setMultiviewLayout: (layout: BhavinMultiviewLayout) => void;
   setMultiviewSavedChannelIds: (ids: string[]) => void;
+  saveMultiviewPreset: (
+    name: string,
+    layout: BhavinMultiviewLayout,
+    channelIds: string[],
+  ) => void;
+  deleteMultiviewPreset: (id: string) => void;
+  setPreferredLanguages: (langs: string[]) => void;
+  togglePreferredLanguage: (code: string) => void;
+  applyUserLanguageDefaults: (username?: string | null) => void;
+  setSmartTubeSponsorBlock: (v: boolean) => void;
 
   setNuvioAuth: (auth: {
     email: string;
@@ -330,13 +383,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       xtreamUser: "",
       xtreamPass: "",
       iptvFavoriteIds: [],
-      iptvFavoriteFolders: {
-        "Sports & Cricket": [],
-        Gujarati: [],
-        Hindi: [],
-        News: [],
-        Kids: [],
-      },
+      iptvFavoriteFolders: {},
       iptvReminders: [],
       iptvRecentIds: [],
       iptvHiddenChannelNames: [
@@ -346,8 +393,12 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       ],
       iptvHiddenGroups: [],
       iptvCustomM3uUrl: "",
-      multiviewLayout: "6",
+      multiviewLayout: "1+5",
       multiviewSavedChannelIds: [],
+      savedMultiviewPresets: [],
+      preferredLanguages: ["gu", "hi", "en"],
+      languageProfileInitializedFor: "",
+      smartTubeSponsorBlock: true,
 
       nuvioEmail: "",
       nuvioUserId: "",
@@ -501,6 +552,23 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             iptvFavoriteFolders: { ...s.iptvFavoriteFolders, [clean]: [] },
           };
         }),
+      deleteFavoriteFolder: (folder) =>
+        set((s) => {
+          const next = { ...s.iptvFavoriteFolders };
+          delete next[folder];
+          return { iptvFavoriteFolders: next };
+        }),
+      setFolderChannels: (folder, channelIds) =>
+        set((s) => {
+          const clean = folder.trim();
+          if (!clean) return s;
+          return {
+            iptvFavoriteFolders: {
+              ...s.iptvFavoriteFolders,
+              [clean]: Array.from(new Set(channelIds)),
+            },
+          };
+        }),
       toggleIptvReminder: (rem) =>
         set((s) => ({
           iptvReminders: s.iptvReminders.some((r) => r.id === rem.id)
@@ -524,6 +592,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             ? s.iptvHiddenChannelNames.filter((n) => n !== name)
             : [...s.iptvHiddenChannelNames, name],
         })),
+      setHiddenIptvChannelNames: (iptvHiddenChannelNames) =>
+        set({ iptvHiddenChannelNames: Array.from(new Set(iptvHiddenChannelNames)) }),
       resetHiddenIptvChannels: () =>
         set({ iptvHiddenChannelNames: [], iptvHiddenGroups: [] }),
       toggleHideIptvGroup: (group) =>
@@ -532,10 +602,67 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             ? s.iptvHiddenGroups.filter((g) => g !== group)
             : [...s.iptvHiddenGroups, group],
         })),
+      setHiddenIptvGroups: (iptvHiddenGroups) =>
+        set({ iptvHiddenGroups: Array.from(new Set(iptvHiddenGroups)) }),
       setIptvCustomM3uUrl: (iptvCustomM3uUrl) => set({ iptvCustomM3uUrl }),
       setMultiviewLayout: (multiviewLayout) => set({ multiviewLayout }),
       setMultiviewSavedChannelIds: (multiviewSavedChannelIds) =>
         set({ multiviewSavedChannelIds }),
+      saveMultiviewPreset: (name, layout, channelIds) =>
+        set((s) => {
+          const clean = name.trim() || `Setup ${s.savedMultiviewPresets.length + 1}`;
+          const existingIdx = s.savedMultiviewPresets.findIndex(
+            (p) => p.name.toLowerCase() === clean.toLowerCase(),
+          );
+          const item: BhavinMultiviewPreset = {
+            id:
+              existingIdx >= 0
+                ? s.savedMultiviewPresets[existingIdx]!.id
+                : `mv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: clean,
+            layout,
+            channelIds: channelIds.slice(0, 9),
+            savedAt: Date.now(),
+          };
+          const filtered = s.savedMultiviewPresets.filter(
+            (p) => p.id !== item.id,
+          );
+          return {
+            savedMultiviewPresets: [item, ...filtered].slice(0, 20),
+          };
+        }),
+      deleteMultiviewPreset: (id) =>
+        set((s) => ({
+          savedMultiviewPresets: s.savedMultiviewPresets.filter(
+            (p) => p.id !== id,
+          ),
+        })),
+      setPreferredLanguages: (langs) =>
+        set({
+          preferredLanguages:
+            langs.length > 0 ? Array.from(new Set(langs)) : ["hi", "en"],
+        }),
+      togglePreferredLanguage: (code) =>
+        set((s) => {
+          const has = s.preferredLanguages.includes(code);
+          const next = has
+            ? s.preferredLanguages.filter((c) => c !== code)
+            : [code, ...s.preferredLanguages];
+          return {
+            preferredLanguages: next.length > 0 ? next : ["hi", "en"],
+          };
+        }),
+      applyUserLanguageDefaults: (username) =>
+        set((s) => {
+          const u = (username ?? "").trim().toLowerCase();
+          if (!u || s.languageProfileInitializedFor === u) return s;
+          return {
+            preferredLanguages: defaultLanguagesForUser(u),
+            languageProfileInitializedFor: u,
+          };
+        }),
+      setSmartTubeSponsorBlock: (smartTubeSponsorBlock) =>
+        set({ smartTubeSponsorBlock }),
 
       setNuvioAuth: ({ email, userId, accessToken, refreshToken }) =>
         set({
@@ -612,6 +739,32 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
                 ...(blob.cinemaExtraAddons as string[]),
               ]),
             );
+          }
+          if (Array.isArray(blob.iptvHiddenGroups)) {
+            patch.iptvHiddenGroups = Array.from(
+              new Set([
+                ...s.iptvHiddenGroups,
+                ...(blob.iptvHiddenGroups as string[]),
+              ]),
+            );
+          }
+          if (Array.isArray(blob.savedMultiviewPresets)) {
+            const byId = new Map<string, BhavinMultiviewPreset>();
+            for (const p of [
+              ...s.savedMultiviewPresets,
+              ...(blob.savedMultiviewPresets as BhavinMultiviewPreset[]),
+            ]) {
+              if (p?.id && p?.name) byId.set(p.id, p);
+            }
+            patch.savedMultiviewPresets = Array.from(byId.values())
+              .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0))
+              .slice(0, 20);
+          }
+          if (
+            Array.isArray(blob.preferredLanguages) &&
+            blob.preferredLanguages.length > 0
+          ) {
+            patch.preferredLanguages = blob.preferredLanguages as string[];
           }
           if (typeof blob.afrEnabled === "boolean") {
             patch.afrEnabled = blob.afrEnabled;
@@ -732,6 +885,9 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             followedSportsTeams: s.followedSportsTeams,
             multiviewLayout: s.multiviewLayout,
             multiviewSavedChannelIds: s.multiviewSavedChannelIds,
+            savedMultiviewPresets: s.savedMultiviewPresets,
+            preferredLanguages: s.preferredLanguages,
+            iptvHiddenGroups: s.iptvHiddenGroups,
             watchlist: s.watchlist,
             vpnMode: s.vpnMode,
             afrEnabled: s.afrEnabled,

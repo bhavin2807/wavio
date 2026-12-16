@@ -1,6 +1,7 @@
-/* Bhavin Desktop & iOS PWA Super-App v5.2 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
- * Unified Feishin Music + Voice Mic Search + Live Podcasts & Audiobooks Streaming + 100% EPG +
- * PrivadoVPN HTTP Tunnel + Nuvio 4K Cinema (Hindi/Gujarati Auto-Best) + Symfonium AutoEQ DSP + Nuvio Cloud Sync
+/* Bhavin Desktop & iOS PWA Super-App v6.0 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
+ * SmartTube Highlights/Trailers, ERDB Rated Cinema & Actors, Real-LLM AI,
+ * Multi-Language Profiles (Gujarati/Hindi/Kannada/Bhojpuri/English),
+ * TiviMate 9x + 1+5 Focus + 20 Saved Multiview Setups, EPG Search & Nuvio Cloud Sync!
  */
 const MA_BASE = "https://ma.bhavin.lat/subsonic";
 const NUVIO_API = "https://api.nuvio.tv";
@@ -409,8 +410,75 @@ function closeVideoModal() {
   state.vidCtx = null;
 }
 
+const LANG_PRESETS = [
+  { id: "gu,hi,en", label: "GU+HI", title: "Gujarati + Hindi + English" },
+  { id: "bho,hi,en", label: "BHO+HI", title: "Bihari/Bhojpuri + Hindi + English" },
+  { id: "kn,hi,en", label: "KN+HI", title: "Kannada + Hindi + English" },
+  { id: "hi,gu,kn,bho,en", label: "ALL IN", title: "All Indian + English" },
+];
+
+function getPreferredLangs() {
+  try {
+    const saved = localStorage.getItem("bhavin_langs");
+    if (saved) return saved.split(",").filter(Boolean);
+  } catch {}
+  const u = (state.auth?.username || "").toLowerCase();
+  if (u.includes("sharad")) return ["bho", "hi", "en"];
+  if (u.includes("mrugesh")) return ["kn", "hi", "en"];
+  return ["gu", "hi", "en"];
+}
+
+function setPreferredLangs(arr) {
+  try { localStorage.setItem("bhavin_langs", arr.join(",")); } catch {}
+  const btn = $("lang-cycle-btn");
+  if (btn) btn.textContent = `🌐 ${arr.slice(0, 2).join("+").toUpperCase()}`;
+}
+
+function getSavedMvPresets() {
+  try { return JSON.parse(localStorage.getItem("bhavin_mv_presets") || "[]"); } catch { return []; }
+}
+function saveMvPresets(list) {
+  try { localStorage.setItem("bhavin_mv_presets", JSON.stringify(list.slice(0, 20))); } catch {}
+}
+
+function openSmartTubeInApp({ videoId, highlightQuery, title }) {
+  const modal = $("video-modal");
+  const vEl = $("video-el");
+  try { vEl.pause(); vEl.style.display = "none"; } catch {}
+  let frame = $("st-iframe");
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.id = "st-iframe";
+    frame.style.cssText = "width:100%;height:100%;border:0;background:#000;";
+    frame.allow = "autoplay; fullscreen; encrypted-media";
+    frame.allowFullscreen = true;
+    vEl.parentNode.insertBefore(frame, vEl.nextSibling);
+  }
+  frame.style.display = "block";
+  $("vid-title").textContent = title || "SmartTube In-App Player";
+  $("vid-sub").textContent = "SmartTube Engine · SponsorBlock & Zero Ads";
+  modal.classList.add("open");
+  if (videoId) {
+    frame.src = `${MA_BASE}/bhavin/smarttube/player?v=${encodeURIComponent(videoId)}&q=highres`;
+  } else if (highlightQuery) {
+    $("vid-sub").textContent = "Resolving Official Highlights...";
+    bhavinApi(`/bhavin/sports/highlight?q=${encodeURIComponent(highlightQuery)}`).then((res) => {
+      const top = res?.videos?.[0];
+      if (top?.ytId) {
+        $("vid-title").textContent = top.title || title;
+        $("vid-sub").textContent = `${top.channel || "Official"} · SmartTube In-App`;
+        frame.src = `${MA_BASE}/bhavin/smarttube/player?v=${encodeURIComponent(top.ytId)}&q=highres`;
+      } else {
+        $("vid-sub").textContent = "No official highlights found yet";
+      }
+    });
+  }
+}
+
 // ---- Data Loaders ----
 async function loadAllData() {
+  const langs = getPreferredLangs();
+  setPreferredLangs(langs);
   try {
     const chRes = await bhavinApi("/bhavin/iptv/channels");
     let merged = chRes?.channels || [];
@@ -426,11 +494,11 @@ async function loadAllData() {
     }
   } catch {}
   try {
-    const cRes = await bhavinApi("/bhavin/cinema/home");
+    const cRes = await bhavinApi(`/bhavin/cinema/home?langs=${encodeURIComponent(langs.join(","))}`);
     state.cinemaRows = cRes?.rows || [];
   } catch {}
   try {
-    state.aiData = await bhavinApi("/bhavin/ai-playlists");
+    state.aiData = await bhavinApi(`/bhavin/ai-playlists?langs=${encodeURIComponent(langs.join(","))}`);
   } catch {}
   renderView();
 }
@@ -612,11 +680,14 @@ async function renderView() {
 
   else if (state.view === "livetv") {
     const groups = ["ALL", ...state.groups.map((g) => g.name)];
+    const q = (state.tvSearch || "").trim().toLowerCase();
     const list = state.channels.filter((c) => {
+      if (q) {
+        return `${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`.toLowerCase().includes(q);
+      }
       if (state.selectedGroup !== "ALL" && c.group !== state.selectedGroup) return false;
-      if (state.tvSearch && !`${c.name} ${c.group} ${c.now?.title || ""}`.toLowerCase().includes(state.tvSearch.toLowerCase())) return false;
       return true;
-    }).slice(0, 200);
+    }).slice(0, 220);
     root.innerHTML = `
       <div style="display:flex;gap:10px;margin-bottom:10px;">
         <input id="tv-filter" class="field" style="max-width:380px;" placeholder="Filter ${state.channels.length} channels or shows..." value="${state.tvSearch}" />
@@ -644,8 +715,15 @@ async function renderView() {
   }
 
   else if (state.view === "epg") {
-    const withEpg = state.channels.filter((c) => c.now || c.next).slice(0, 90);
-    root.innerHTML = `<h2 class="section-title">📅 TiviMate 2D Cable EPG Timeline (${withEpg.length} live channels)</h2>` + withEpg.map((ch, i) => `
+    const eq = (state.epgSearch || "").trim().toLowerCase();
+    const withEpg = state.channels
+      .filter((c) => (c.now || c.next) && (!eq || `${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`.toLowerCase().includes(eq)))
+      .slice(0, 120);
+    root.innerHTML = `
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+        <h2 class="section-title" style="margin:0;">📅 TiviMate 2D Cable EPG (${withEpg.length} live)</h2>
+        <input id="epg-filter" class="field" style="max-width:340px;" placeholder="Search EPG shows, sports, movies or channels..." value="${state.epgSearch || ""}" />
+      </div>` + withEpg.map((ch, i) => `
       <div class="epg-row">
         <div class="epg-ch" data-epg="${i}">${ch.name}<div style="font-size:10px;color:#6b7280;margin-top:3px;">${ch.group}</div></div>
         <div class="epg-slots">
@@ -653,6 +731,7 @@ async function renderView() {
           ${ch.next ? `<div class="epg-next"><div style="font-size:10px;color:#9ca3af;">UP NEXT · ${fmtClock(ch.next.start)}</div><div style="font-weight:700;font-size:12px;margin-top:3px;">${ch.next.title}</div></div>` : ""}
         </div>
       </div>`).join("");
+    $("epg-filter").oninput = (e) => { state.epgSearch = e.target.value; renderView(); };
     root.querySelectorAll("[data-epg]").forEach((el) => {
       el.onclick = () => {
         const ch = withEpg[Number(el.dataset.epg)];
@@ -662,23 +741,43 @@ async function renderView() {
   }
 
   else if (state.view === "multiview") {
-    const count = Number(state.mvLayout);
+    const count = state.mvLayout === "1+5" ? 6 : Number(state.mvLayout);
+    const savedPresets = getSavedMvPresets();
     root.innerHTML = `
       <div class="chips">
-        ${[["2","2×"],["4","4× (2×2)"],["6","6× Grid"],["9","9× Studio (3×3)"]].map(([id,lbl]) => `<button class="chip ${state.mvLayout===id?"active":""}" data-l="${id}">${lbl}</button>`).join("")}
+        ${[["2","2×"],["4","4× (2×2)"],["6","6× Grid"],["1+5","1+5 Focus"],["9","9× Studio (3×3)"]].map(([id,lbl]) => `<button class="chip ${state.mvLayout===id?"active":""}" data-l="${id}">${lbl}</button>`).join("")}
         <button class="btn secondary" id="mv-fill-sports">Fill Sports</button>
-        <button class="btn secondary" id="mv-fill-indian">Fill Hindi / Gujarati</button>
+        <button class="btn secondary" id="mv-fill-indian">Fill Indian</button>
+        <button class="btn" id="mv-save-preset">💾 Save Setup (${savedPresets.length}/20)</button>
       </div>
-      <div class="mv-grid l${state.mvLayout}" id="mv-grid"></div>
+      ${savedPresets.length ? `<div class="chips" style="margin-bottom:8px;">${savedPresets.map((p, idx) => `<button class="chip" data-mvload="${idx}">★ ${p.name} (${p.layout})</button>`).join("")}</div>` : ""}
+      <div class="mv-grid l${state.mvLayout === "1+5" ? "6" : state.mvLayout}" id="mv-grid"></div>
     `;
     root.querySelectorAll("[data-l]").forEach((b) => { b.onclick = () => { state.mvLayout = b.dataset.l; renderView(); }; });
+    $("mv-save-preset").onclick = () => {
+      const list = getSavedMvPresets();
+      const nm = `Setup #${list.length + 1} (${state.mvLayout})`;
+      list.unshift({ name: nm, layout: state.mvLayout, ids: state.mvSlots.map((c) => c?.id || "") });
+      saveMvPresets(list);
+      renderView();
+    };
+    root.querySelectorAll("[data-mvload]").forEach((b) => {
+      b.onclick = () => {
+        const pr = savedPresets[Number(b.dataset.mvload)];
+        if (!pr) return;
+        const byId = new Map(state.channels.map((c) => [c.id, c]));
+        state.mvLayout = pr.layout || "6";
+        for (let i = 0; i < 9; i++) state.mvSlots[i] = byId.get(pr.ids[i]) || state.mvSlots[i];
+        renderView();
+      };
+    });
     $("mv-fill-sports").onclick = () => {
-      const pool = state.channels.filter((c) => /sport|cricket|sky|tnt|star|willow|ace/i.test(`${c.group} ${c.name}`));
+      const pool = state.channels.filter((c) => /sport|cricket|sky sports|tnt sport|star sports|willow|ace/i.test(`${c.group} ${c.name}`) && !/cinema|news|colors/i.test(c.name));
       for (let i = 0; i < 9; i++) state.mvSlots[i] = pool[i] || state.channels[i];
       renderView();
     };
     $("mv-fill-indian").onclick = () => {
-      const pool = state.channels.filter((c) => /indian|hindi|gujarati/i.test(`${c.group} ${c.name}`));
+      const pool = state.channels.filter((c) => /indian|hindi|gujarati|kannada|bihari|bhojpuri/i.test(`${c.group} ${c.name}`));
       for (let i = 0; i < 9; i++) state.mvSlots[i] = pool[i] || state.channels[i];
       renderView();
     };
@@ -687,7 +786,8 @@ async function renderView() {
       const ch = state.mvSlots[i];
       const tile = document.createElement("div");
       tile.className = `mv-tile ${state.mvAudio === i ? "audio-on" : ""}`;
-      tile.innerHTML = `<video autoplay playsinline ${state.mvAudio === i ? "" : "muted"}></video><div class="mv-hud"><span>${i + 1}. ${ch?.name || "Empty"}</span><div style="display:flex;gap:4px;"><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-aud="${i}">${state.mvAudio === i ? "🔊" : "🔇"}</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-nxt="${i}">Next</button></div></div>`;
+      if (state.mvLayout === "1+5" && i === 0) tile.style.gridColumn = "span 2";
+      tile.innerHTML = `<video autoplay playsinline ${state.mvAudio === i ? "" : "muted"}></video><div class="mv-hud"><span>${i + 1}. ${ch?.name || "Empty"}</span><div style="display:flex;gap:4px;">${i > 0 ? `<button class="btn secondary" style="padding:3px 7px;font-size:10px;background:#f59e0b;color:#000;" data-main="${i}">★Main</button>` : ""}<button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-aud="${i}">${state.mvAudio === i ? "🔊" : "🔇"}</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-nxt="${i}">Next</button></div></div>`;
       grid.appendChild(tile);
       const vid = tile.querySelector("video");
       if (ch?.streams?.[0]?.url) {
@@ -699,6 +799,17 @@ async function renderView() {
           state.mvInstances.push(detach);
         };
         bind();
+      }
+      const mBtn = tile.querySelector(`[data-main="${i}"]`);
+      if (mBtn) {
+        mBtn.onclick = (e) => {
+          e.stopPropagation();
+          const tmp = state.mvSlots[0];
+          state.mvSlots[0] = state.mvSlots[i];
+          state.mvSlots[i] = tmp;
+          state.mvAudio = 0;
+          renderView();
+        };
       }
       tile.querySelector(`[data-aud="${i}"]`).onclick = (e) => { e.stopPropagation(); state.mvAudio = i; renderView(); };
       tile.querySelector(`[data-nxt="${i}"]`).onclick = (e) => {
@@ -783,8 +894,11 @@ async function renderView() {
             const aName = aw.team?.shortDisplayName || aw.athlete?.displayName || "";
             const st = ev.status?.type?.state || "pre";
             const matched = state.channels.filter((ch) => {
-              const hay = `${ch.name} ${ch.now?.title || ""}`.toLowerCase();
-              return kws.some((k) => hay.includes(k));
+              const nm = (ch.name || "").toLowerCase();
+              const gp = (ch.group || "").toLowerCase();
+              if (/colors|india today|india tv|dd national|sky cinema|sky news|fox news|bbc news|cnn|star plus|sony max/.test(nm)) return false;
+              if (!/sport|cricket|acestream/.test(gp) && !/sky sports|tnt sport|star sports|espn|willow|bein|dazn|ufc|f1/.test(nm)) return false;
+              return kws.some((k) => nm.includes(k));
             }).slice(0, 3);
             evs.push({
               leagueName: label,
@@ -795,6 +909,7 @@ async function renderView() {
               homeScore: hm.score || "",
               awayScore: aw.score || "",
               channels: matched,
+              highlightQuery: `${hName} vs ${aName} ${label} highlights`,
             });
           }
         } catch {}
@@ -812,8 +927,15 @@ async function renderView() {
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${(ev.channels || []).slice(0, 3).map((ch, ci) => `<button class="btn secondary" style="padding:4px 9px;font-size:11px;" data-sp-ev="${idx}" data-sp-ch="${ci}">▶ ${ch.name}</button>`).join("") || `<span style="font-size:11px;color:#6b7280;">Tap Live TV to browse sports networks</span>`}
+            <button class="btn" style="padding:4px 9px;font-size:11px;background:#dc2626;" data-sp-hl="${idx}">▶ Official Highlights</button>
           </div>
         </div>`).join("");
+      box.querySelectorAll("[data-sp-hl]").forEach((btn) => {
+        btn.onclick = () => {
+          const ev = evs[Number(btn.dataset.spHl)];
+          openSmartTubeInApp({ highlightQuery: ev.highlightQuery || `${ev.homeTeam} ${ev.awayTeam} highlights`, title: `${ev.homeTeam} vs ${ev.awayTeam} · Highlights` });
+        };
+      });
       box.querySelectorAll("[data-sp-ev]").forEach((btn) => {
         btn.onclick = () => {
           const ev = evs[Number(btn.dataset.spEv)];
@@ -920,7 +1042,7 @@ async function renderView() {
       const res = await bhavinApi("/bhavin/ai-playlists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: p }),
+        body: JSON.stringify({ prompt: p, langs: getPreferredLangs() }),
       });
       if (res?.mix?.tracks?.length) playTrackList(res.mix.tracks, 0);
     };
@@ -1010,13 +1132,18 @@ async function renderView() {
 
 async function playCinemaCard(card) {
   const id = card.imdbId || card.id;
+  const langs = getPreferredLangs().join(",");
   const target = card.type === "series" ? `${id}:1:1` : id;
-  const res = await bhavinApi(`/bhavin/cinema/streams?type=${card.type}&id=${encodeURIComponent(target)}`);
-  const ranked = rankCinemaStreams(res?.streams || []);
+  const [metaRes, streamRes] = await Promise.all([
+    bhavinApi(`/bhavin/cinema/meta?type=${card.type}&id=${encodeURIComponent(id)}`).catch(() => null),
+    bhavinApi(`/bhavin/cinema/streams?type=${card.type}&id=${encodeURIComponent(target)}&langs=${encodeURIComponent(langs)}`).catch(() => null),
+  ]);
+  const meta = metaRes?.meta;
+  const ranked = rankCinemaStreams(streamRes?.streams || []);
   const streams = ranked.map((s) => ({
     url: s.url,
     label: [
-      ...(s.languages || []).map((l) => (/hindi|gujarati/i.test(l) ? `🇮🇳 ${l}` : l)),
+      ...(s.languages || []).map((l) => (/hindi|gujarati|kannada|bhojpuri/i.test(l) ? `🇮🇳 ${l}` : l)),
       s.cached ? "⚡RD" : "",
       s.resolution,
       ...(s.hdr || []),
@@ -1024,6 +1151,61 @@ async function playCinemaCard(card) {
       s.size,
     ].filter(Boolean).join(" · "),
   }));
+
+  // Official Nuvio Detail Panel (ERDB Poster + Cast/Actors + Trailer + Streams)
+  const root = $("content");
+  if (root && meta) {
+    const castHtml = (meta.cast || []).slice(0, 12).map((c) => `
+      <div style="width:80px;text-align:center;flex-shrink:0;cursor:pointer;" data-actor="${c.name}" data-tmdbid="${c.tmdbId || ""}">
+        <img src="${c.photo || "../assets/icon.png"}" style="width:68px;height:68px;border-radius:50%;object-fit:cover;border:2px solid #263147;" />
+        <div style="font-size:11px;font-weight:800;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</div>
+        <div style="font-size:9.5px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.character || ""}</div>
+      </div>`).join("");
+    root.innerHTML = `
+      <div class="panel-box" style="border-color:#10b981;">
+        <div style="display:flex;gap:16px;flex-wrap:wrap;">
+          <img src="${meta.poster || card.poster || "../assets/icon.png"}" style="width:150px;height:220px;border-radius:12px;object-fit:cover;" />
+          <div style="flex:1;min-width:240px;">
+            <div style="color:#10b981;font-size:11px;font-weight:900;">ERDB RATED · ${meta.year || ""} · ${meta.certification || "4K"} · IMDb ★ ${meta.ratings?.imdb || meta.imdbRating || "N/A"}${meta.ratings?.tmdb ? ` · TMDB ${meta.ratings.tmdb}` : ""}</div>
+            <h2 style="margin:4px 0 6px;">${meta.name}</h2>
+            <p style="color:#d1d5db;font-size:12.5px;line-height:1.5;">${meta.description || ""}</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+              ${streams.length ? `<button id="cin-play-best" class="btn">▶ Play Best (${streams[0].label})</button>` : ""}
+              ${meta.trailers?.[0]?.ytId ? `<button id="cin-trailer" class="btn" style="background:#dc2626;">▶ Official Trailer (SmartTube)</button>` : ""}
+              <button id="cin-back" class="btn secondary">← Back</button>
+            </div>
+          </div>
+        </div>
+        ${castHtml ? `<h4 style="color:#9ca3af;margin:16px 0 8px;">CAST &amp; ACTORS (CLICK FOR FILMOGRAPHY)</h4><div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:6px;">${castHtml}</div>` : ""}
+        <h4 style="color:#9ca3af;margin:14px 0 8px;">AVAILABLE AIOSTREAMS + MEDIAFLOW SOURCES (${streams.length})</h4>
+        <div class="channel-list">${streams.slice(0, 12).map((s, i) => `<div class="channel-row" data-cidx="${i}"><div class="info"><div style="font-weight:800;font-size:12.5px;">${s.label}</div></div><button class="btn">▶</button></div>`).join("") || `<div style="color:#9ca3af;">No streams returned yet.</div>`}</div>
+      </div>`;
+    $("cin-back").onclick = () => renderView();
+    if ($("cin-play-best")) $("cin-play-best").onclick = () => openVideoModal({ title: meta.name, subtitle: streams[0].label, isLive: false, sources: streams, imdbId: meta.imdbId || id });
+    if ($("cin-trailer")) $("cin-trailer").onclick = () => openSmartTubeInApp({ videoId: meta.trailers[0].ytId, title: `${meta.name} · Official Trailer` });
+    root.querySelectorAll("[data-cidx]").forEach((el) => {
+      el.onclick = () => openVideoModal({ title: meta.name, subtitle: streams[Number(el.dataset.cidx)].label, isLive: false, sources: streams.slice(Number(el.dataset.cidx)), imdbId: meta.imdbId || id });
+    });
+    root.querySelectorAll("[data-actor]").forEach((el) => {
+      el.onclick = async () => {
+        const pr = await bhavinApi(`/bhavin/cinema/person?name=${encodeURIComponent(el.dataset.actor)}&tmdbId=${encodeURIComponent(el.dataset.tmdbid || "")}`).catch(() => null);
+        const person = pr?.person;
+        if (!person) return;
+        root.innerHTML = `
+          <div class="panel-box" style="border-color:#10b981;">
+            <div style="display:flex;justify-content:space-between;align-items:center;"><h2 style="margin:0;">${person.name} · Filmography</h2><button id="act-back" class="btn secondary">← Back</button></div>
+            <p style="color:#9ca3af;font-size:12px;">${person.biography || ""}</p>
+            <div class="grid-cards">${(person.credits || []).slice(0, 20).map((c, idx) => `<div class="media-card" data-ac="${idx}"><img src="${c.poster || "../assets/icon.png"}" /><div class="meta"><div class="title">${c.name}</div><div class="sub">${c.year || ""} ${c.imdbRating ? `· ★ ${c.imdbRating}` : ""}</div></div></div>`).join("")}</div>
+          </div>`;
+        $("act-back").onclick = () => playCinemaCard(card);
+        root.querySelectorAll("[data-ac]").forEach((cEl) => {
+          cEl.onclick = () => playCinemaCard(person.credits[Number(cEl.dataset.ac)]);
+        });
+      };
+    });
+    return;
+  }
+
   if (streams.length) {
     openVideoModal({
       title: card.name,
@@ -1060,7 +1242,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v5.2 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v6.0 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 
@@ -1094,6 +1276,15 @@ window.addEventListener("DOMContentLoaded", async () => {
       rec.onend = () => { $("voice-search-btn").textContent = "🎙"; };
       rec.onerror = () => { $("voice-search-btn").textContent = "🎙"; };
       try { rec.start(); } catch { $("voice-search-btn").textContent = "🎙"; }
+    };
+  }
+  if ($("lang-cycle-btn")) {
+    $("lang-cycle-btn").onclick = async () => {
+      const cur = getPreferredLangs().join(",");
+      const idx = LANG_PRESETS.findIndex((p) => p.id === cur);
+      const next = LANG_PRESETS[(idx + 1) % LANG_PRESETS.length];
+      setPreferredLangs(next.id.split(","));
+      await loadAllData();
     };
   }
   $("quick-sync-btn").onclick = async () => {
@@ -1143,7 +1334,12 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Video modal controls + IntroDB Auto-Skip check
   const vEl = $("video-el");
-  $("vid-close").onclick = closeVideoModal;
+  $("vid-close").onclick = () => {
+    const f = $("st-iframe");
+    if (f) { f.src = "about:blank"; f.style.display = "none"; }
+    vEl.style.display = "block";
+    closeVideoModal();
+  };
   $("vid-toggle").onclick = () => { if (vEl.paused) { vEl.play(); $("vid-toggle").textContent = "Pause"; } else { vEl.pause(); $("vid-toggle").textContent = "Play"; } };
   $("vid-rew").onclick = () => { vEl.currentTime = Math.max(0, vEl.currentTime - 10); };
   $("vid-fwd").onclick = () => { vEl.currentTime = vEl.currentTime + 10; };

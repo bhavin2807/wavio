@@ -40,13 +40,16 @@ export interface BhavinAcousticSyncResponse {
   source: string;
 }
 
-export async function fetchBhavinAiPlaylists(): Promise<BhavinAiPlaylistsResponse | null> {
+export async function fetchBhavinAiPlaylists(
+  langs?: string[],
+): Promise<BhavinAiPlaylistsResponse | null> {
   const session = await getBhavinMaSession();
   if (!session?.token) return null;
   const rsp = await axios.get<BhavinAiPlaylistsResponse>(
     `${BHAVIN_MA_SUBSONIC_URL}/bhavin/ai-playlists`,
     {
       headers: { Authorization: `Bearer ${session.token}` },
+      params: langs?.length ? { langs: langs.join(",") } : undefined,
       timeout: 25000,
     },
   );
@@ -55,15 +58,20 @@ export async function fetchBhavinAiPlaylists(): Promise<BhavinAiPlaylistsRespons
 
 export async function generateBhavinAiPromptMix(
   prompt: string,
+  opts?: { langs?: string[]; mode?: "playlist" | "sound" | "lyrics" | "dj" },
 ): Promise<BhavinAiMix | null> {
   const session = await getBhavinMaSession();
   if (!session?.token) return null;
   const rsp = await axios.post<{ ok: boolean; mix?: BhavinAiMix }>(
     `${BHAVIN_MA_SUBSONIC_URL}/bhavin/ai-playlists`,
-    { prompt },
+    {
+      prompt,
+      langs: opts?.langs,
+      mode: opts?.mode ?? "playlist",
+    },
     {
       headers: { Authorization: `Bearer ${session.token}` },
-      timeout: 25000,
+      timeout: 30000,
     },
   );
   return rsp.data?.mix ?? null;

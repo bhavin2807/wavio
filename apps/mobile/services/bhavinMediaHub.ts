@@ -75,12 +75,62 @@ export interface BhavinCinemaEpisode {
   released: string;
 }
 
+export interface BhavinCinemaCastMember {
+  name: string;
+  character?: string;
+  photo?: string;
+  tmdbId?: string;
+}
+
+export interface BhavinCinemaTrailer {
+  ytId: string;
+  name: string;
+  type: string;
+}
+
+export interface BhavinCinemaRatings {
+  imdb?: string;
+  tmdb?: string;
+  tmdbVotes?: number;
+  erdbPoster?: boolean;
+}
+
 export interface BhavinCinemaMeta extends BhavinCinemaCard {
   logo: string;
   runtime: string;
-  cast: string[];
+  certification?: string;
+  tagline?: string;
+  studios?: string[];
+  ratings?: BhavinCinemaRatings;
+  cast: (BhavinCinemaCastMember | string)[];
+  directors?: BhavinCinemaCastMember[];
   director: string[];
+  writers?: string[];
+  trailers?: BhavinCinemaTrailer[];
+  similar?: BhavinCinemaCard[];
   videos: BhavinCinemaEpisode[];
+}
+
+export interface BhavinCinemaPersonCredit {
+  id: string;
+  imdbId: string;
+  type: "movie" | "series";
+  name: string;
+  character: string;
+  year: string;
+  poster: string;
+  imdbRating: string;
+}
+
+export interface BhavinCinemaPerson {
+  id: string;
+  name: string;
+  biography: string;
+  birthday: string;
+  placeOfBirth: string;
+  knownFor: string;
+  photo: string;
+  credits: BhavinCinemaPersonCredit[];
 }
 
 export interface BhavinCinemaStream {
@@ -94,6 +144,7 @@ export interface BhavinCinemaStream {
   languages?: string[];
   size: string;
   cached: boolean;
+  viaMediaFlow?: boolean;
   source: string;
   headers: Record<string, string>;
   filename: string;
@@ -186,13 +237,14 @@ export async function fetchIptvEpg(
   if (!headers) return [];
   const rsp = await axios.get<{
     ok: boolean;
-    programmes: BhavinEpgProgramme[];
+    programs?: BhavinEpgProgramme[];
+    programmes?: BhavinEpgProgramme[];
   }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/iptv/epg`, {
     headers,
     timeout: 10000,
-    params: { tvg_id: tvgId, name },
+    params: { tvgId, tvg_id: tvgId, name },
   });
-  return rsp.data?.programmes ?? [];
+  return rsp.data?.programs ?? rsp.data?.programmes ?? [];
 }
 
 export async function parseCustomIptvM3u(
@@ -208,14 +260,61 @@ export async function parseCustomIptvM3u(
   return rsp.data?.channels ?? [];
 }
 
-export async function fetchCinemaHome(): Promise<BhavinCinemaRow[]> {
+export async function fetchCinemaHome(
+  langs?: string[],
+): Promise<BhavinCinemaRow[]> {
   const headers = await authHeaders();
   if (!headers) return [];
   const rsp = await axios.get<{ ok: boolean; rows: BhavinCinemaRow[] }>(
     `${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/home`,
-    { headers, timeout: 20000 },
+    {
+      headers,
+      timeout: 22000,
+      params: langs?.length ? { langs: langs.join(",") } : undefined,
+    },
   );
   return rsp.data?.rows ?? [];
+}
+
+export async function hydrateCinemaItems(
+  items: { id: string; type?: string }[],
+): Promise<Record<string, BhavinCinemaCard>> {
+  const headers = await authHeaders();
+  if (!headers || !items.length) return {};
+  try {
+    const rsp = await axios.post<{
+      ok: boolean;
+      items?: Record<string, BhavinCinemaCard>;
+    }>(
+      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/hydrate`,
+      { items },
+      { headers, timeout: 15000 },
+    );
+    return rsp.data?.items ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export async function fetchCinemaPerson(params: {
+  tmdbId?: string;
+  name?: string;
+}): Promise<BhavinCinemaPerson | null> {
+  const headers = await authHeaders();
+  if (!headers || (!params.tmdbId && !params.name)) return null;
+  try {
+    const rsp = await axios.get<{ ok: boolean; person?: BhavinCinemaPerson }>(
+      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/cinema/person`,
+      {
+        headers,
+        timeout: 15000,
+        params: { tmdbId: params.tmdbId || undefined, name: params.name || undefined },
+      },
+    );
+    return rsp.data?.person ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function searchCinema(query: string): Promise<{
@@ -260,6 +359,7 @@ export async function fetchCinemaStreams(
   type: "movie" | "series",
   id: string,
   extraAddons?: string[],
+  langs?: string[],
 ): Promise<BhavinCinemaStream[]> {
   const headers = await authHeaders(
     extraAddons?.length
@@ -272,7 +372,11 @@ export async function fetchCinemaStreams(
     {
       headers,
       timeout: 28000,
-      params: { type, id },
+      params: {
+        type,
+        id,
+        langs: langs?.length ? langs.join(",") : undefined,
+      },
     },
   );
   return rsp.data?.streams ?? [];

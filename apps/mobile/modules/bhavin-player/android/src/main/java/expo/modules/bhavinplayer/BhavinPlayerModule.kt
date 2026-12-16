@@ -86,8 +86,10 @@ class BhavinNativeMediaPlayerView(
   private var lastCommand: String? = null
   private var aspectMode: String = "stretch"
   private var preferHindiAudio: Boolean = true
+  private var preferredAudioLangs: List<String> = listOf("gu", "guj", "hi", "hin", "en")
   private var pinchZoomEnabled: Boolean = true
   private var zoomScale: Float = 1.0f
+  private var userPaused: Boolean = false
 
   private val measureAndLayout = Runnable {
     if (width > 0 && height > 0) {
@@ -330,8 +332,8 @@ class BhavinNativeMediaPlayerView(
     }
 
     val tParamsBuilder = exo.trackSelectionParameters.buildUpon()
-    if (preferHindiAudio) {
-      tParamsBuilder.setPreferredAudioLanguages("gu", "guj", "hi", "hin", "en")
+    if (preferHindiAudio && preferredAudioLangs.isNotEmpty()) {
+      tParamsBuilder.setPreferredAudioLanguages(*preferredAudioLangs.toTypedArray())
     }
     if (isUltraLiteMode) {
       // Cap adaptive studio multiview streams to 360p25 so 9 concurrent screens stay fluid
@@ -544,6 +546,7 @@ class BhavinNativeMediaPlayerView(
       itemBuilder.setSubtitleConfigurations(listOf(subCfg))
     }
 
+    userPaused = false
     exo.setMediaItem(itemBuilder.build(), if (!isLiveMode && startPositionMs > 0) startPositionMs else C.TIME_UNSET)
     exo.prepare()
     exo.playWhenReady = true
@@ -644,12 +647,42 @@ class BhavinNativeMediaPlayerView(
     preferHindiAudio = enabled
     player?.let { exo ->
       val b = exo.trackSelectionParameters.buildUpon()
-      if (enabled) {
-        b.setPreferredAudioLanguages("gu", "guj", "hi", "hin", "en")
+      if (enabled && preferredAudioLangs.isNotEmpty()) {
+        b.setPreferredAudioLanguages(*preferredAudioLangs.toTypedArray())
       } else {
         b.setPreferredAudioLanguages()
       }
       exo.trackSelectionParameters = b.build()
+    }
+  }
+
+  fun setPreferredAudioLangs(langsCsv: String?) {
+    val raw = (langsCsv ?: "").split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    val expanded = mutableListOf<String>()
+    for (c in raw) {
+      when (c) {
+        "gu" -> { expanded.add("gu"); expanded.add("guj") }
+        "hi" -> { expanded.add("hi"); expanded.add("hin") }
+        "kn" -> { expanded.add("kn"); expanded.add("kan") }
+        "bho" -> { expanded.add("bho"); expanded.add("bih"); expanded.add("hi"); expanded.add("hin") }
+        "pa" -> { expanded.add("pa"); expanded.add("pan") }
+        "ta" -> { expanded.add("ta"); expanded.add("tam") }
+        "te" -> { expanded.add("te"); expanded.add("tel") }
+        "mr" -> { expanded.add("mr"); expanded.add("mar") }
+        "en" -> { expanded.add("en"); expanded.add("eng") }
+        else -> expanded.add(c)
+      }
+    }
+    if (expanded.isEmpty()) {
+      expanded.addAll(listOf("gu", "guj", "hi", "hin", "en"))
+    }
+    preferredAudioLangs = expanded.distinct()
+    player?.let { exo ->
+      if (preferHindiAudio) {
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+          .setPreferredAudioLanguages(*preferredAudioLangs.toTypedArray())
+          .build()
+      }
     }
   }
 
@@ -695,8 +728,38 @@ class BhavinNativeMediaPlayerView(
 
     mainHandler.post {
       when (action) {
-        "play" -> exo.playWhenReady = true
-        "pause" -> exo.playWhenReady = false
+        "play" -> {
+          userPaused = false
+          if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) {
+            exo.prepare()
+          }
+          exo.playWhenReady = true
+          exo.play()
+        }
+        "pause" -> {
+          userPaused = true
+          exo.playWhenReady = false
+          exo.pause()
+        }
+        "resumeFromPip" -> {
+          try {
+            playerView.onResume()
+            playerView.player = null
+            playerView.player = exo
+            if (aspectMode != "fit") {
+              applyCutoutFullscreen(true)
+            }
+            measureAndLayout.run()
+            if (!userPaused) {
+              if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) {
+                exo.prepare()
+              }
+              exo.playWhenReady = true
+              exo.play()
+            }
+          } catch (_: Throwable) {
+          }
+        }
         "seek" -> {
           val ms = parts.getOrNull(1)?.toLongOrNull() ?: return@post
           exo.seekTo(ms.coerceAtLeast(0L))
@@ -797,10 +860,72 @@ class BhavinNativeMediaPlayerView(
     return super.onTouchEvent(event)
   }
 
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    post {
+      measureAndLayout.run()
+      val exo = player
+      if (exo != null && w > 0 && h > 0 && (w != oldw || h != oldh)) {
+        try {
+          playerView.onResume()
+          if (!userPaused) {
+            if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) {
+              exo.prepare()
+            }
+            if (!exo.isPlaying && exo.playbackState != Player.STATE_BUFFERING) {
+              exo.playWhenReady = true
+              exo.play()
+            }
+          }
+        } catch (_: Throwable) {
+        }
+      }
+    }
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (visibility == VISIBLE) {
+      post {
+        val exo = player
+        if (exo == null && !currentUrl.isNullOrBlank()) {
+          loadCurrentMedia()
+        } else if (exo != null) {
+          try {
+            playerView.onResume()
+            playerView.player = null
+            playerView.player = exo
+            if (!userPaused) {
+              if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) {
+                exo.prepare()
+              }
+              exo.playWhenReady = true
+              exo.play()
+            }
+          } catch (_: Throwable) {
+          }
+        }
+      }
+    }
+  }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     if (aspectMode != "fit") {
       applyCutoutFullscreen(true)
+    }
+    post {
+      val exo = player
+      if (exo == null && !currentUrl.isNullOrBlank()) {
+        loadCurrentMedia()
+      } else if (exo != null) {
+        playerView.onResume()
+        playerView.player = exo
+        if (!userPaused) {
+          exo.playWhenReady = true
+          exo.play()
+        }
+      }
     }
   }
 
@@ -1052,6 +1177,10 @@ class BhavinPlayerModule : Module() {
 
       Prop("preferHindiAudio") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->
         view.setPreferHindiAudio(enabled)
+      }
+
+      Prop("preferredAudioLangs") { view: BhavinNativeMediaPlayerView, langs: String? ->
+        view.setPreferredAudioLangs(langs)
       }
 
       Prop("pinchZoomEnabled") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->

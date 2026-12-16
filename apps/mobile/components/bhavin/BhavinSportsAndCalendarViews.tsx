@@ -13,7 +13,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -52,6 +51,7 @@ interface BhavinSportsHubViewProps {
   ) => void;
   onAddToMultiview: (ch: BhavinIptvChannel) => void;
   onLaunchSixSports: () => void;
+  onPlayHighlight: (query: string, title: string) => void;
 }
 
 export function BhavinSportsHubView({
@@ -61,6 +61,7 @@ export function BhavinSportsHubView({
   onPlayChannel,
   onAddToMultiview,
   onLaunchSixSports,
+  onPlayHighlight,
 }: BhavinSportsHubViewProps) {
   const [leagueId, setLeagueId] = useState("all");
   const [dayOffset, setDayOffset] = useState(0);
@@ -608,7 +609,13 @@ export function BhavinSportsHubView({
 
                 {/* Auto-Matched IPTV Channels & Official Highlights */}
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {ev.channels.slice(0, 3).map((mch) => (
+                  {ev.channels.slice(0, 3).map((mch) => {
+                    const isExact =
+                      mch.matchTag === "LIVE EPG MATCH" ||
+                      mch.matchTag === "TEAM CHANNEL" ||
+                      mch.matchTag === "SHOWING IT" ||
+                      mch.matchTag === "OFFICIAL CHANNEL";
+                    return (
                     <Pressable
                       key={`${ev.id}-${mch.id}`}
                       onPress={() => launchGameChannel(ev, mch.id)}
@@ -619,21 +626,15 @@ export function BhavinSportsHubView({
                         paddingHorizontal: 9,
                         paddingVertical: 6,
                         borderRadius: 9,
-                        backgroundColor:
-                          mch.matchTag === "SHOWING IT" ? "#12352c" : "#1b2231",
+                        backgroundColor: isExact ? "#12352c" : "#1b2231",
                         borderWidth: 1,
-                        borderColor:
-                          mch.matchTag === "SHOWING IT" ? "#10b981" : "#2e3950",
+                        borderColor: isExact ? "#10b981" : "#2e3950",
                       }}
                     >
                       <Play
                         size={10}
-                        color={
-                          mch.matchTag === "SHOWING IT" ? "#10b981" : "#38bdf8"
-                        }
-                        fill={
-                          mch.matchTag === "SHOWING IT" ? "#10b981" : "#38bdf8"
-                        }
+                        color={isExact ? "#10b981" : "#38bdf8"}
+                        fill={isExact ? "#10b981" : "#38bdf8"}
                       />
                       <Text
                         numberOfLines={1}
@@ -648,18 +649,20 @@ export function BhavinSportsHubView({
                       </Text>
                       <Text
                         style={{
-                          color:
-                            mch.matchTag === "SHOWING IT"
-                              ? "#6ee7b7"
-                              : "#7dd3fc",
+                          color: isExact ? "#6ee7b7" : "#7dd3fc",
                           fontSize: 8.5,
                           fontWeight: "900",
                         }}
                       >
-                        {mch.matchTag === "SHOWING IT" ? "LIVE" : "MAYBE"}
+                        {mch.matchTag === "LIVE EPG MATCH"
+                          ? "EPG LIVE"
+                          : isExact
+                            ? "LIVE"
+                            : "FEED"}
                       </Text>
                     </Pressable>
-                  ))}
+                    );
+                  })}
 
                   {ev.channels[0] && (
                     <Pressable
@@ -686,12 +689,14 @@ export function BhavinSportsHubView({
                     </Pressable>
                   )}
 
-                  {isFinal && (
+                  {(isFinal || isLive) && (
                     <Pressable
-                      onPress={() => {
-                        const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(ev.highlightQuery)}`;
-                        void Linking.openURL(ytUrl).catch(() => {});
-                      }}
+                      onPress={() =>
+                        onPlayHighlight(
+                          ev.highlightQuery || `${ev.name} highlights`,
+                          `${ev.name} · Official Highlights`,
+                        )
+                      }
                       style={{
                         paddingHorizontal: 10,
                         paddingVertical: 6,
@@ -1085,7 +1090,14 @@ export function BhavinOneCalendarView({
 
   const cwItems = useMemo(
     () =>
-      Object.values(continueWatching).sort((a, b) => b.updatedAt - a.updatedAt),
+      Object.values(continueWatching)
+        .filter(
+          (item) =>
+            item.id &&
+            !item.id.startsWith("pp-live:") &&
+            !item.id.includes("tvlist~"),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt),
     [continueWatching],
   );
 

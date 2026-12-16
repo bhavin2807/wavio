@@ -72,7 +72,9 @@ import { playTracks } from "@/services/player";
 import useAudiobookshelf from "@/stores/audiobookshelf";
 import useAudioMuse from "@/stores/audioMuse";
 import useAuth from "@/stores/auth";
-import useBhavinSettings from "@/stores/bhavinSettings";
+import useBhavinSettings, {
+  BHAVIN_LANGUAGE_OPTIONS,
+} from "@/stores/bhavinSettings";
 import useLidarr from "@/stores/lidarr";
 import useSoulSync from "@/stores/soulsync";
 import { childToTrack } from "@/utils/childToTrack";
@@ -94,8 +96,10 @@ const FILTER_CHIPS: { id: FilterValue; label: string }[] = [
 ];
 
 const QUICK_AI_PROMPTS = [
-  "90s Bollywood Romance",
+  "90s Bollywood Rainy Drive",
   "Gujarati Garba Energy",
+  "Bhojpuri Party Hits (Pawan Singh)",
+  "Kannada Melody Romance",
   "Late Night Arijit & Sufi",
   "Morning Bhakti & Gita",
 ];
@@ -326,6 +330,20 @@ export default function BhavinSuperHubScreen() {
   const [addonDraft, setAddonDraft] = useState("");
   const [showExternalAccounts, setShowExternalAccounts] = useState(false);
 
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
+  const setPreferredLanguages = useBhavinSettings(
+    (s) => s.setPreferredLanguages,
+  );
+  const togglePreferredLanguage = useBhavinSettings(
+    (s) => s.togglePreferredLanguage,
+  );
+  const smartTubeSponsorBlock = useBhavinSettings(
+    (s) => s.smartTubeSponsorBlock,
+  );
+  const setSmartTubeSponsorBlock = useBhavinSettings(
+    (s) => s.setSmartTubeSponsorBlock,
+  );
+
   const [bootstrapping, setBootstrapping] = useState(false);
   const [bootstrapResult, setBootstrapResult] =
     useState<BhavinBootstrapSummary | null>(null);
@@ -334,7 +352,8 @@ export default function BhavinSuperHubScreen() {
     setAiLoading(true);
     setAiError(null);
     try {
-      const data = await fetchBhavinAiPlaylists();
+      const langs = useBhavinSettings.getState().preferredLanguages;
+      const data = await fetchBhavinAiPlaylists(langs);
       if (data) {
         setAnalytics(data.analytics);
         setMixes(data.mixes ?? []);
@@ -376,6 +395,7 @@ export default function BhavinSuperHubScreen() {
           vibe,
           excludeIds: tasteExcludedTrackIds,
           excludeArtists: tasteExcludedArtists,
+          langs: useBhavinSettings.getState().preferredLanguages,
         });
         if (res?.mix?.tracks?.length) {
           setDjIntro(res.djIntro);
@@ -410,7 +430,10 @@ export default function BhavinSuperHubScreen() {
       setPromptLoading(true);
       setPromptStatus(`Building "${text}" in Hi-Res...`);
       try {
-        const mix = await generateBhavinAiPromptMix(text);
+        const mix = await generateBhavinAiPromptMix(text, {
+          langs: useBhavinSettings.getState().preferredLanguages,
+          mode: "playlist",
+        });
         if (mix && mix.tracks?.length > 0) {
           setMixes((prev) => [mix, ...prev.filter((m) => m.id !== mix.id)]);
           setPromptStatus(`Playing ${mix.tracks.length} Hi-Res tracks!`);
@@ -1480,11 +1503,11 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v5.2 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    All Systems Ready (v6.0 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
-                  Spotify AI DJ/Jam/SongDNA · Tidal/Qobuz/Amazon · Roon · Symfonium · Nuvio Sports & Calendar · TiviMate 9×.
+                  SmartTube Highlights/Trailers · ERDB Rated Cinema & Actors · Real-LLM AI · TiviMate 1+5 / 20 Saved Multi · Symfonium DSP.
                 </Text>
               </View>
               <Pressable
@@ -1564,6 +1587,111 @@ export default function BhavinSuperHubScreen() {
                   : "Core Bhavin services active"}
               </Text>
             )}
+          </View>
+          )}
+
+          {/* Multi-Language & SmartTube Profile Card */}
+          {ctrlMatches("language gujarati hindi kannada bihari bhojpuri english smarttube sponsorblock") && (
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1,
+              borderColor: "#10b981",
+              gap: 10,
+            }}
+          >
+            <View style={{ gap: 2 }}>
+              <Text style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}>
+                LANGUAGE PROFILE & SMARTTUBE ENGINE
+              </Text>
+              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                Preferred Languages ({preferredLanguages.join(", ").toUpperCase()})
+              </Text>
+              <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                Customizes Live TV groups, 4K Cinema rows & audio track selection, and AI Music playlists.
+              </Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {[
+                { label: "Bhavin/Yatin/Kaizar (Guj+Hin)", langs: ["gu", "hi", "en"] },
+                { label: "Sharad (Bihari/Bhojpuri+Hin)", langs: ["bho", "hi", "en"] },
+                { label: "Mrugesh (Kannada+Hin)", langs: ["kn", "hi", "en"] },
+                { label: "All Indian + English", langs: ["hi", "gu", "kn", "bho", "en"] },
+              ].map((pr) => (
+                <Pressable
+                  key={pr.label}
+                  onPress={() => setPreferredLanguages(pr.langs)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    backgroundColor: "#1a2436",
+                    borderWidth: 1,
+                    borderColor: "#38bdf8",
+                  }}
+                >
+                  <Text style={{ color: "#bae6fd", fontSize: 10.5, fontWeight: "800" }}>
+                    {pr.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {BHAVIN_LANGUAGE_OPTIONS.map((opt) => {
+                const act = preferredLanguages.includes(opt.code);
+                return (
+                  <Pressable
+                    key={opt.code}
+                    onPress={() => togglePreferredLanguage(opt.code)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: act ? "#10b981" : "#1d2230",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: act ? "#000" : "#e5e7eb",
+                        fontSize: 11,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {act ? "✓ " : ""}
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pressable
+              onPress={() => setSmartTubeSponsorBlock(!smartTubeSponsorBlock)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingTop: 4,
+              }}
+            >
+              <Text style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "700" }}>
+                SmartTube SponsorBlock Auto-Skip (Highlights & Trailers)
+              </Text>
+              <Text
+                style={{
+                  color: smartTubeSponsorBlock ? "#10b981" : "#9ca3af",
+                  fontSize: 11.5,
+                  fontWeight: "900",
+                }}
+              >
+                {smartTubeSponsorBlock ? "ON" : "OFF"}
+              </Text>
+            </Pressable>
           </View>
           )}
 
