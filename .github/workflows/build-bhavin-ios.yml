@@ -14,25 +14,14 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - edition: friends
-            ipa_name: Bhavin-iOS-4.0.0.ipa
-          - edition: personal
-            ipa_name: Bhavin-iOS-Personal-4.0.0.ipa
+    runs-on: macos-14
+    timeout-minutes: 60
     env:
       EXPO_PUBLIC_DISTRIBUTION: store
       EXPO_PUBLIC_OPENSUBSONIC_API_VERSION: "1.16.1"
       EXPO_PUBLIC_CLIENT_NAME: bhavin
       EXPO_PUBLIC_ENV: production
-      EXPO_PUBLIC_BHAVIN_EDITION: ${{ matrix.edition }}
       EXPO_PUBLIC_NUVIO_ANON_KEY: ${{ secrets.NUVIO_ANON_KEY }}
-      EXPO_PUBLIC_BHAVIN_AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || '' }}
-      EXPO_PUBLIC_BHAVIN_AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || '' }}
       APP_VARIANT: production
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"
@@ -61,42 +50,65 @@ jobs:
         working-directory: apps/mobile/ios
         run: pod install --repo-update
 
-      - name: Build unsigned Release .app & package .ipa (${{ matrix.edition }})
+      - name: Build Friends & Personal unsigned IPAs sequentially
         working-directory: apps/mobile/ios
+        env:
+          PERSONAL_USER: ${{ secrets.BHAVIN_PERSONAL_USER }}
+          PERSONAL_PASS: ${{ secrets.BHAVIN_PERSONAL_PASS }}
         run: |
+          set -euo pipefail
           WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
           SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c "import sys,json; s=json.load(sys.stdin)['workspace']['schemes']; print(next((x for x in s if 'bhavin' in x.lower() or 'wavio' in x.lower()), s[0]))")
           echo "Building workspace=$WORKSPACE scheme=$SCHEME"
-          xcodebuild \
-            -workspace "$WORKSPACE" \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            ONLY_ACTIVE_ARCH=NO \
-            build
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
-          echo "Found .app: $APP_PATH"
-          mkdir -p ../../dist/Payload
-          cp -R "$APP_PATH" ../../dist/Payload/
-          cd ../../dist
-          zip -qry "${{ matrix.ipa_name }}" Payload
-          ls -lh "${{ matrix.ipa_name }}"
 
-      - name: Upload iOS IPA Artifact (${{ matrix.edition }})
+          build_one() {
+            local EDITION="$1"
+            local IPA_NAME="$2"
+            local USER_VAL="$3"
+            local PASS_VAL="$4"
+            echo "=== Compiling iOS ($EDITION) -> $IPA_NAME ==="
+            EXPO_PUBLIC_BHAVIN_EDITION="$EDITION" \
+            EXPO_PUBLIC_BHAVIN_AUTO_USER="$USER_VAL" \
+            EXPO_PUBLIC_BHAVIN_AUTO_PASS="$PASS_VAL" \
+            xcodebuild \
+              -workspace "$WORKSPACE" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath "build-$EDITION" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              ONLY_ACTIVE_ARCH=NO \
+              build
+            APP_PATH=$(find "build-$EDITION/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+            rm -rf ../../dist/Payload
+            mkdir -p ../../dist/Payload
+            cp -R "$APP_PATH" ../../dist/Payload/
+            (cd ../../dist && zip -qry "$IPA_NAME" Payload)
+            ls -lh "../../dist/$IPA_NAME"
+          }
+
+          build_one "friends" "Bhavin-iOS-4.0.0.ipa" "" ""
+          build_one "personal" "Bhavin-iOS-Personal-4.0.0.ipa" "$PERSONAL_USER" "$PERSONAL_PASS"
+
+      - name: Upload Friends iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Bhavin-iOS-${{ matrix.edition }}-ipa
-          path: dist/${{ matrix.ipa_name }}
+          name: Bhavin-iOS-friends-ipa
+          path: dist/Bhavin-iOS-4.0.0.ipa
+          retention-days: 30
+
+      - name: Upload Personal iOS IPA Artifact (Private)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bhavin-iOS-personal-ipa
+          path: dist/Bhavin-iOS-Personal-4.0.0.ipa
           retention-days: 30
 
       - name: Publish clean public iOS IPA to GitHub Release v4.0.0
-        if: matrix.edition == 'friends'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v4.0.0 "dist/${{ matrix.ipa_name }}" --clobber -R "${{ github.repository }}"
+          gh release upload v4.0.0 dist/Bhavin-iOS-4.0.0.ipa --clobber -R "${{ github.repository }}"

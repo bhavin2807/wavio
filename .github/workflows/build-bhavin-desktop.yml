@@ -12,95 +12,83 @@ permissions:
   contents: write
 
 jobs:
-  build-desktop:
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: win
-            edition: friends
-          - os: macos-latest
-            platform: mac
-            edition: friends
-          - os: windows-latest
-            platform: win
-            edition: personal
-          - os: macos-latest
-            platform: mac
-            edition: personal
-    runs-on: ${{ matrix.os }}
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
-
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm install --no-audit --no-fund
-
-      - name: Write build-config.json (${{ matrix.edition }})
+      - name: Build Friends & Personal Windows Installers (.exe)
         working-directory: desktop
         shell: bash
         env:
-          EDITION: ${{ matrix.edition }}
           NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
-          AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || '' }}
-          AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || '' }}
+          AUTO_USER: ${{ secrets.BHAVIN_PERSONAL_USER }}
+          AUTO_PASS: ${{ secrets.BHAVIN_PERSONAL_PASS }}
         run: |
-          node -e '
-            const fs = require("fs");
-            fs.writeFileSync("build-config.json", JSON.stringify({
-              edition: process.env.EDITION || "friends",
-              nuvioAnonKey: process.env.NUVIO_KEY || "",
-              autoUser: process.env.AUTO_USER || "",
-              autoPass: process.env.AUTO_PASS || ""
-            }));
-          '
-
-      - name: Build Windows Installer (.exe)
-        if: matrix.platform == 'win'
-        working-directory: desktop
-        run: npm run dist:win
-
-      - name: Build macOS Universal DMGs (Apple Silicon & Intel)
-        if: matrix.platform == 'mac'
-        working-directory: desktop
-        run: npm run dist:mac
-
-      - name: Tag output filenames for Personal edition
-        if: matrix.edition == 'personal'
-        working-directory: desktop/dist
-        shell: bash
-        run: |
-          for f in Bhavin-*.exe Bhavin-*.dmg; do
-            [ -f "$f" ] || continue
-            mv "$f" "${f/Bhavin-/Bhavin-Personal-}"
-          done
-          ls -lh
-
-      - name: Upload Desktop Artifact (${{ matrix.platform }}-${{ matrix.edition }})
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          mkdir -p out-friends out-personal
+          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"friends", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:"", autoPass:""}))'
+          npm run dist:win
+          cp dist/Bhavin-*.exe out-friends/
+          rm -rf dist
+          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"personal", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:process.env.AUTO_USER||"", autoPass:process.env.AUTO_PASS||""}))'
+          npm run dist:win
+          for f in dist/Bhavin-*.exe; do cp "$f" "out-personal/$(basename "${f/Bhavin-/Bhavin-Personal-}")"; done
+      - uses: actions/upload-artifact@v4
         with:
-          name: Bhavin-Desktop-${{ matrix.platform }}-${{ matrix.edition }}
-          path: |
-            desktop/dist/*.exe
-            desktop/dist/*.dmg
+          name: Bhavin-Desktop-win-personal
+          path: desktop/out-personal/*.exe
           retention-days: 30
-
-      - name: Publish clean public Desktop installers to GitHub Release v4.0.0
-        if: matrix.edition == 'friends'
-        working-directory: desktop/dist
+      - name: Publish clean Windows installer to GitHub Release v4.0.0
+        working-directory: desktop/out-friends
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+        run: gh release upload v4.0.0 Bhavin-*.exe --clobber -R "${{ github.repository }}"
+
+  build-mac:
+    runs-on: macos-14
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+      - name: Build Friends & Personal MacBook DMGs (Apple Silicon + Intel)
+        working-directory: desktop
+        shell: bash
+        env:
+          NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
+          AUTO_USER: ${{ secrets.BHAVIN_PERSONAL_USER }}
+          AUTO_PASS: ${{ secrets.BHAVIN_PERSONAL_PASS }}
         run: |
-          shopt -s nullglob
-          FILES=(Bhavin-*.exe Bhavin-*.dmg)
-          echo "Publishing: ${FILES[*]}"
-          gh release upload v4.0.0 "${FILES[@]}" --clobber -R "${{ github.repository }}"
+          set -euo pipefail
+          mkdir -p out-friends out-personal
+          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"friends", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:"", autoPass:""}))'
+          npm run dist:mac
+          cp dist/Bhavin-*.dmg out-friends/
+          rm -rf dist
+          node -e 'require("fs").writeFileSync("build-config.json", JSON.stringify({edition:"personal", nuvioAnonKey:process.env.NUVIO_KEY||"", autoUser:process.env.AUTO_USER||"", autoPass:process.env.AUTO_PASS||""}))'
+          npm run dist:mac
+          for f in dist/Bhavin-*.dmg; do cp "$f" "out-personal/$(basename "${f/Bhavin-/Bhavin-Personal-}")"; done
+          ls -lh out-friends out-personal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bhavin-Desktop-mac-personal
+          path: desktop/out-personal/*.dmg
+          retention-days: 30
+      - name: Publish clean MacBook DMGs to GitHub Release v4.0.0
+        working-directory: desktop/out-friends
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v4.0.0 Bhavin-*.dmg --clobber -R "${{ github.repository }}"
