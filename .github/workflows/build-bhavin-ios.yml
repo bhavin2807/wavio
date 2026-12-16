@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_DISTRIBUTION: store
