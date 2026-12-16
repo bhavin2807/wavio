@@ -3,14 +3,18 @@ import AudioLines from "lucide-react-native/icons/audio-lines";
 import Captions from "lucide-react-native/icons/captions";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
+import Circle from "lucide-react-native/icons/circle";
 import Download from "lucide-react-native/icons/download";
 import Layers from "lucide-react-native/icons/layers";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
+import Minimize2 from "lucide-react-native/icons/minimize-2";
 import Pause from "lucide-react-native/icons/pause";
 import Play from "lucide-react-native/icons/play";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
+import SkipForward from "lucide-react-native/icons/skip-forward";
+import Square from "lucide-react-native/icons/square";
 import Timer from "lucide-react-native/icons/timer";
 import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,9 +32,17 @@ import {
   type BhavinPlayerEvent,
   type BhavinPlayerTrackItem,
   BhavinPlayerView,
+  enterBhavinPipMode,
+  getBhavinPvrStatus,
+  startBhavinPvrRecording,
+  stopBhavinPvrRecording,
 } from "@/modules/bhavin-player";
 import { setImmersiveFullscreen } from "@/modules/bhavin-webview";
 import type { BhavinCinemaSubtitle } from "@/services/bhavinMediaHub";
+import {
+  fetchIntroDbSegments,
+  type IntroDbSegments,
+} from "@/services/introDb";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useBhavinSettings from "@/stores/bhavinSettings";
 
@@ -51,6 +63,9 @@ interface BhavinNativePlayerModalProps {
   initialSourceIdx?: number;
   startPositionMs?: number;
   externalSubtitles?: BhavinCinemaSubtitle[];
+  imdbId?: string;
+  season?: number;
+  episode?: number;
   recentChannels?: { id: string; name: string }[];
   onSelectRecentChannel?: (channelId: string) => void;
   onChannelStep?: (delta: -1 | 1) => void;
@@ -79,6 +94,9 @@ export default function BhavinNativePlayerModal({
   initialSourceIdx = 0,
   startPositionMs = 0,
   externalSubtitles = [],
+  imdbId,
+  season,
+  episode,
   recentChannels = [],
   onSelectRecentChannel,
   onChannelStep,
@@ -89,8 +107,28 @@ export default function BhavinNativePlayerModal({
   const autoBackup = useBhavinSettings((s) => s.iptvAutoBackup);
   const showFrameRate = useBhavinSettings((s) => s.iptvShowFrameRate);
   const timeshiftEnabled = useBhavinSettings((s) => s.iptvTimeshiftEnabled);
+  const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
+  const autoSkipIntro = useBhavinSettings((s) => s.autoSkipIntro);
+  const autoSkipRecap = useBhavinSettings((s) => s.autoSkipRecap);
+  const autoSkipOutro = useBhavinSettings((s) => s.autoSkipOutro);
+  const subtitleSize = useBhavinSettings((s) => s.subtitleSize);
+  const setSubtitleSize = useBhavinSettings((s) => s.setSubtitleSize);
+  const subtitleColor = useBhavinSettings((s) => s.subtitleColor);
+  const setSubtitleColor = useBhavinSettings((s) => s.setSubtitleColor);
+  const subtitleBgOpacity = useBhavinSettings((s) => s.subtitleBgOpacity);
+  const setSubtitleBgOpacity = useBhavinSettings((s) => s.setSubtitleBgOpacity);
+  const customUserAgent = useBhavinSettings((s) => s.iptvCustomUserAgent);
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
   const [sleepMinLeft, setSleepMinLeft] = useState<number>(0);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recStats, setRecStats] = useState<{ mb: string; sec: number }>({
+    mb: "0.0",
+    sec: 0,
+  });
+  const [skipSegments, setSkipSegments] = useState<IntroDbSegments | null>(
+    null,
+  );
+  const autoSkippedRef = useRef<Set<string>>(new Set());
 
   const [sourceIdx, setSourceIdx] = useState(initialSourceIdx);
   const [aspectMode, setAspectMode] =
@@ -173,10 +211,90 @@ export default function BhavinNativePlayerModal({
   }, [visible]);
 
   const activeSource = sources[sourceIdx] ?? sources[0] ?? null;
-  const headersJson = useMemo(
-    () => JSON.stringify(activeSource?.headers ?? {}),
-    [activeSource?.headers],
-  );
+  const headersJson = useMemo(() => {
+    const merged: Record<string, string> = { ...(activeSource?.headers ?? {}) };
+    if (isLive && customUserAgent.trim() && !merged["User-Agent"]) {
+      merged["User-Agent"] = customUserAgent.trim();
+    }
+    return JSON.stringify(merged);
+  }, [activeSource?.headers, isLive, customUserAgent]);
+
+  // Fetch IntroDB Skip Intro / Recap / Outro timestamps for Cinema & Series
+  useEffect(() => {
+    autoSkippedRef.current.clear();
+    setSkipSegments(null);
+    if (!visible || isLive || !imdbId) return;
+    let cancelled = false;
+    void fetchIntroDbSegments({ imdbId, season, episode }).then((seg) => {
+      if (!cancelled) setSkipSegments(seg);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, isLive, imdbId, season, episode]);
+
+  // Poll live PVR recording size/duration while recording
+  useEffect(() => {
+    if (!isRecording) return;
+    const id = setInterval(() => {
+      const st = getBhavinPvrStatus();
+      setRecStats({
+        mb: (st.bytes / (1024 * 1024)).toFixed(1),
+        sec: st.durationSec,
+      });
+      if (!st.active) setIsRecording(false);
+    }, 1500);
+    return () => clearInterval(id);
+  }, [isRecording]);
+
+  const toggleRecording = useCallback(() => {
+    if (isRecording) {
+      const res = stopBhavinPvrRecording();
+      setIsRecording(false);
+      const mb = (res.bytes / (1024 * 1024)).toFixed(1);
+      setStatusBanner(`PVR Saved (${mb} MB · ${res.durationSec}s)`);
+      setTimeout(() => setStatusBanner(null), 4000);
+    } else if (activeSource?.url) {
+      const ok = startBhavinPvrRecording(activeSource.url, headersJson, title);
+      if (ok) {
+        setIsRecording(true);
+        setRecStats({ mb: "0.0", sec: 0 });
+        setStatusBanner(`Recording ${title} to Movies/BhavinPVR...`);
+        setTimeout(() => setStatusBanner(null), 3000);
+      }
+    }
+  }, [isRecording, activeSource?.url, headersJson, title]);
+
+  // Active IntroDB skip window at current playback position
+  const activeSkipPrompt = useMemo(() => {
+    if (isLive || !skipSegments) return null;
+    const checks: {
+      key: string;
+      label: string;
+      auto: boolean;
+      win: { startMs: number; endMs: number } | null;
+    }[] = [
+      { key: "recap", label: "Skip Recap", auto: autoSkipRecap, win: skipSegments.recap },
+      { key: "intro", label: "Skip Intro", auto: autoSkipIntro, win: skipSegments.intro },
+      { key: "outro", label: "Skip Outro", auto: autoSkipOutro, win: skipSegments.outro },
+    ];
+    for (const c of checks) {
+      if (c.win && positionMs >= c.win.startMs && positionMs < c.win.endMs - 1500) {
+        return { key: c.key, label: c.label, auto: c.auto, endMs: c.win.endMs };
+      }
+    }
+    return null;
+  }, [isLive, skipSegments, positionMs, autoSkipIntro, autoSkipRecap, autoSkipOutro]);
+
+  // Auto-skip intro/recap/outro seamlessly when enabled
+  useEffect(() => {
+    if (!visible || !activeSkipPrompt?.auto) return;
+    if (autoSkippedRef.current.has(activeSkipPrompt.key)) return;
+    autoSkippedRef.current.add(activeSkipPrompt.key);
+    sendCmd(`seek:${activeSkipPrompt.endMs}`);
+    setStatusBanner(`Auto-skipped ${activeSkipPrompt.key} (IntroDB)`);
+    setTimeout(() => setStatusBanner(null), 2500);
+  }, [visible, activeSkipPrompt, sendCmd]);
 
   const handleClose = useCallback(() => {
     if (!isLive && onProgressSave && posRef.current > 5000) {
@@ -360,8 +478,12 @@ export default function BhavinNativePlayerModal({
             url={activeSource.url}
             headersJson={headersJson}
             isLive={isLive}
+            afrEnabled={afrEnabled}
             startPositionMs={isLive ? 0 : resumeOffsetMs}
             subtitleUrl={activeExtSubUrl}
+            subtitleSize={subtitleSize}
+            subtitleColor={subtitleColor}
+            subtitleBgOpacity={subtitleBgOpacity}
             aspectMode={aspectMode}
             pinchZoomEnabled
             cutoutFullscreen
@@ -423,6 +545,35 @@ export default function BhavinNativePlayerModal({
                 {statusBanner}
               </Text>
             </View>
+          )}
+
+          {/* Nuvio IntroDB Floating Skip Intro / Recap / Outro Button */}
+          {activeSkipPrompt && (
+            <Pressable
+              onPress={() => {
+                autoSkippedRef.current.add(activeSkipPrompt.key);
+                sendCmd(`seek:${activeSkipPrompt.endMs}`);
+              }}
+              style={{
+                position: "absolute",
+                right: 24,
+                bottom: showHud ? 128 : 28,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingHorizontal: 16,
+                paddingVertical: 10,
+                borderRadius: 999,
+                backgroundColor: "rgba(16, 185, 129, 0.95)",
+                borderWidth: 1,
+                borderColor: "#ecfdf5",
+              }}
+            >
+              <SkipForward size={15} color="#000" />
+              <Text style={{ color: "#000", fontSize: 13, fontWeight: "900" }}>
+                {activeSkipPrompt.label}
+              </Text>
+            </Pressable>
           )}
 
           {/* Top Bar */}
@@ -630,6 +781,60 @@ export default function BhavinNativePlayerModal({
                   </Text>
                 </Pressable>
 
+                {/* OTT Navigator Local PVR Recording Button */}
+                {isLive && (
+                  <Pressable
+                    onPress={toggleRecording}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 9,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: isRecording
+                        ? "#dc2626"
+                        : "rgba(255,255,255,0.18)",
+                    }}
+                  >
+                    {isRecording ? (
+                      <Square size={11} color="#fff" fill="#fff" />
+                    ) : (
+                      <Circle size={11} color="#ef4444" fill="#ef4444" />
+                    )}
+                    <Text
+                      style={{ color: "#fff", fontSize: 10, fontWeight: "900" }}
+                    >
+                      {isRecording ? `${recStats.mb}MB` : "REC"}
+                    </Text>
+                  </Pressable>
+                )}
+
+                {/* MyTVOnline+ / iMPlayer System Picture-in-Picture (PiP) */}
+                <Pressable
+                  onPress={() => {
+                    setShowHud(false);
+                    setDrawer("none");
+                    enterBhavinPipMode(16, 9);
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 9,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor: "rgba(255,255,255,0.18)",
+                  }}
+                >
+                  <Minimize2 size={13} color="#fff" />
+                  <Text
+                    style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}
+                  >
+                    PiP
+                  </Text>
+                </Pressable>
+
                 <Pressable
                   onPress={() =>
                     setDrawer((d) => (d === "sleep" ? "none" : "sleep"))
@@ -764,14 +969,14 @@ export default function BhavinNativePlayerModal({
                 </View>
               )}
 
-              {/* TiviMate Quick History Strip for instant last-watched zapping */}
+              {/* Sparkle TV / TiviMate 20-Channel Recent History Strip */}
               {isLive && recentChannels.length > 1 && onSelectRecentChannel && (
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ gap: 6 }}
                 >
-                  {recentChannels.slice(0, 8).map((rc) => (
+                  {recentChannels.slice(0, 20).map((rc) => (
                     <Pressable
                       key={rc.id}
                       onPress={() => onSelectRecentChannel(rc.id)}
@@ -1184,6 +1389,102 @@ export default function BhavinNativePlayerModal({
 
               {drawer === "subtitles" && (
                 <>
+                  {/* Nuvio Styled Subtitles Quick Bar */}
+                  <View
+                    style={{
+                      backgroundColor: "#141925",
+                      borderRadius: 10,
+                      padding: 10,
+                      gap: 8,
+                      borderWidth: 1,
+                      borderColor: "#262d3d",
+                    }}
+                  >
+                    <Text
+                      style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}
+                    >
+                      SUBTITLE STYLE (SIZE · COLOR · BG)
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 5 }}>
+                      {(["small", "medium", "large", "xlarge"] as const).map(
+                        (sz) => (
+                          <Pressable
+                            key={sz}
+                            onPress={() => setSubtitleSize(sz)}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 5,
+                              borderRadius: 7,
+                              alignItems: "center",
+                              backgroundColor:
+                                subtitleSize === sz ? "#10b981" : "#1f2735",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: subtitleSize === sz ? "#000" : "#e5e7eb",
+                                fontSize: 10,
+                                fontWeight: "800",
+                              }}
+                            >
+                              {sz.toUpperCase()}
+                            </Text>
+                          </Pressable>
+                        ),
+                      )}
+                    </View>
+                    <View style={{ flexDirection: "row", gap: 5 }}>
+                      {(["white", "yellow", "cyan"] as const).map((col) => (
+                        <Pressable
+                          key={col}
+                          onPress={() => setSubtitleColor(col)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 5,
+                            borderRadius: 7,
+                            alignItems: "center",
+                            backgroundColor:
+                              subtitleColor === col ? "#10b981" : "#1f2735",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: subtitleColor === col ? "#000" : "#e5e7eb",
+                              fontSize: 10,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {col.toUpperCase()}
+                          </Text>
+                        </Pressable>
+                      ))}
+                      {[0, 55, 85].map((op) => (
+                        <Pressable
+                          key={op}
+                          onPress={() => setSubtitleBgOpacity(op)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 5,
+                            borderRadius: 7,
+                            alignItems: "center",
+                            backgroundColor:
+                              subtitleBgOpacity === op ? "#10b981" : "#1f2735",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color:
+                                subtitleBgOpacity === op ? "#000" : "#e5e7eb",
+                              fontSize: 10,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {op === 0 ? "NoBG" : `${op}%`}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
                   <Pressable
                     onPress={() => {
                       setActiveExtSubUrl(undefined);

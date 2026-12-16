@@ -1,12 +1,17 @@
 package expo.modules.bhavinplayer
 
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -33,6 +38,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
@@ -40,9 +46,14 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 @UnstableApi
 @SuppressLint("ViewConstructor")
@@ -61,7 +72,12 @@ class BhavinNativeMediaPlayerView(
   private var currentSubLang: String = "en"
   private var isLiveMode: Boolean = false
   private var isLiteMode: Boolean = false
+  private var isUltraLiteMode: Boolean = false
+  private var afrEnabled: Boolean = true
   private var isMuted: Boolean = false
+  private var subtitleSize: String = "medium"
+  private var subtitleColor: String = "white"
+  private var subtitleBgOpacity: Int = 55
   private var startPositionMs: Long = 0L
   private var lastCommand: String? = null
   private var aspectMode: String = "stretch"
@@ -225,8 +241,14 @@ class BhavinNativeMediaPlayerView(
       dsFactory.setDefaultRequestProperties(headers)
     }
 
-    val loadControl = if (isLiteMode) {
-      // Lean low-RAM buffer engineered for 6 simultaneous Multiview streams
+    val loadControl = if (isUltraLiteMode) {
+      // Ultra-lean RAM buffer engineered for 9-Screen Studio Multiview (3x3)
+      DefaultLoadControl.Builder()
+        .setBufferDurationsMs(500, 4500, 250, 500)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+    } else if (isLiteMode) {
+      // Lean low-RAM buffer engineered for 4-6 simultaneous Multiview streams
       DefaultLoadControl.Builder()
         .setBufferDurationsMs(750, 6000, 300, 600)
         .setPrioritizeTimeOverSizeThresholds(true)
@@ -276,11 +298,24 @@ class BhavinNativeMediaPlayerView(
     val exo = ExoPlayer.Builder(context, renderersFactory)
       .setMediaSourceFactory(mediaSourceFactory)
       .setLoadControl(loadControl)
-      .setAudioAttributes(audioAttrs, !isMuted && !isLiteMode)
-      .setHandleAudioBecomingNoisy(!isMuted && !isLiteMode)
+      .setAudioAttributes(audioAttrs, !isMuted && !isLiteMode && !isUltraLiteMode)
+      .setHandleAudioBecomingNoisy(!isMuted && !isLiteMode && !isUltraLiteMode)
       .build()
 
-    if (isLiteMode) {
+    // TiviMate Auto Frame Rate (AFR) seamless display matching (24/50/60Hz)
+    exo.videoChangeFrameRateStrategy = if (afrEnabled && !isLiteMode && !isUltraLiteMode) {
+      C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+    } else {
+      C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+    }
+
+    if (isUltraLiteMode) {
+      // Cap adaptive studio multiview streams to 360p25 so 9 concurrent screens stay fluid
+      exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+        .setMaxVideoSize(640, 360)
+        .setMaxVideoFrameRate(25)
+        .build()
+    } else if (isLiteMode) {
       // Cap adaptive multiview streams to 540p30 so 6 concurrent players run smoothly
       exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
         .setMaxVideoSize(960, 540)
@@ -329,8 +364,52 @@ class BhavinNativeMediaPlayerView(
 
     player = exo
     playerView.player = exo
+    applySubtitleStyle()
     mainHandler.removeCallbacks(progressTicker)
     mainHandler.post(progressTicker)
+  }
+
+  private fun applyAutoFrameRate(fps: Float) {
+    if (!afrEnabled || isLiteMode || isUltraLiteMode || fps < 20f || fps > 125f) return
+    val act = appContext.currentActivity ?: return
+    act.runOnUiThread {
+      try {
+        val lp = act.window.attributes
+        if (lp.preferredRefreshRate != fps) {
+          lp.preferredRefreshRate = fps
+          act.window.attributes = lp
+        }
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  private fun applySubtitleStyle() {
+    val subView = playerView.subtitleView ?: return
+    val fg = when (subtitleColor.lowercase()) {
+      "yellow" -> Color.rgb(255, 232, 85)
+      "cyan" -> Color.rgb(103, 232, 249)
+      else -> Color.WHITE
+    }
+    val alpha = ((subtitleBgOpacity.coerceIn(0, 100) * 255) / 100)
+    val bg = Color.argb(alpha, 0, 0, 0)
+    val style = CaptionStyleCompat(
+      fg,
+      bg,
+      Color.TRANSPARENT,
+      CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+      Color.BLACK,
+      Typeface.DEFAULT_BOLD
+    )
+    val sp = when (subtitleSize.lowercase()) {
+      "small" -> 15f
+      "large" -> 24f
+      "xlarge" -> 30f
+      else -> 19f
+    }
+    subView.setApplyEmbeddedStyles(false)
+    subView.setStyle(style)
+    subView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
   }
 
   private fun emitTracks(tracks: Tracks) {
@@ -368,6 +447,9 @@ class BhavinNativeMediaPlayerView(
             val h = fmt.height
             val w = fmt.width
             val fps = if (fmt.frameRate > 0f) "${fmt.frameRate.toInt()}fps" else ""
+            if (group.isTrackSelected(tIdx) && fmt.frameRate > 0f) {
+              applyAutoFrameRate(fmt.frameRate)
+            }
             val label = buildString {
               if (h > 0) append("${h}p") else append("Video ${tIdx + 1}")
               if (w > 0 && h > 0) append(" (${w}x${h})")
@@ -471,6 +553,39 @@ class BhavinNativeMediaPlayerView(
       buildOrRebuildPlayer()
       loadCurrentMedia()
     }
+  }
+
+  fun setUltraLite(ultra: Boolean) {
+    if (ultra == isUltraLiteMode) return
+    isUltraLiteMode = ultra
+    if (!currentUrl.isNullOrBlank()) {
+      buildOrRebuildPlayer()
+      loadCurrentMedia()
+    }
+  }
+
+  fun setAfrEnabled(enabled: Boolean) {
+    afrEnabled = enabled
+    player?.videoChangeFrameRateStrategy = if (enabled && !isLiteMode && !isUltraLiteMode) {
+      C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+    } else {
+      C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+    }
+  }
+
+  fun setSubtitleSize(size: String?) {
+    subtitleSize = size ?: "medium"
+    applySubtitleStyle()
+  }
+
+  fun setSubtitleColor(color: String?) {
+    subtitleColor = color ?: "white"
+    applySubtitleStyle()
+  }
+
+  fun setSubtitleBgOpacity(opacity: Int) {
+    subtitleBgOpacity = opacity
+    applySubtitleStyle()
   }
 
   fun setMuted(muted: Boolean) {
@@ -644,8 +759,134 @@ class BhavinNativeMediaPlayerView(
 
 @UnstableApi
 class BhavinPlayerModule : Module() {
+  private val recActive = AtomicBoolean(false)
+  private val recBytes = AtomicLong(0L)
+  private var recStartMs: Long = 0L
+  private var recPath: String = ""
+  private var recThread: Thread? = null
+
+  private fun stopPvrInternal(): Map<String, Any> {
+    recActive.set(false)
+    try {
+      recThread?.join(1200)
+    } catch (_: Throwable) {
+    }
+    recThread = null
+    val durSec = if (recStartMs > 0L) ((System.currentTimeMillis() - recStartMs) / 1000L) else 0L
+    val bytes = recBytes.get()
+    val path = recPath
+    recStartMs = 0L
+    return mapOf(
+      "active" to false,
+      "bytes" to bytes.toDouble(),
+      "durationSec" to durSec.toInt(),
+      "path" to path
+    )
+  }
+
   override fun definition() = ModuleDefinition {
     Name("BhavinPlayer")
+
+    Function("enterPipMode") { aspectW: Int, aspectH: Int ->
+      val act = appContext.currentActivity ?: return@Function false
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@Function false
+      try {
+        val w = aspectW.coerceIn(1, 32)
+        val h = aspectH.coerceIn(1, 32)
+        val params = PictureInPictureParams.Builder()
+          .setAspectRatio(Rational(w, h))
+          .build()
+        act.runOnUiThread {
+          try {
+            act.enterPictureInPictureMode(params)
+          } catch (_: Throwable) {
+          }
+        }
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    Function("startRecording") { url: String, headersJson: String?, fileName: String ->
+      if (url.isBlank()) return@Function false
+      stopPvrInternal()
+      val ctx = appContext.reactContext ?: return@Function false
+      val baseDir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: ctx.filesDir
+      val pvrDir = File(baseDir, "BhavinPVR")
+      pvrDir.mkdirs()
+      val safe = fileName.replace(Regex("[^a-zA-Z0-9._-]+"), "_").take(48).ifBlank { "live" }
+      val outFile = File(pvrDir, "${safe}_${System.currentTimeMillis()}.ts")
+      recPath = outFile.absolutePath
+      recBytes.set(0L)
+      recStartMs = System.currentTimeMillis()
+      recActive.set(true)
+
+      val t = Thread {
+        try {
+          val client = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+          val reqBuilder = Request.Builder().url(url)
+          if (!headersJson.isNullOrBlank()) {
+            try {
+              val obj = JSONObject(headersJson)
+              val ks = obj.keys()
+              while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.optString(k, "")
+                if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+              }
+            } catch (_: Throwable) {
+            }
+          }
+          client.newCall(reqBuilder.build()).execute().use { resp ->
+            val stream = resp.body?.byteStream() ?: return@use
+            FileOutputStream(outFile).use { fos ->
+              val buf = ByteArray(16384)
+              while (recActive.get()) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                fos.write(buf, 0, n)
+                recBytes.addAndGet(n.toLong())
+              }
+              fos.flush()
+            }
+          }
+        } catch (_: Throwable) {
+        } finally {
+          recActive.set(false)
+        }
+      }
+      t.isDaemon = true
+      t.start()
+      recThread = t
+      true
+    }
+
+    Function("stopRecording") {
+      stopPvrInternal()
+    }
+
+    Function("getRecordingStatus") {
+      val durSec = if (recActive.get() && recStartMs > 0L) {
+        ((System.currentTimeMillis() - recStartMs) / 1000L).toInt()
+      } else {
+        0
+      }
+      mapOf(
+        "active" to recActive.get(),
+        "bytes" to recBytes.get().toDouble(),
+        "durationSec" to durSec,
+        "path" to recPath
+      )
+    }
+
+    OnDestroy {
+      stopPvrInternal()
+    }
 
     View(BhavinNativeMediaPlayerView::class) {
       Events("onPlayerEvent")
@@ -664,6 +905,26 @@ class BhavinPlayerModule : Module() {
 
       Prop("liteMode") { view: BhavinNativeMediaPlayerView, lite: Boolean ->
         view.setLiteMode(lite)
+      }
+
+      Prop("ultraLite") { view: BhavinNativeMediaPlayerView, ultra: Boolean ->
+        view.setUltraLite(ultra)
+      }
+
+      Prop("afrEnabled") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->
+        view.setAfrEnabled(enabled)
+      }
+
+      Prop("subtitleSize") { view: BhavinNativeMediaPlayerView, size: String? ->
+        view.setSubtitleSize(size)
+      }
+
+      Prop("subtitleColor") { view: BhavinNativeMediaPlayerView, color: String? ->
+        view.setSubtitleColor(color)
+      }
+
+      Prop("subtitleBgOpacity") { view: BhavinNativeMediaPlayerView, opacity: Int ->
+        view.setSubtitleBgOpacity(opacity)
       }
 
       Prop("muted") { view: BhavinNativeMediaPlayerView, muted: Boolean ->

@@ -1,6 +1,7 @@
 import axios from "axios";
+import { isBhavinAdminUser } from "@/config/bhavinEdition";
 import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
-import { applyBhavinDsp } from "@/modules/bhavin-dsp";
+import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import {
   bookLibraries,
   getLibraries as getAbsLibraries,
@@ -45,16 +46,13 @@ let lastBootstrappedUser = "";
 export async function runBhavinAutoBootstrap(
   force = false,
 ): Promise<BhavinBootstrapSummary> {
-  // Re-apply hardware DSP immediately on startup
+  // Re-apply Symfonium Per-Output Hardware DSP immediately on startup
   const dsp = useBhavinSettingsBase.getState();
-  if (dsp.dspEnabled) {
-    applyBhavinDsp({
-      enabled: dsp.dspEnabled,
-      bands: dsp.dspBands,
-      bassBoost: dsp.dspBassBoost,
-      virtualizer: dsp.dspVirtualizer,
-      preampDb: dsp.dspPreampDb,
-    });
+  dsp.syncDspForCurrentOutput();
+
+  // Trigger background Nuvio Cloud Sync if user is signed in
+  if (dsp.nuvioAccessToken || dsp.nuvioRefreshToken) {
+    void nuvioCloudSyncNow().catch(() => {});
   }
 
   const session = await getBhavinMaSession();
@@ -80,9 +78,7 @@ export async function runBhavinAutoBootstrap(
     );
     const integ = rsp.data?.integrations;
     if (!integ) return { ok: false, connected, ready };
-    const isAdmin =
-      (useAuthBase.getState().username ?? "").trim().toLowerCase() ===
-      "bhavin2807";
+    const isAdmin = isBhavinAdminUser(useAuthBase.getState().username);
 
     // 1. AudioMuse-AI (admin only)
     if (isAdmin && integ.audioMuse?.serverUrl) {

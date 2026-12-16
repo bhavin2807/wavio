@@ -1,8 +1,19 @@
-import { requireNativeView, requireOptionalNativeModule } from "expo";
-import type { ComponentType } from "react";
-import { Platform, type ViewProps } from "react-native";
+import { requireNativeViewManager, requireOptionalNativeModule } from "expo";
+import type { ViewProps } from "react-native";
+import { Platform, View } from "react-native";
 
 export type BhavinPlayerAspectMode = "stretch" | "zoom" | "fit";
+
+export interface BhavinPlayerTrackItem {
+  groupIndex: number;
+  trackIndex: number;
+  language?: string;
+  label: string;
+  selected: boolean;
+  width?: number;
+  height?: number;
+  bitrate?: number;
+}
 
 export type BhavinPlayerEvent = {
   nativeEvent: {
@@ -10,25 +21,19 @@ export type BhavinPlayerEvent = {
   };
 };
 
-export type BhavinPlayerTrackItem = {
-  groupIndex: number;
-  trackIndex: number;
-  language?: string;
-  label: string;
-  width?: number;
-  height?: number;
-  bitrate?: number;
-  selected: boolean;
-};
-
 export type BhavinPlayerViewProps = ViewProps & {
   url?: string;
   headersJson?: string;
   isLive?: boolean;
   liteMode?: boolean;
+  ultraLite?: boolean;
+  afrEnabled?: boolean;
   muted?: boolean;
   startPositionMs?: number;
   subtitleUrl?: string;
+  subtitleSize?: "small" | "medium" | "large" | "xlarge";
+  subtitleColor?: "white" | "yellow" | "cyan";
+  subtitleBgOpacity?: number;
   aspectMode?: BhavinPlayerAspectMode;
   pinchZoomEnabled?: boolean;
   cutoutFullscreen?: boolean;
@@ -36,17 +41,100 @@ export type BhavinPlayerViewProps = ViewProps & {
   onPlayerEvent?: (event: BhavinPlayerEvent) => void;
 };
 
-const Native =
+type BhavinPlayerNativeMod = {
+  enterPipMode?(aspectW: number, aspectH: number): boolean;
+  startRecording?(
+    url: string,
+    headersJson: string | null,
+    fileName: string,
+  ): boolean;
+  stopRecording?(): {
+    active?: boolean;
+    bytes?: number;
+    durationSec?: number;
+    path?: string;
+  };
+  getRecordingStatus?(): {
+    active?: boolean;
+    bytes?: number;
+    durationSec?: number;
+    path?: string;
+  };
+};
+
+const NativePlayerModule =
   Platform.OS === "android"
-    ? requireOptionalNativeModule("BhavinPlayer")
+    ? requireOptionalNativeModule<BhavinPlayerNativeMod>("BhavinPlayer")
     : null;
 
-let NativePlayerView: ComponentType<BhavinPlayerViewProps> | null = null;
+export function enterBhavinPipMode(aspectW = 16, aspectH = 9): boolean {
+  try {
+    return NativePlayerModule?.enterPipMode?.(aspectW, aspectH) ?? false;
+  } catch {
+    return false;
+  }
+}
 
-export const isBhavinPlayerAvailable = (): boolean => Native != null;
+export function startBhavinPvrRecording(
+  url: string,
+  headersJson: string | null,
+  fileName: string,
+): boolean {
+  try {
+    return (
+      NativePlayerModule?.startRecording?.(url, headersJson, fileName) ?? false
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function stopBhavinPvrRecording(): {
+  active: boolean;
+  bytes: number;
+  durationSec: number;
+  path: string;
+} {
+  try {
+    const r = NativePlayerModule?.stopRecording?.();
+    return {
+      active: Boolean(r?.active),
+      bytes: Number(r?.bytes ?? 0),
+      durationSec: Number(r?.durationSec ?? 0),
+      path: String(r?.path ?? ""),
+    };
+  } catch {
+    return { active: false, bytes: 0, durationSec: 0, path: "" };
+  }
+}
+
+export function getBhavinPvrStatus(): {
+  active: boolean;
+  bytes: number;
+  durationSec: number;
+  path: string;
+} {
+  try {
+    const r = NativePlayerModule?.getRecordingStatus?.();
+    return {
+      active: Boolean(r?.active),
+      bytes: Number(r?.bytes ?? 0),
+      durationSec: Number(r?.durationSec ?? 0),
+      path: String(r?.path ?? ""),
+    };
+  } catch {
+    return { active: false, bytes: 0, durationSec: 0, path: "" };
+  }
+}
+
+const NativeBhavinPlayerView =
+  Platform.OS === "android"
+    ? requireNativeViewManager<BhavinPlayerViewProps>("BhavinPlayer")
+    : null;
 
 export function BhavinPlayerView(props: BhavinPlayerViewProps) {
-  if (!Native) return null;
-  NativePlayerView ??= requireNativeView<BhavinPlayerViewProps>("BhavinPlayer");
-  return <NativePlayerView {...props} />;
+  if (!NativeBhavinPlayerView) {
+    return <View style={props.style} />;
+  }
+  return <NativeBhavinPlayerView {...props} />;
 }

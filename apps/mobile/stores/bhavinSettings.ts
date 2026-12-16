@@ -4,13 +4,21 @@ import { zustandStorage } from "@/config/storage";
 import {
   applyBhavinDsp,
   BHAVIN_DSP_PRESETS,
+  type BhavinAudioOutputKind,
+  getActiveBhavinAudioOutput,
 } from "@/modules/bhavin-dsp";
 import createSelectors from "@/utils/createSelectors";
 
 export type BhavinAudioOutputMode = "pcm_32_192" | "hires_flac";
 export type BhavinVideoAspectPref = "stretch" | "zoom" | "fit";
-export type BhavinMultiviewLayout = "2" | "4" | "6" | "1+5";
-export type BhavinNuvioProfileId = "p1_india" | "p2_hindi" | "p3_gujarati" | "p4_sports";
+export type BhavinMultiviewLayout = "2" | "4" | "6" | "9" | "1+5";
+export type BhavinNuvioProfileId =
+  | "p1_india"
+  | "p2_hindi"
+  | "p3_gujarati"
+  | "p4_sports";
+export type BhavinSubtitleSize = "small" | "medium" | "large" | "xlarge";
+export type BhavinSubtitleColor = "white" | "yellow" | "cyan";
 
 export interface BhavinContinueWatchItem {
   id: string;
@@ -35,29 +43,41 @@ export interface BhavinWatchlistItem {
   imdbRating?: string;
 }
 
+export interface BhavinNuvioRemoteProfile {
+  profileIndex: number;
+  name: string;
+  avatarColorHex: string;
+}
+
 interface BhavinSettingsStore {
-  /** True 32-bit / 192 kHz lossless PCM vs 24-bit/192kHz lossless FLAC */
   audioOutputMode: BhavinAudioOutputMode;
-  /** Default video playback to Max Quality (4K / 1440p / 1080p) */
   videoMaxQuality: boolean;
-  /** Stretch video edge-to-edge ignoring camera punch-hole/notch by default */
   videoStretchDefault: boolean;
-  /** Preferred native player aspect mode */
   videoAspectMode: BhavinVideoAspectPref;
-  /** Run ±20ms acoustic FFT cross-correlation sync for 100% audio/video lock */
   videoAutoAcousticSync: boolean;
-  /** Bluetooth / DAC audio output latency lead in milliseconds */
   btSyncLeadMs: number;
 
-  // ---- Symfonium Premium Hardware DSP (10-Band EQ + AutoEQ + Bass + 3D + Preamp) ----
+  // ---- TiviMate AFR + Nuvio IntroDB Auto-Skip + Styled Subtitles ----
+  afrEnabled: boolean;
+  autoSkipIntro: boolean;
+  autoSkipRecap: boolean;
+  autoSkipOutro: boolean;
+  nextEpisodeAutoPlay: boolean;
+  subtitleSize: BhavinSubtitleSize;
+  subtitleColor: BhavinSubtitleColor;
+  subtitleBgOpacity: number;
+
+  // ---- Symfonium Premium Hardware DSP + Per-Output Memory ----
   dspEnabled: boolean;
   dspPresetId: string;
   dspBands: number[];
   dspBassBoost: number;
   dspVirtualizer: number;
   dspPreampDb: number;
+  dspAutoSwitchByOutput: boolean;
+  dspPresetByOutput: Record<BhavinAudioOutputKind, string>;
 
-  // ---- TiviMate Premium + Nuvio Live TV Settings (pre-imported from user backup!) ----
+  // ---- TiviMate Premium + iMPlayer + Sparkle TV + Nuvio Live TV ----
   iptvAutoBackup: boolean;
   iptvAutoReconnect: boolean;
   iptvLowLatency: boolean;
@@ -66,7 +86,13 @@ interface BhavinSettingsStore {
   iptvTimeshiftEnabled: boolean;
   iptvLockAdult: boolean;
   iptvMergeAcePlaylist: boolean;
+  iptvEpgOffsetHours: number;
+  iptvCustomUserAgent: string;
+  xtreamHost: string;
+  xtreamUser: string;
+  xtreamPass: string;
   iptvFavoriteIds: string[];
+  iptvFavoriteFolders: Record<string, string[]>;
   iptvRecentIds: string[];
   iptvHiddenChannelNames: string[];
   iptvHiddenGroups: string[];
@@ -74,7 +100,16 @@ interface BhavinSettingsStore {
   multiviewLayout: BhavinMultiviewLayout;
   multiviewSavedChannelIds: string[];
 
-  // ---- Nuvio Cinema Profiles & Settings ----
+  // ---- Nuvio Official Cloud Sync (Phone + TV + iPhone + PC + Mac) ----
+  nuvioEmail: string;
+  nuvioUserId: string;
+  nuvioAccessToken: string;
+  nuvioRefreshToken: string;
+  nuvioRemoteProfileId: number;
+  nuvioProfiles: BhavinNuvioRemoteProfile[];
+  nuvioLastSyncAt: number;
+
+  // ---- Nuvio Cinema Profiles & Watch State ----
   nuvioProfile: BhavinNuvioProfileId;
   cinemaAutoPlayMaxQuality: boolean;
   cinemaPreferHindiAudio: boolean;
@@ -89,12 +124,23 @@ interface BhavinSettingsStore {
   setVideoAutoAcousticSync: (enabled: boolean) => void;
   setBtSyncLeadMs: (ms: number) => void;
 
+  setAfrEnabled: (v: boolean) => void;
+  setAutoSkipIntro: (v: boolean) => void;
+  setAutoSkipRecap: (v: boolean) => void;
+  setAutoSkipOutro: (v: boolean) => void;
+  setNextEpisodeAutoPlay: (v: boolean) => void;
+  setSubtitleSize: (s: BhavinSubtitleSize) => void;
+  setSubtitleColor: (c: BhavinSubtitleColor) => void;
+  setSubtitleBgOpacity: (v: number) => void;
+
   setDspEnabled: (enabled: boolean) => void;
   applyDspPreset: (presetId: string) => void;
   setDspBand: (index: number, db: number) => void;
   setDspBassBoost: (pct: number) => void;
   setDspVirtualizer: (pct: number) => void;
   setDspPreampDb: (db: number) => void;
+  setDspAutoSwitchByOutput: (v: boolean) => void;
+  syncDspForCurrentOutput: () => { type: BhavinAudioOutputKind; name: string };
 
   setIptvAutoBackup: (v: boolean) => void;
   setIptvAutoReconnect: (v: boolean) => void;
@@ -104,7 +150,12 @@ interface BhavinSettingsStore {
   setIptvTimeshiftEnabled: (v: boolean) => void;
   setIptvLockAdult: (v: boolean) => void;
   setIptvMergeAcePlaylist: (v: boolean) => void;
+  setIptvEpgOffsetHours: (h: number) => void;
+  setIptvCustomUserAgent: (ua: string) => void;
+  setXtreamConfig: (host: string, user: string, pass: string) => void;
   toggleIptvFavorite: (channelId: string) => void;
+  toggleChannelInFolder: (folder: string, channelId: string) => void;
+  addFavoriteFolder: (folder: string) => void;
   recordIptvRecent: (channelId: string) => void;
   toggleHideIptvChannel: (name: string) => void;
   resetHiddenIptvChannels: () => void;
@@ -112,6 +163,22 @@ interface BhavinSettingsStore {
   setIptvCustomM3uUrl: (url: string) => void;
   setMultiviewLayout: (layout: BhavinMultiviewLayout) => void;
   setMultiviewSavedChannelIds: (ids: string[]) => void;
+
+  setNuvioAuth: (auth: {
+    email: string;
+    userId: string;
+    accessToken: string;
+    refreshToken: string;
+  }) => void;
+  clearNuvioAuth: () => void;
+  setNuvioRemoteProfileId: (id: number) => void;
+  setNuvioProfiles: (profiles: BhavinNuvioRemoteProfile[]) => void;
+  setNuvioLastSyncAt: (ts: number) => void;
+  replaceContinueWatching: (
+    items: Record<string, BhavinContinueWatchItem>,
+  ) => void;
+  replaceWatchlist: (items: BhavinWatchlistItem[]) => void;
+  mergeCloudSettingsBlob: (blob: Record<string, unknown>) => void;
 
   setNuvioProfile: (profile: BhavinNuvioProfileId) => void;
   setCinemaAutoPlayMaxQuality: (v: boolean) => void;
@@ -150,15 +217,31 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       videoAutoAcousticSync: true,
       btSyncLeadMs: 180,
 
-      // Symfonium Audiophile DSP defaults (enabled cleanly on Audiophile Hi-Res curve)
+      afrEnabled: true,
+      autoSkipIntro: true,
+      autoSkipRecap: true,
+      autoSkipOutro: false,
+      nextEpisodeAutoPlay: true,
+      subtitleSize: "medium",
+      subtitleColor: "white",
+      subtitleBgOpacity: 55,
+
       dspEnabled: false,
       dspPresetId: DEFAULT_AUDIO_PRESET?.id ?? "flat",
-      dspBands: [...(DEFAULT_AUDIO_PRESET?.bands ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+      dspBands: [
+        ...(DEFAULT_AUDIO_PRESET?.bands ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+      ],
       dspBassBoost: DEFAULT_AUDIO_PRESET?.bassBoost ?? 0,
       dspVirtualizer: DEFAULT_AUDIO_PRESET?.virtualizer ?? 0,
       dspPreampDb: DEFAULT_AUDIO_PRESET?.preampDb ?? 0,
+      dspAutoSwitchByOutput: true,
+      dspPresetByOutput: {
+        usb_dac: "flat",
+        bluetooth: "audiophile",
+        wired: "audiophile",
+        speaker: "phone_speaker",
+      },
 
-      // Pre-seeded directly from user's Nuvio Live TV backup (1).json + TiviMate prefs
       iptvAutoBackup: true,
       iptvAutoReconnect: true,
       iptvLowLatency: true,
@@ -167,7 +250,19 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       iptvTimeshiftEnabled: true,
       iptvLockAdult: true,
       iptvMergeAcePlaylist: true,
+      iptvEpgOffsetHours: 0,
+      iptvCustomUserAgent: "",
+      xtreamHost: "",
+      xtreamUser: "",
+      xtreamPass: "",
       iptvFavoriteIds: [],
+      iptvFavoriteFolders: {
+        "Sports & Cricket": [],
+        Gujarati: [],
+        Hindi: [],
+        News: [],
+        Kids: [],
+      },
       iptvRecentIds: [],
       iptvHiddenChannelNames: [
         "1 TV [Backup]",
@@ -178,6 +273,14 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       iptvCustomM3uUrl: "",
       multiviewLayout: "6",
       multiviewSavedChannelIds: [],
+
+      nuvioEmail: "",
+      nuvioUserId: "",
+      nuvioAccessToken: "",
+      nuvioRefreshToken: "",
+      nuvioRemoteProfileId: 1,
+      nuvioProfiles: [],
+      nuvioLastSyncAt: 0,
 
       nuvioProfile: "p1_india",
       cinemaAutoPlayMaxQuality: true,
@@ -202,6 +305,16 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         set({ videoAutoAcousticSync }),
       setBtSyncLeadMs: (btSyncLeadMs) => set({ btSyncLeadMs }),
 
+      setAfrEnabled: (afrEnabled) => set({ afrEnabled }),
+      setAutoSkipIntro: (autoSkipIntro) => set({ autoSkipIntro }),
+      setAutoSkipRecap: (autoSkipRecap) => set({ autoSkipRecap }),
+      setAutoSkipOutro: (autoSkipOutro) => set({ autoSkipOutro }),
+      setNextEpisodeAutoPlay: (nextEpisodeAutoPlay) =>
+        set({ nextEpisodeAutoPlay }),
+      setSubtitleSize: (subtitleSize) => set({ subtitleSize }),
+      setSubtitleColor: (subtitleColor) => set({ subtitleColor }),
+      setSubtitleBgOpacity: (subtitleBgOpacity) => set({ subtitleBgOpacity }),
+
       setDspEnabled: (dspEnabled) => {
         set({ dspEnabled });
         syncHardwareDsp({ ...get(), dspEnabled });
@@ -209,6 +322,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       applyDspPreset: (presetId) => {
         const preset = BHAVIN_DSP_PRESETS.find((p) => p.id === presetId);
         if (!preset) return;
+        const activeOut = getActiveBhavinAudioOutput().type;
         const next = {
           dspEnabled: presetId !== "flat",
           dspPresetId: preset.id,
@@ -216,6 +330,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           dspBassBoost: preset.bassBoost,
           dspVirtualizer: preset.virtualizer,
           dspPreampDb: preset.preampDb,
+          dspPresetByOutput: {
+            ...get().dspPresetByOutput,
+            [activeOut]: preset.id,
+          },
         };
         set(next);
         syncHardwareDsp(next);
@@ -238,6 +356,31 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         set({ dspPreampDb, dspEnabled: true });
         syncHardwareDsp({ ...get(), dspPreampDb, dspEnabled: true });
       },
+      setDspAutoSwitchByOutput: (dspAutoSwitchByOutput) =>
+        set({ dspAutoSwitchByOutput }),
+      syncDspForCurrentOutput: () => {
+        const out = getActiveBhavinAudioOutput();
+        const st = get();
+        if (st.dspAutoSwitchByOutput && st.dspEnabled) {
+          const mappedId = st.dspPresetByOutput[out.type];
+          const preset = BHAVIN_DSP_PRESETS.find((p) => p.id === mappedId);
+          if (preset && preset.id !== st.dspPresetId) {
+            const next = {
+              dspEnabled: preset.id !== "flat",
+              dspPresetId: preset.id,
+              dspBands: [...preset.bands],
+              dspBassBoost: preset.bassBoost,
+              dspVirtualizer: preset.virtualizer,
+              dspPreampDb: preset.preampDb,
+            };
+            set(next);
+            syncHardwareDsp(next);
+          } else {
+            syncHardwareDsp(st);
+          }
+        }
+        return out;
+      },
 
       setIptvAutoBackup: (iptvAutoBackup) => set({ iptvAutoBackup }),
       setIptvAutoReconnect: (iptvAutoReconnect) => set({ iptvAutoReconnect }),
@@ -249,18 +392,44 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       setIptvLockAdult: (iptvLockAdult) => set({ iptvLockAdult }),
       setIptvMergeAcePlaylist: (iptvMergeAcePlaylist) =>
         set({ iptvMergeAcePlaylist }),
+      setIptvEpgOffsetHours: (iptvEpgOffsetHours) =>
+        set({
+          iptvEpgOffsetHours: Math.max(-12, Math.min(12, iptvEpgOffsetHours)),
+        }),
+      setIptvCustomUserAgent: (iptvCustomUserAgent) =>
+        set({ iptvCustomUserAgent }),
+      setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
+        set({ xtreamHost, xtreamUser, xtreamPass }),
       toggleIptvFavorite: (channelId) =>
         set((s) => ({
           iptvFavoriteIds: s.iptvFavoriteIds.includes(channelId)
             ? s.iptvFavoriteIds.filter((id) => id !== channelId)
             : [channelId, ...s.iptvFavoriteIds],
         })),
+      toggleChannelInFolder: (folder, channelId) =>
+        set((s) => {
+          const cur = s.iptvFavoriteFolders[folder] ?? [];
+          const next = cur.includes(channelId)
+            ? cur.filter((id) => id !== channelId)
+            : [channelId, ...cur];
+          return {
+            iptvFavoriteFolders: { ...s.iptvFavoriteFolders, [folder]: next },
+          };
+        }),
+      addFavoriteFolder: (folder) =>
+        set((s) => {
+          const clean = folder.trim();
+          if (!clean || s.iptvFavoriteFolders[clean]) return s;
+          return {
+            iptvFavoriteFolders: { ...s.iptvFavoriteFolders, [clean]: [] },
+          };
+        }),
       recordIptvRecent: (channelId) =>
         set((s) => ({
           iptvRecentIds: [
             channelId,
             ...s.iptvRecentIds.filter((id) => id !== channelId),
-          ].slice(0, 24),
+          ].slice(0, 20),
         })),
       toggleHideIptvChannel: (name) =>
         set((s) => ({
@@ -280,6 +449,94 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       setMultiviewLayout: (multiviewLayout) => set({ multiviewLayout }),
       setMultiviewSavedChannelIds: (multiviewSavedChannelIds) =>
         set({ multiviewSavedChannelIds }),
+
+      setNuvioAuth: ({ email, userId, accessToken, refreshToken }) =>
+        set({
+          nuvioEmail: email,
+          nuvioUserId: userId,
+          nuvioAccessToken: accessToken,
+          nuvioRefreshToken: refreshToken,
+        }),
+      clearNuvioAuth: () =>
+        set({
+          nuvioEmail: "",
+          nuvioUserId: "",
+          nuvioAccessToken: "",
+          nuvioRefreshToken: "",
+          nuvioProfiles: [],
+          nuvioLastSyncAt: 0,
+        }),
+      setNuvioRemoteProfileId: (nuvioRemoteProfileId) =>
+        set({ nuvioRemoteProfileId }),
+      setNuvioProfiles: (nuvioProfiles) => set({ nuvioProfiles }),
+      setNuvioLastSyncAt: (nuvioLastSyncAt) => set({ nuvioLastSyncAt }),
+      replaceContinueWatching: (continueWatching) => set({ continueWatching }),
+      replaceWatchlist: (watchlist) => set({ watchlist }),
+      mergeCloudSettingsBlob: (blob) =>
+        set((s) => {
+          const patch: Partial<BhavinSettingsStore> = {};
+          if (Array.isArray(blob.iptvFavoriteIds)) {
+            patch.iptvFavoriteIds = Array.from(
+              new Set([
+                ...s.iptvFavoriteIds,
+                ...(blob.iptvFavoriteIds as string[]),
+              ]),
+            );
+          }
+          if (
+            blob.iptvFavoriteFolders &&
+            typeof blob.iptvFavoriteFolders === "object"
+          ) {
+            patch.iptvFavoriteFolders = {
+              ...s.iptvFavoriteFolders,
+              ...(blob.iptvFavoriteFolders as Record<string, string[]>),
+            };
+          }
+          if (Array.isArray(blob.iptvHiddenChannelNames)) {
+            patch.iptvHiddenChannelNames = Array.from(
+              new Set([
+                ...s.iptvHiddenChannelNames,
+                ...(blob.iptvHiddenChannelNames as string[]),
+              ]),
+            );
+          }
+          if (
+            typeof blob.iptvCustomM3uUrl === "string" &&
+            blob.iptvCustomM3uUrl &&
+            !s.iptvCustomM3uUrl
+          ) {
+            patch.iptvCustomM3uUrl = blob.iptvCustomM3uUrl;
+          }
+          if (typeof blob.iptvEpgOffsetHours === "number") {
+            patch.iptvEpgOffsetHours = blob.iptvEpgOffsetHours;
+          }
+          if (
+            Array.isArray(blob.multiviewSavedChannelIds) &&
+            blob.multiviewSavedChannelIds.length > 0 &&
+            s.multiviewSavedChannelIds.length === 0
+          ) {
+            patch.multiviewSavedChannelIds =
+              blob.multiviewSavedChannelIds as string[];
+          }
+          if (Array.isArray(blob.cinemaExtraAddons)) {
+            patch.cinemaExtraAddons = Array.from(
+              new Set([
+                ...s.cinemaExtraAddons,
+                ...(blob.cinemaExtraAddons as string[]),
+              ]),
+            );
+          }
+          if (typeof blob.afrEnabled === "boolean") {
+            patch.afrEnabled = blob.afrEnabled;
+          }
+          if (typeof blob.autoSkipIntro === "boolean") {
+            patch.autoSkipIntro = blob.autoSkipIntro;
+          }
+          if (typeof blob.autoSkipRecap === "boolean") {
+            patch.autoSkipRecap = blob.autoSkipRecap;
+          }
+          return patch;
+        }),
 
       setNuvioProfile: (nuvioProfile) => set({ nuvioProfile }),
       setCinemaAutoPlayMaxQuality: (cinemaAutoPlayMaxQuality) =>
@@ -319,5 +576,5 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
 
 const useBhavinSettings = createSelectors(useBhavinSettingsBase);
 
-export { useBhavinSettingsBase };
 export default useBhavinSettings;
+export { useBhavinSettingsBase };

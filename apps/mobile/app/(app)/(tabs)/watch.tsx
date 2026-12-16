@@ -1,6 +1,7 @@
 import Bookmark from "lucide-react-native/icons/bookmark";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
 import EyeOff from "lucide-react-native/icons/eye-off";
+import Folder from "lucide-react-native/icons/folder";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Play from "lucide-react-native/icons/play";
@@ -50,12 +51,13 @@ import {
   parseCustomIptvM3u,
   searchCinema,
 } from "@/services/bhavinMediaHub";
+import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import useBhavinSettings, {
   type BhavinMultiviewLayout,
   type BhavinNuvioProfileId,
 } from "@/stores/bhavinSettings";
 
-type WatchMode = "livetv" | "cinema" | "sports" | "multiview";
+type WatchMode = "livetv" | "epg" | "cinema" | "sports" | "multiview";
 
 const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
 
@@ -67,6 +69,7 @@ const MULTIVIEW_LAYOUTS: {
   { id: "2", label: "2×", count: 2 },
   { id: "4", label: "4× (2×2)", count: 4 },
   { id: "6", label: "6× Grid", count: 6 },
+  { id: "9", label: "9× Studio", count: 9 },
   { id: "1+5", label: "1+5 Focus", count: 6 },
 ];
 
@@ -97,9 +100,9 @@ const NUVIO_PROFILES: {
   },
 ];
 
-function formatClockTime(unixSec: number): string {
+function formatClockTime(unixSec: number, offsetHours = 0): string {
   try {
-    const d = new Date(unixSec * 1000);
+    const d = new Date((unixSec + offsetHours * 3600) * 1000);
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   } catch {
     return "";
@@ -115,6 +118,15 @@ export default function BhavinWatchTabScreen() {
 
   // Settings & persisted watch data
   const iptvFavoriteIds = useBhavinSettings((s) => s.iptvFavoriteIds);
+  const iptvFavoriteFolders = useBhavinSettings((s) => s.iptvFavoriteFolders);
+  const toggleChannelInFolder = useBhavinSettings(
+    (s) => s.toggleChannelInFolder,
+  );
+  const iptvEpgOffsetHours = useBhavinSettings((s) => s.iptvEpgOffsetHours);
+  const xtreamHost = useBhavinSettings((s) => s.xtreamHost);
+  const xtreamUser = useBhavinSettings((s) => s.xtreamUser);
+  const xtreamPass = useBhavinSettings((s) => s.xtreamPass);
+  const nuvioAccessToken = useBhavinSettings((s) => s.nuvioAccessToken);
   const iptvRecentIds = useBhavinSettings((s) => s.iptvRecentIds);
   const iptvHiddenChannelNames = useBhavinSettings(
     (s) => s.iptvHiddenChannelNames,
@@ -157,12 +169,17 @@ export default function BhavinWatchTabScreen() {
     useState<BhavinIptvChannel | null>(null);
   const [epgTimeline, setEpgTimeline] = useState<BhavinEpgProgramme[]>([]);
   const [epgLoading, setEpgLoading] = useState(false);
+  const [folderModalChannel, setFolderModalChannel] =
+    useState<BhavinIptvChannel | null>(null);
 
   // Sports State
   const [sportsChannels, setSportsChannels] = useState<BhavinIptvChannel[]>([]);
 
-  // 6-Screen Simultaneous Multiview State!
+  // 9-Screen Simultaneous Studio Multiview State (2x, 4x, 6x, 9x Studio, 1+5 Focus)!
   const [multiSlots, setMultiSlots] = useState<(BhavinIptvChannel | null)[]>([
+    null,
+    null,
+    null,
     null,
     null,
     null,
@@ -171,7 +188,7 @@ export default function BhavinWatchTabScreen() {
     null,
   ]);
   const [multiStreamIdxs, setMultiStreamIdxs] = useState<number[]>([
-    0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0,
   ]);
   const [multiAudioSlot, setMultiAudioSlot] = useState<number>(0);
   const [multiPickerSlot, setMultiPickerSlot] = useState<number | null>(null);
@@ -280,29 +297,48 @@ export default function BhavinWatchTabScreen() {
         }
       }
 
+      // TiviMate Xtream Codes auto-merge when configured in Controls
+      if (xtreamHost.trim() && xtreamUser.trim() && xtreamPass.trim()) {
+        try {
+          const base = xtreamHost.trim().replace(/\/+$/, "");
+          const xUrl = `${base}/get.php?username=${encodeURIComponent(xtreamUser.trim())}&password=${encodeURIComponent(xtreamPass.trim())}&type=m3u_plus&output=ts`;
+          const xtreamChs = await parseCustomIptvM3u(xUrl);
+          merged = [...xtreamChs, ...merged];
+        } catch {
+          // ignore Xtream Codes error
+        }
+      }
+
       setChannels(merged);
       setGroups(allRsp?.groups ?? []);
       const sp = sportsRsp?.channels ?? [];
       setSportsChannels(sp);
 
-      // Seed 6 simultaneous Multiview slots from saved lineup or top Sports/Indian channels!
+      // Seed up to 9 simultaneous Multiview slots from saved lineup or top Sports/Indian channels!
       if (!seededMultiRef.current && merged.length > 0) {
         seededMultiRef.current = true;
         const byId = new Map(merged.map((c) => [c.id, c]));
         const restored = multiviewSavedIds
-          .slice(0, 6)
+          .slice(0, 9)
           .map((id) => (id ? (byId.get(id) ?? null) : null));
-        const pool = sp.length >= 6 ? sp : [...sp, ...merged];
-        const initialSix: (BhavinIptvChannel | null)[] = [];
-        for (let i = 0; i < 6; i += 1) {
-          initialSix.push(restored[i] ?? pool[i] ?? null);
+        const pool = sp.length >= 9 ? sp : [...sp, ...merged];
+        const initialNine: (BhavinIptvChannel | null)[] = [];
+        for (let i = 0; i < 9; i += 1) {
+          initialNine.push(restored[i] ?? pool[i] ?? null);
         }
-        setMultiSlots(initialSix);
+        setMultiSlots(initialNine);
       }
     } finally {
       setIptvLoading(false);
     }
-  }, [iptvMergeAcePlaylist, iptvCustomM3uUrl, multiviewSavedIds]);
+  }, [
+    iptvMergeAcePlaylist,
+    iptvCustomM3uUrl,
+    xtreamHost,
+    xtreamUser,
+    xtreamPass,
+    multiviewSavedIds,
+  ]);
 
   const loadCinema = useCallback(async () => {
     setCinemaLoading(true);
@@ -346,6 +382,10 @@ export default function BhavinWatchTabScreen() {
           (iptvFavoriteIds.length === 0 &&
             /sony|set\.hd|colors|star plus|zee/i.test(`${c.tvgId} ${c.name}`)),
       );
+    } else if (selectedGroup.startsWith("FOLDER:")) {
+      const folderName = selectedGroup.slice("FOLDER:".length);
+      const ids = iptvFavoriteFolders[folderName] ?? [];
+      list = visibleChannels.filter((c) => ids.includes(c.id));
     } else if (selectedGroup === "RECENT") {
       const byId = new Map(visibleChannels.map((c) => [c.id, c]));
       list = iptvRecentIds
@@ -367,6 +407,7 @@ export default function BhavinWatchTabScreen() {
     selectedGroup,
     iptvQuery,
     iptvFavoriteIds,
+    iptvFavoriteFolders,
     iptvRecentIds,
   ]);
 
@@ -468,19 +509,19 @@ export default function BhavinWatchTabScreen() {
     (kind: "sports" | "indian") => {
       const pool =
         kind === "sports"
-          ? sportsChannels.length >= 6
+          ? sportsChannels.length >= 9
             ? sportsChannels
             : [...sportsChannels, ...visibleChannels]
           : visibleChannels.filter((c) =>
               /indian|hindi|gujarati/i.test(c.group),
             );
-      const src = pool.length >= 6 ? pool : visibleChannels;
+      const src = pool.length >= 9 ? pool : visibleChannels;
       const next: (BhavinIptvChannel | null)[] = [];
-      for (let i = 0; i < 6; i += 1) {
+      for (let i = 0; i < 9; i += 1) {
         next.push(src[i] ?? null);
       }
       setMultiSlots(next);
-      setMultiStreamIdxs([0, 0, 0, 0, 0, 0]);
+      setMultiStreamIdxs([0, 0, 0, 0, 0, 0, 0, 0, 0]);
       setMultiAudioSlot(0);
       persistMultiLineup(next);
     },
@@ -688,7 +729,8 @@ export default function BhavinWatchTabScreen() {
             style={{ flex: 1, width: "100%", height: "100%" }}
             url={streamUrl}
             isLive
-            liteMode={activeMultiCount >= 3}
+            liteMode={activeMultiCount >= 3 && activeMultiCount <= 6}
+            ultraLite={activeMultiCount >= 7}
             muted={!audioOn}
             aspectMode="stretch"
             pinchZoomEnabled={false}
@@ -830,8 +872,8 @@ export default function BhavinWatchTabScreen() {
                 Nuvio + TiviMate
               </Text>
               <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                {visibleChannels.length} Live Channels · 6× Multiview · 4K RD
-                Cinema
+                {visibleChannels.length} Live Channels · 9× Studio Multi · Cable
+                EPG · 4K Cinema
               </Text>
             </View>
           </View>
@@ -867,10 +909,11 @@ export default function BhavinWatchTabScreen() {
         >
           {(
             [
-              { id: "livetv", label: "Live TV", Icon: Tv },
+              { id: "livetv", label: "Live", Icon: Tv },
+              { id: "epg", label: "EPG", Icon: CalendarDays },
               { id: "cinema", label: "Cinema", Icon: Sparkles },
               { id: "sports", label: "Sports", Icon: RadioIcon },
-              { id: "multiview", label: "6× Multi", Icon: LayoutGrid },
+              { id: "multiview", label: "9× Multi", Icon: LayoutGrid },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = mode === id;
@@ -1062,6 +1105,10 @@ export default function BhavinWatchTabScreen() {
                   label: `★ Favs`,
                 },
                 { id: "RECENT", label: `Recent (${iptvRecentIds.length})` },
+                ...Object.entries(iptvFavoriteFolders).map(([fname, fids]) => ({
+                  id: `FOLDER:${fname}`,
+                  label: `📁 ${fname}${fids.length ? ` (${fids.length})` : ""}`,
+                })),
                 ...groups.map((g) => ({
                   id: g.name,
                   label: `${g.name} (${g.count})`,
@@ -1251,7 +1298,7 @@ export default function BhavinWatchTabScreen() {
                               style={{ color: "#6b7280", fontSize: 10 }}
                             >
                               Next: {ch.next.title} (
-                              {formatClockTime(ch.next.start)})
+                              {formatClockTime(ch.next.start, iptvEpgOffsetHours)})
                             </Text>
                           ) : null}
                         </View>
@@ -1291,6 +1338,15 @@ export default function BhavinWatchTabScreen() {
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
+                          setFolderModalChannel(ch);
+                        }}
+                        hitSlop={8}
+                      >
+                        <Folder size={14} color="#10b981" />
+                      </Pressable>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
                           toggleHideIptvChannel(ch.name);
                         }}
                         hitSlop={8}
@@ -1302,6 +1358,193 @@ export default function BhavinWatchTabScreen() {
                 );
               })
             )}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* ==================== MODE 1B: TIVIMATE 2D CABLE-STYLE EPG TIMELINE GRID ==================== */}
+      {mode === "epg" && (
+        <View style={{ flex: 1 }}>
+          <View
+            style={{
+              paddingHorizontal: 16,
+              paddingBottom: 8,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "800" }}>
+              CABLE EPG GUIDE · LIVE NOW & UP NEXT
+              {iptvEpgOffsetHours !== 0
+                ? ` (${iptvEpgOffsetHours > 0 ? "+" : ""}${iptvEpgOffsetHours}h)`
+                : ""}
+            </Text>
+            <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+              Tap any show to zap live
+            </Text>
+          </View>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              paddingHorizontal: 12,
+              paddingBottom: bottomPad,
+              gap: 7,
+            }}
+          >
+            {visibleChannels
+              .filter((c) => c.now || c.next)
+              .slice(0, 100)
+              .map((ch) => (
+                <Pressable
+                  key={`epg-${ch.id}`}
+                  onPress={() => openChannelPlayer(ch)}
+                  style={{
+                    flexDirection: "row",
+                    backgroundColor: "#141822",
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: "#232836",
+                    overflow: "hidden",
+                  }}
+                >
+                  {/* Left Channel Column */}
+                  <View
+                    style={{
+                      width: 108,
+                      padding: 9,
+                      backgroundColor: "#10131b",
+                      borderRightWidth: 1,
+                      borderRightColor: "#232836",
+                      justifyContent: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={2}
+                      style={{
+                        color: "#fff",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {ch.name}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: "#6b7280", fontSize: 9.5 }}
+                    >
+                      {ch.group}
+                    </Text>
+                  </View>
+
+                  {/* Right Horizontal Programme Timeline */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      padding: 7,
+                      gap: 7,
+                      alignItems: "stretch",
+                    }}
+                  >
+                    {ch.now && (
+                      <Pressable
+                        onPress={() => openChannelPlayer(ch)}
+                        style={{
+                          width: 190,
+                          backgroundColor: "#12352c",
+                          borderRadius: 9,
+                          padding: 8,
+                          borderWidth: 1,
+                          borderColor: "#10b981",
+                          justifyContent: "space-between",
+                          gap: 4,
+                        }}
+                      >
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#10b981",
+                              fontSize: 9.5,
+                              fontWeight: "900",
+                            }}
+                          >
+                            ● LIVE NOW
+                          </Text>
+                          <Text style={{ color: "#a7f3d0", fontSize: 9.5 }}>
+                            {formatClockTime(ch.now.start, iptvEpgOffsetHours)}–
+                            {formatClockTime(ch.now.stop, iptvEpgOffsetHours)}
+                          </Text>
+                        </View>
+                        <Text
+                          numberOfLines={2}
+                          style={{
+                            color: "#fff",
+                            fontSize: 11.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          {ch.now.title}
+                        </Text>
+                        <View
+                          style={{
+                            height: 3.5,
+                            borderRadius: 2,
+                            backgroundColor: "#0a221c",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: `${Math.round((ch.now.progress ?? 0.35) * 100)}%`,
+                              height: "100%",
+                              backgroundColor: "#10b981",
+                            }}
+                          />
+                        </View>
+                      </Pressable>
+                    )}
+
+                    {ch.next && (
+                      <Pressable
+                        onPress={() => void openEpgGuide(ch)}
+                        style={{
+                          width: 170,
+                          backgroundColor: "#1a1f2c",
+                          borderRadius: 9,
+                          padding: 8,
+                          borderWidth: 1,
+                          borderColor: "#283044",
+                          justifyContent: "space-between",
+                          gap: 4,
+                        }}
+                      >
+                        <Text style={{ color: "#9ca3af", fontSize: 9.5 }}>
+                          UP NEXT ·{" "}
+                          {formatClockTime(ch.next.start, iptvEpgOffsetHours)}
+                        </Text>
+                        <Text
+                          numberOfLines={2}
+                          style={{
+                            color: "#e5e7eb",
+                            fontSize: 11,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {ch.next.title}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </ScrollView>
+                </Pressable>
+              ))}
           </ScrollView>
         </View>
       )}
@@ -1996,6 +2239,27 @@ export default function BhavinWatchTabScreen() {
               </View>
             ))}
 
+          {/* 9-Screen OTT Navigator Studio Mode (3x3 Simultaneous Live Wall!) */}
+          {multiviewLayout === "9" && (
+            <View style={{ flex: 1, gap: 5 }}>
+              <View style={{ flex: 1, flexDirection: "row", gap: 5 }}>
+                {renderMultiviewPane(0, true)}
+                {renderMultiviewPane(1, true)}
+                {renderMultiviewPane(2, true)}
+              </View>
+              <View style={{ flex: 1, flexDirection: "row", gap: 5 }}>
+                {renderMultiviewPane(3, true)}
+                {renderMultiviewPane(4, true)}
+                {renderMultiviewPane(5, true)}
+              </View>
+              <View style={{ flex: 1, flexDirection: "row", gap: 5 }}>
+                {renderMultiviewPane(6, true)}
+                {renderMultiviewPane(7, true)}
+                {renderMultiviewPane(8, true)}
+              </View>
+            </View>
+          )}
+
           {/* 1+5 Focus Layout: Big Main Screen + 5 Simultaneous Side/Bottom Screens */}
           {multiviewLayout === "1+5" && (
             <View style={{ flex: 1, gap: 6 }}>
@@ -2636,6 +2900,100 @@ export default function BhavinWatchTabScreen() {
         </View>
       </Modal>
 
+      {/* ==================== iMPLAYER CUSTOM FAVORITE FOLDERS MODAL ==================== */}
+      <Modal
+        visible={folderModalChannel != null}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setFolderModalChannel(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.75)",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: "#141822",
+              borderRadius: 16,
+              padding: 16,
+              borderWidth: 1,
+              borderColor: "#262d3d",
+              gap: 10,
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+              Save to Favorite Folder
+            </Text>
+            <Text style={{ color: "#9ca3af", fontSize: 12 }}>
+              {folderModalChannel?.name}
+            </Text>
+            {Object.entries(iptvFavoriteFolders).map(([fname, fids]) => {
+              const inFolder = folderModalChannel
+                ? fids.includes(folderModalChannel.id)
+                : false;
+              return (
+                <Pressable
+                  key={fname}
+                  onPress={() => {
+                    if (folderModalChannel) {
+                      toggleChannelInFolder(fname, folderModalChannel.id);
+                    }
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 10,
+                    backgroundColor: inFolder ? "#12352c" : "#1b2130",
+                    borderWidth: 1,
+                    borderColor: inFolder ? "#10b981" : "#283044",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: inFolder ? "#10b981" : "#fff",
+                      fontSize: 13,
+                      fontWeight: "700",
+                    }}
+                  >
+                    📁 {fname} ({fids.length})
+                  </Text>
+                  <Text
+                    style={{
+                      color: inFolder ? "#10b981" : "#6b7280",
+                      fontSize: 11,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {inFolder ? "✓ Added" : "+ Add"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Pressable
+              onPress={() => setFolderModalChannel(null)}
+              style={{
+                marginTop: 4,
+                paddingVertical: 10,
+                borderRadius: 10,
+                backgroundColor: "#10b981",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: "#000", fontWeight: "800", fontSize: 13 }}>
+                Done
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       {/* ==================== UNIFIED NATIVE MEDIA3 PLAYER MODAL ==================== */}
       <BhavinNativePlayerModal
         visible={playerState.visible}
@@ -2646,6 +3004,9 @@ export default function BhavinWatchTabScreen() {
         initialSourceIdx={playerState.initialSourceIdx}
         startPositionMs={playerState.startPositionMs}
         externalSubtitles={playerState.externalSubtitles}
+        imdbId={playerState.cinemaResumeKey?.id}
+        season={playerState.cinemaResumeKey?.season}
+        episode={playerState.cinemaResumeKey?.episode}
         recentChannels={playerState.isLive ? recentChannelItems : []}
         onSelectRecentChannel={
           playerState.isLive
@@ -2667,6 +3028,9 @@ export default function BhavinWatchTabScreen() {
                   durationMs: durMs,
                   updatedAt: Date.now(),
                 });
+                if (nuvioAccessToken) {
+                  void nuvioCloudSyncNow().catch(() => {});
+                }
               }
             : undefined
         }

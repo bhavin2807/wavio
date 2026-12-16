@@ -77,6 +77,10 @@ import {
 } from "@/components/ui/toast";
 import { VStack } from "@/components/ui/vstack";
 import {
+  BHAVIN_PERSONAL_AUTO_LOGIN,
+  IS_PERSONAL_EDITION,
+} from "@/config/bhavinEdition";
+import {
   BHAVIN_MA_SUBSONIC_URL,
   BHAVIN_SERVER_PRESETS,
   type BhavinServerPreset,
@@ -249,8 +253,8 @@ export default function LoginScreen() {
 
   const form = useForm({
     defaultValues: {
-      username: params.username ?? "",
-      password: "",
+      username: params.username ?? BHAVIN_PERSONAL_AUTO_LOGIN.username,
+      password: params.username ? "" : BHAVIN_PERSONAL_AUTO_LOGIN.password,
       url: preselectedServer?.url ?? BHAVIN_MA_SUBSONIC_URL,
       type: (preselectedServer?.type ?? "opensubsonic") as ServerType,
       paths: (preselectedServer?.paths ?? []) as string[],
@@ -718,6 +722,25 @@ export default function LoginScreen() {
   const triggerLabel =
     preselectedServer?.name ?? t("auth.login.serverPlaceholder");
 
+  const autoLoginAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (
+      autoLoginAttemptedRef.current ||
+      !IS_PERSONAL_EDITION ||
+      !BHAVIN_PERSONAL_AUTO_LOGIN.username ||
+      !BHAVIN_PERSONAL_AUTO_LOGIN.password ||
+      servers.length > 0 ||
+      params.username
+    ) {
+      return;
+    }
+    autoLoginAttemptedRef.current = true;
+    const tId = setTimeout(() => {
+      void form.handleSubmit();
+    }, 450);
+    return () => clearTimeout(tId);
+  }, [servers.length, params.username, form]);
+
   return (
     <Box className="flex-1 bg-primary-800">
       <LoginBackground />
@@ -745,26 +768,28 @@ export default function LoginScreen() {
             />
           </Center>
           <Heading size="2xl" className="text-white font-bold mb-4">
-            Bhavin Music
+            {IS_PERSONAL_EDITION ? "Bhavin Personal" : "Bhavin"}
           </Heading>
-          <VStack className="mb-4 gap-y-2">
-            <Text className="text-primary-100 text-xs font-semibold uppercase tracking-wider">
-              Quick Connect Presets
-            </Text>
-            <HStack className="gap-x-2 flex-wrap gap-y-2">
-              {BHAVIN_SERVER_PRESETS.map((preset) => (
-                <FadeOutScaleDown
-                  key={preset.id}
-                  onPress={() => applyBhavinPreset(preset)}
-                  className="bg-primary-600 border border-emerald-500/50 rounded-full px-3 py-1.5"
-                >
-                  <Text className="text-white text-xs font-bold">
-                    {preset.label}
-                  </Text>
-                </FadeOutScaleDown>
-              ))}
-            </HStack>
-          </VStack>
+          {IS_PERSONAL_EDITION && (
+            <VStack className="mb-4 gap-y-2">
+              <Text className="text-primary-100 text-xs font-semibold uppercase tracking-wider">
+                Quick Connect Presets
+              </Text>
+              <HStack className="gap-x-2 flex-wrap gap-y-2">
+                {BHAVIN_SERVER_PRESETS.map((preset) => (
+                  <FadeOutScaleDown
+                    key={preset.id}
+                    onPress={() => applyBhavinPreset(preset)}
+                    className="bg-primary-600 border border-emerald-500/50 rounded-full px-3 py-1.5"
+                  >
+                    <Text className="text-white text-xs font-bold">
+                      {preset.label}
+                    </Text>
+                  </FadeOutScaleDown>
+                ))}
+              </HStack>
+            </VStack>
+          )}
           {servers && servers.length > 0 && (
             <Box>
               <Select onValueChange={handleServerChange}>

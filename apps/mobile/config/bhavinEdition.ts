@@ -1,0 +1,33 @@
+export type BhavinEdition = "personal" | "friends";
+
+export const BHAVIN_EDITION: BhavinEdition =
+  process.env.EXPO_PUBLIC_BHAVIN_EDITION === "friends" ? "friends" : "personal";
+
+export const IS_PERSONAL_EDITION = BHAVIN_EDITION === "personal";
+
+/**
+ * Encrypted build-time credentials injected ONLY into private Personal APK builds
+ * via GitHub Actions Secrets. Always empty in public Friends APK builds.
+ */
+export const BHAVIN_PERSONAL_AUTO_LOGIN = IS_PERSONAL_EDITION
+  ? {
+      username: (process.env.EXPO_PUBLIC_BHAVIN_AUTO_USER ?? "").trim(),
+      password: process.env.EXPO_PUBLIC_BHAVIN_AUTO_PASS ?? "",
+    }
+  : { username: "", password: "" };
+
+/** Official Nuvio Cloud Sync backend (shared across Android, TV, iOS, PC, Mac) */
+export const BHAVIN_NUVIO_API_URL = "https://api.nuvio.tv";
+export const BHAVIN_NUVIO_ANON_KEY = (
+  process.env.EXPO_PUBLIC_NUVIO_ANON_KEY ?? ""
+).trim();
+
+/**
+ * Double-locked admin gate:
+ * - Friends edition NEVER unlocks admin tabs/servers/IR even if username matches.
+ * - Personal edition unlocks admin tools only for the bhavin2807 account.
+ */
+export function isBhavinAdminUser(username?: string | null): boolean {
+  if (!IS_PERSONAL_EDITION) return false;
+  return (username ?? "").trim().toLowerCase() === "bhavin2807";
+}

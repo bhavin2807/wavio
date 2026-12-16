@@ -42,11 +42,20 @@ import {
   type BhavinServiceEntry,
   type BhavinVpsId,
 } from "@/config/bhavinAllServers";
+import {
+  IS_PERSONAL_EDITION,
+  isBhavinAdminUser,
+} from "@/config/bhavinEdition";
 import { usePlayingTrack } from "@/hooks/player";
 import {
   BHAVIN_DSP_PRESETS,
   BHAVIN_EQ_LABELS,
+  getActiveBhavinAudioOutput,
 } from "@/modules/bhavin-dsp";
+import {
+  nuvioCloudSignIn,
+  nuvioCloudSyncNow,
+} from "@/services/nuvioSync";
 import {
   type BhavinAiAnalytics,
   type BhavinAiMix,
@@ -155,7 +164,7 @@ export default function BhavinSuperHubScreen() {
 
   // Control Center / Integrations state
   const authUsername = useAuth((s) => s.username);
-  const isAdmin = (authUsername ?? "").trim().toLowerCase() === "bhavin2807";
+  const isAdmin = isBhavinAdminUser(authUsername);
   const audioMuseConnected = useAudioMuse((s) => s.isConnected);
   const lidarrConnected = useLidarr((s) => s.isConnected);
   const absConnected = useAudiobookshelf((s) => s.isConnected);
@@ -223,6 +232,64 @@ export default function BhavinSuperHubScreen() {
   const setDspVirtualizer = useBhavinSettings((s) => s.setDspVirtualizer);
   const dspPreampDb = useBhavinSettings((s) => s.dspPreampDb);
   const setDspPreampDb = useBhavinSettings((s) => s.setDspPreampDb);
+  const dspAutoSwitchByOutput = useBhavinSettings(
+    (s) => s.dspAutoSwitchByOutput,
+  );
+  const setDspAutoSwitchByOutput = useBhavinSettings(
+    (s) => s.setDspAutoSwitchByOutput,
+  );
+  const syncDspForCurrentOutput = useBhavinSettings(
+    (s) => s.syncDspForCurrentOutput,
+  );
+
+  // TiviMate AFR + Nuvio IntroDB + Xtream + EPG Offset
+  const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
+  const setAfrEnabled = useBhavinSettings((s) => s.setAfrEnabled);
+  const autoSkipIntro = useBhavinSettings((s) => s.autoSkipIntro);
+  const setAutoSkipIntro = useBhavinSettings((s) => s.setAutoSkipIntro);
+  const autoSkipRecap = useBhavinSettings((s) => s.autoSkipRecap);
+  const setAutoSkipRecap = useBhavinSettings((s) => s.setAutoSkipRecap);
+  const iptvEpgOffsetHours = useBhavinSettings((s) => s.iptvEpgOffsetHours);
+  const setIptvEpgOffsetHours = useBhavinSettings(
+    (s) => s.setIptvEpgOffsetHours,
+  );
+  const iptvCustomUserAgent = useBhavinSettings((s) => s.iptvCustomUserAgent);
+  const setIptvCustomUserAgent = useBhavinSettings(
+    (s) => s.setIptvCustomUserAgent,
+  );
+  const xtreamHost = useBhavinSettings((s) => s.xtreamHost);
+  const xtreamUser = useBhavinSettings((s) => s.xtreamUser);
+  const xtreamPass = useBhavinSettings((s) => s.xtreamPass);
+  const setXtreamConfig = useBhavinSettings((s) => s.setXtreamConfig);
+
+  // Nuvio Official Cross-Device Cloud Sync (Android + TV + iOS + Windows + Mac)
+  const nuvioEmail = useBhavinSettings((s) => s.nuvioEmail);
+  const nuvioAccessToken = useBhavinSettings((s) => s.nuvioAccessToken);
+  const nuvioRemoteProfileId = useBhavinSettings((s) => s.nuvioRemoteProfileId);
+  const setNuvioRemoteProfileId = useBhavinSettings(
+    (s) => s.setNuvioRemoteProfileId,
+  );
+  const nuvioProfiles = useBhavinSettings((s) => s.nuvioProfiles);
+  const nuvioLastSyncAt = useBhavinSettings((s) => s.nuvioLastSyncAt);
+  const clearNuvioAuth = useBhavinSettings((s) => s.clearNuvioAuth);
+
+  const [nuvioEmailInput, setNuvioEmailInput] = useState(nuvioEmail);
+  const [nuvioPassInput, setNuvioPassInput] = useState("");
+  const [nuvioBusy, setNuvioBusy] = useState(false);
+  const [nuvioMsg, setNuvioMsg] = useState<string | null>(null);
+  const [dspSearch, setDspSearch] = useState("");
+  const [activeAudioOut, setActiveAudioOut] = useState(() =>
+    getActiveBhavinAudioOutput(),
+  );
+
+  const filteredDspPresets = useMemo(() => {
+    const q = dspSearch.trim().toLowerCase();
+    if (!q) return BHAVIN_DSP_PRESETS;
+    return BHAVIN_DSP_PRESETS.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) || p.tag.toLowerCase().includes(q),
+    );
+  }, [dspSearch]);
 
   const [addonDraft, setAddonDraft] = useState("");
   const [showExternalAccounts, setShowExternalAccounts] = useState(false);
@@ -1193,7 +1260,7 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v3.0 Super-App)
+                    All Systems Ready (v4.0 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
@@ -1277,6 +1344,228 @@ export default function BhavinSuperHubScreen() {
             )}
           </View>
 
+          {/* Nuvio Official Cloud Sync (Android + TV + iPhone/iPad + PC + MacBook) */}
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 15,
+              borderWidth: 1,
+              borderColor: nuvioAccessToken ? "#10b981" : "#242938",
+              gap: 11,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}
+                >
+                  NUVIO CLOUD SYNC · ALL 5 PLATFORMS IN SYNC
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  {nuvioAccessToken
+                    ? `Synced · ${nuvioEmail || "Nuvio Account"}`
+                    : "Sign In with Nuvio Account"}
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Syncs Watch Progress, Watchlist, IPTV Folders, 9× Multiview &
+                  DSP across Android, TV, iOS, Windows & Mac.
+                </Text>
+              </View>
+            </View>
+
+            {nuvioAccessToken ? (
+              <View style={{ gap: 9 }}>
+                {nuvioProfiles.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {nuvioProfiles.map((p) => {
+                      const active = nuvioRemoteProfileId === p.profileIndex;
+                      return (
+                        <Pressable
+                          key={p.profileIndex}
+                          onPress={() => setNuvioRemoteProfileId(p.profileIndex)}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 999,
+                            backgroundColor: active ? "#10b981" : "#0e1015",
+                            borderWidth: 1,
+                            borderColor: active ? "#10b981" : "#262c3c",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: active ? "#000" : "#e5e7eb",
+                              fontSize: 11,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {p.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Pressable
+                    onPress={async () => {
+                      setNuvioBusy(true);
+                      setNuvioMsg("Syncing with Nuvio Cloud...");
+                      const res = await nuvioCloudSyncNow();
+                      setNuvioMsg(res.message);
+                      setNuvioBusy(false);
+                    }}
+                    disabled={nuvioBusy}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                      backgroundColor: "#10b981",
+                      alignItems: "center",
+                    }}
+                  >
+                    {nuvioBusy ? (
+                      <ActivityIndicator size="small" color="#000" />
+                    ) : (
+                      <Text
+                        style={{
+                          color: "#000",
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Sync Now
+                      </Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      clearNuvioAuth();
+                      setNuvioMsg("Signed out of Nuvio Cloud.");
+                    }}
+                    style={{
+                      paddingHorizontal: 14,
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                      backgroundColor: "#1f2534",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#f87171",
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      Sign Out
+                    </Text>
+                  </Pressable>
+                </View>
+                {nuvioLastSyncAt > 0 && (
+                  <Text style={{ color: "#6ee7b7", fontSize: 10.5 }}>
+                    Last synced: {new Date(nuvioLastSyncAt).toLocaleTimeString()}
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <View style={{ gap: 8 }}>
+                <TextInput
+                  value={nuvioEmailInput}
+                  onChangeText={setNuvioEmailInput}
+                  placeholder="Nuvio account email"
+                  placeholderTextColor="#6b7280"
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  style={{
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12.5,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TextInput
+                    value={nuvioPassInput}
+                    onChangeText={setNuvioPassInput}
+                    placeholder="Nuvio password"
+                    placeholderTextColor="#6b7280"
+                    secureTextEntry
+                    style={{
+                      flex: 1,
+                      backgroundColor: "#0e1015",
+                      color: "#fff",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      fontSize: 12.5,
+                      borderWidth: 1,
+                      borderColor: "#252b3b",
+                    }}
+                  />
+                  <Pressable
+                    onPress={async () => {
+                      setNuvioBusy(true);
+                      setNuvioMsg("Connecting to api.nuvio.tv...");
+                      const res = await nuvioCloudSignIn(
+                        nuvioEmailInput,
+                        nuvioPassInput,
+                      );
+                      setNuvioMsg(res.message);
+                      if (res.ok) setNuvioPassInput("");
+                      setNuvioBusy(false);
+                    }}
+                    disabled={nuvioBusy}
+                    style={{
+                      paddingHorizontal: 14,
+                      borderRadius: 10,
+                      backgroundColor: "#10b981",
+                      justifyContent: "center",
+                      alignItems: "center",
+                    }}
+                  >
+                    {nuvioBusy ? (
+                      <ActivityIndicator size="small" color="#000" />
+                    ) : (
+                      <Text
+                        style={{
+                          color: "#000",
+                          fontSize: 12,
+                          fontWeight: "900",
+                        }}
+                      >
+                        Sync
+                      </Text>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            )}
+            {nuvioMsg && (
+              <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "600" }}>
+                {nuvioMsg}
+              </Text>
+            )}
+          </View>
+
           {/* Symfonium Premium Native Hardware DSP & 10-Band AutoEQ Console */}
           <View
             style={{
@@ -1326,13 +1615,66 @@ export default function BhavinSuperHubScreen() {
               />
             </View>
 
-            {/* 11 AutoEQ & Audiophile Preset Chips */}
+            {/* Symfonium Per-Output Device Detector & Auto-Switch Memory */}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                backgroundColor: "#0e1015",
+                borderRadius: 10,
+                paddingHorizontal: 11,
+                paddingVertical: 8,
+                borderWidth: 1,
+                borderColor: "#222836",
+                gap: 8,
+              }}
+            >
+              <Pressable
+                onPress={() => setActiveAudioOut(syncDspForCurrentOutput())}
+                style={{ flex: 1 }}
+              >
+                <Text
+                  style={{ color: "#10b981", fontSize: 10.5, fontWeight: "800" }}
+                >
+                  OUTPUT: {activeAudioOut.name.toUpperCase()} (TAP DETECT)
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 10 }}>
+                  Remembers separate AutoEQ per USB DAC / BT / Wired / Speaker
+                </Text>
+              </Pressable>
+              <Switch
+                value={dspAutoSwitchByOutput}
+                onValueChange={setDspAutoSwitchByOutput}
+                trackColor={{ false: "#2b3242", true: "#059669" }}
+                thumbColor={dspAutoSwitchByOutput ? "#ecfdf5" : "#9ca3af"}
+              />
+            </View>
+
+            {/* Searchable 36+ AutoEQ Headphone / IEM / Speaker Profiles */}
+            <TextInput
+              value={dspSearch}
+              onChangeText={setDspSearch}
+              placeholder="Search 36 AutoEQ profiles (Sony XM5, AirPods, Bose, HD600, Sundara...)"
+              placeholderTextColor="#6b7280"
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 11,
+                paddingVertical: 7,
+                fontSize: 12,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 7 }}
             >
-              {BHAVIN_DSP_PRESETS.map((preset) => {
+              {filteredDspPresets.map((preset) => {
                 const active = dspPresetId === preset.id;
                 return (
                   <Pressable
@@ -1792,6 +2134,24 @@ export default function BhavinSuperHubScreen() {
 
             {[
               {
+                label: "TiviMate Auto Frame Rate (AFR · 24/50/60Hz)",
+                desc: "Matches screen refresh rate to live sports & cinema fps (zero judder)",
+                value: afrEnabled,
+                onChange: setAfrEnabled,
+              },
+              {
+                label: "Nuvio IntroDB Auto-Skip Intro",
+                desc: "Automatically jumps past TV show openings via api.introdb.app",
+                value: autoSkipIntro,
+                onChange: setAutoSkipIntro,
+              },
+              {
+                label: "Nuvio IntroDB Auto-Skip Recap",
+                desc: "Automatically skips 'Previously on...' recaps on series episodes",
+                value: autoSkipRecap,
+                onChange: setAutoSkipRecap,
+              },
+              {
                 label: "Instant 401 / Error Auto-Backup & Next Channel",
                 desc: "Switches backups on HTTP 401/error and advances channel if dead",
                 value: iptvAutoBackup,
@@ -1902,6 +2262,159 @@ export default function BhavinSuperHubScreen() {
                 </Pressable>
               </View>
             )}
+
+            {/* TiviMate EPG Time-Shift Offset (-12h .. +12h) */}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                backgroundColor: "#0e1015",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
+                  EPG Time-Shift Offset ({iptvEpgOffsetHours >= 0 ? `+${iptvEpgOffsetHours}` : iptvEpgOffsetHours}h)
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                  Adjust guide clock for UK / India / custom timezones
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <Pressable
+                  onPress={() => setIptvEpgOffsetHours(iptvEpgOffsetHours - 1)}
+                  style={{
+                    width: 30,
+                    height: 28,
+                    borderRadius: 7,
+                    backgroundColor: "#1f2735",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Minus size={13} color="#fff" />
+                </Pressable>
+                <Pressable
+                  onPress={() => setIptvEpgOffsetHours(0)}
+                  style={{
+                    paddingHorizontal: 8,
+                    height: 28,
+                    borderRadius: 7,
+                    backgroundColor: "#1f2735",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "800" }}>
+                    0h
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setIptvEpgOffsetHours(iptvEpgOffsetHours + 1)}
+                  style={{
+                    width: 30,
+                    height: 28,
+                    borderRadius: 7,
+                    backgroundColor: "#1f2735",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Plus size={13} color="#fff" />
+                </Pressable>
+              </View>
+            </View>
+
+            {/* TiviMate Custom IPTV User-Agent */}
+            <View style={{ gap: 5 }}>
+              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+                Custom IPTV User-Agent (Optional)
+              </Text>
+              <TextInput
+                value={iptvCustomUserAgent}
+                onChangeText={setIptvCustomUserAgent}
+                placeholder="Default: IPTVSmartersPro / TiviMate"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+            </View>
+
+            {/* TiviMate Xtream Codes Playlist Merger */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+                Optional Xtream Codes Playlist (Host · User · Pass)
+              </Text>
+              <TextInput
+                value={xtreamHost}
+                onChangeText={(v) => setXtreamConfig(v, xtreamUser, xtreamPass)}
+                placeholder="http://portal.example.com:8080"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={xtreamUser}
+                  onChangeText={(v) => setXtreamConfig(xtreamHost, v, xtreamPass)}
+                  placeholder="Username"
+                  placeholderTextColor="#6b7280"
+                  autoCapitalize="none"
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <TextInput
+                  value={xtreamPass}
+                  onChangeText={(v) => setXtreamConfig(xtreamHost, xtreamUser, v)}
+                  placeholder="Password"
+                  placeholderTextColor="#6b7280"
+                  secureTextEntry
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+              </View>
+            </View>
 
             {/* Optional Extra M3U Playlist URL */}
             <View style={{ gap: 5 }}>

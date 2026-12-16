@@ -3,12 +3,24 @@ import { useForm } from "@tanstack/react-form";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Mic from "lucide-react-native/icons/mic";
+import Play from "lucide-react-native/icons/play";
+import Tv from "lucide-react-native/icons/tv";
 import X from "lucide-react-native/icons/x";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  Text as RNText,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 import AudioMuseSearchResults from "@/components/audiomuse/AudioMuseSearchResults";
+import BhavinNativePlayerModal, {
+  type BhavinPlayableSource,
+} from "@/components/bhavin/BhavinNativePlayerModal";
 import EmptyDisplay from "@/components/EmptyDisplay";
 import ErrorDisplay from "@/components/ErrorDisplay";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
@@ -24,6 +36,13 @@ import { useCanSearchByRecording } from "@/hooks/audioMuse/useCanSearchByRecordi
 import { useSearch3 } from "@/hooks/backend/useSearching";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import useSearchMusicFolderIds from "@/hooks/useSearchMusicFolderIds";
+import {
+  type BhavinCinemaCard,
+  type BhavinIptvChannel,
+  fetchCinemaStreams,
+  fetchIptvChannels,
+  searchCinema,
+} from "@/services/bhavinMediaHub";
 import type { AlbumID3, ArtistID3, Child } from "@/services/openSubsonic/types";
 import useAudioMuse from "@/stores/audioMuse";
 import useRecentSearches from "@/stores/recentSearches";
@@ -50,12 +69,24 @@ export default function SearchResultsScreen() {
   const lyricsEnabled = useAudioMuse((store) => store.lyricsEnabled);
   const canSearchByRecording = useCanSearchByRecording();
 
-  // AudioMuse-AI's semantic indexes are opt-in per deployment, so each extra tab
-  // only appears when the connected instance actually answers to it. With none
-  // available the screen renders exactly as it did before the integration.
+  // MyTVOnline+ Universal Global Search across Music + Live TV/EPG + 4K Cinema
+  const [tvResults, setTvResults] = useState<BhavinIptvChannel[]>([]);
+  const [cinemaResults, setCinemaResults] = useState<BhavinCinemaCard[]>([]);
+  const [globalLoading, setGlobalLoading] = useState(false);
+  const [globalPlayer, setGlobalPlayer] = useState<{
+    visible: boolean;
+    title: string;
+    subtitle?: string;
+    isLive: boolean;
+    imdbId?: string;
+    sources: BhavinPlayableSource[];
+  }>({ visible: false, title: "", isLive: true, sources: [] });
+
   const tabs = useMemo<TabBarItem[]>(() => {
     const items: TabBarItem[] = [
-      { key: "library", title: t("app.search.tabs.library") },
+      { key: "library", title: "Music" },
+      { key: "livetv", title: "Live TV & EPG" },
+      { key: "cinema", title: "4K Cinema" },
     ];
     if (audioMuseConnected && clapEnabled) {
       items.push({ key: "sound", title: t("app.search.tabs.sound") });
@@ -69,6 +100,38 @@ export default function SearchResultsScreen() {
   // a feature off), so never leave the index pointing past the end.
   const safeTabIndex = Math.min(activeTabIndex, tabs.length - 1);
   const activeTab = tabs[safeTabIndex]?.key ?? "library";
+
+  useEffect(() => {
+    const q = (query ?? "").trim();
+    if (!q || (activeTab !== "livetv" && activeTab !== "cinema")) return;
+    let cancelled = false;
+    setGlobalLoading(true);
+    if (activeTab === "livetv") {
+      void fetchIptvChannels({ q })
+        .then((res) => {
+          if (!cancelled) setTvResults(res?.channels ?? []);
+        })
+        .finally(() => {
+          if (!cancelled) setGlobalLoading(false);
+        });
+    } else {
+      void searchCinema(q)
+        .then((res) => {
+          if (!cancelled) {
+            setCinemaResults([
+              ...(res?.movies ?? []),
+              ...(res?.series ?? []),
+            ]);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setGlobalLoading(false);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [query, activeTab]);
 
   const { data, isLoading, error } = useSearch3(
     query,
@@ -208,11 +271,192 @@ export default function SearchResultsScreen() {
           className="mb-4 bg-transparent"
         />
       )}
-      {activeTab !== "library" ? (
+      {activeTab === "sound" || activeTab === "lyrics" ? (
         <AudioMuseSearchResults
           query={query}
           mode={activeTab as "sound" | "lyrics"}
         />
+      ) : activeTab === "livetv" ? (
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: screenBottomPadding,
+            gap: 10,
+          }}
+        >
+          {globalLoading ? (
+            <View style={{ paddingVertical: 40, alignItems: "center" }}>
+              <ActivityIndicator size="large" color="#10b981" />
+            </View>
+          ) : tvResults.length === 0 ? (
+            <EmptyDisplay />
+          ) : (
+            tvResults.slice(0, 60).map((ch) => (
+              <Pressable
+                key={ch.id}
+                onPress={() =>
+                  setGlobalPlayer({
+                    visible: true,
+                    title: ch.name,
+                    subtitle: ch.now?.title ? `Now: ${ch.now.title}` : ch.group,
+                    isLive: true,
+                    sources: ch.streams.map((s) => ({
+                      url: s.url,
+                      label: s.label,
+                      subtitle: ch.group,
+                      quality: s.quality,
+                    })),
+                  })
+                }
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  backgroundColor: "#161922",
+                  borderRadius: 12,
+                  padding: 12,
+                  borderWidth: 1,
+                  borderColor: "#232836",
+                }}
+              >
+                {ch.logo ? (
+                  <Image
+                    source={{ uri: ch.logo }}
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 8,
+                      backgroundColor: "#0e1015",
+                    }}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <View
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 8,
+                      backgroundColor: "#1f2534",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Tv size={18} color="#10b981" />
+                  </View>
+                )}
+                <View style={{ flex: 1, gap: 2 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}
+                  >
+                    {ch.name}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#10b981", fontSize: 11.5 }}
+                  >
+                    {ch.now?.title ? `Live: ${ch.now.title}` : ch.group}
+                  </RNText>
+                </View>
+                <Play size={16} color="#10b981" fill="#10b981" />
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
+      ) : activeTab === "cinema" ? (
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: screenBottomPadding,
+            gap: 10,
+          }}
+        >
+          {globalLoading ? (
+            <View style={{ paddingVertical: 40, alignItems: "center" }}>
+              <ActivityIndicator size="large" color="#10b981" />
+            </View>
+          ) : cinemaResults.length === 0 ? (
+            <EmptyDisplay />
+          ) : (
+            cinemaResults.slice(0, 40).map((card) => (
+              <Pressable
+                key={`${card.type}-${card.id}`}
+                onPress={async () => {
+                  const targetId =
+                    card.type === "series"
+                      ? `${card.imdbId || card.id}:1:1`
+                      : card.imdbId || card.id;
+                  const streams = await fetchCinemaStreams(card.type, targetId);
+                  if (streams.length > 0) {
+                    setGlobalPlayer({
+                      visible: true,
+                      title: card.name,
+                      subtitle: card.year,
+                      isLive: false,
+                      imdbId: card.imdbId || card.id,
+                      sources: streams.map((s) => ({
+                        url: s.url,
+                        label: [s.resolution, ...s.hdr, ...s.audio, s.size]
+                          .filter(Boolean)
+                          .join(" · "),
+                        subtitle: s.description || s.name,
+                        quality: s.resolution,
+                        headers: s.headers,
+                      })),
+                    });
+                  } else {
+                    router.navigate("/(app)/(tabs)/watch");
+                  }
+                }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  backgroundColor: "#161922",
+                  borderRadius: 12,
+                  padding: 10,
+                  borderWidth: 1,
+                  borderColor: "#232836",
+                }}
+              >
+                {card.poster ? (
+                  <Image
+                    source={{ uri: card.poster }}
+                    style={{ width: 46, height: 68, borderRadius: 8 }}
+                    resizeMode="cover"
+                  />
+                ) : null}
+                <View style={{ flex: 1, gap: 3 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}
+                  >
+                    {card.name}
+                  </RNText>
+                  <RNText style={{ color: "#9ca3af", fontSize: 11 }}>
+                    {card.type.toUpperCase()}
+                    {card.year ? ` · ${card.year}` : ""}
+                    {card.imdbRating ? ` · ★ ${card.imdbRating}` : ""}
+                  </RNText>
+                </View>
+                <View
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 999,
+                    backgroundColor: "#10b981",
+                  }}
+                >
+                  <RNText
+                    style={{ color: "#000", fontSize: 11, fontWeight: "900" }}
+                  >
+                    4K Play
+                  </RNText>
+                </View>
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
       ) : (
         <>
           <ScrollView
@@ -292,6 +536,15 @@ export default function SearchResultsScreen() {
           )}
         </>
       )}
+      <BhavinNativePlayerModal
+        visible={globalPlayer.visible}
+        title={globalPlayer.title}
+        subtitle={globalPlayer.subtitle}
+        isLive={globalPlayer.isLive}
+        imdbId={globalPlayer.imdbId}
+        sources={globalPlayer.sources}
+        onClose={() => setGlobalPlayer((p) => ({ ...p, visible: false }))}
+      />
     </Box>
   );
 }

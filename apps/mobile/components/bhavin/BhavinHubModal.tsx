@@ -16,6 +16,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { isBhavinAdminUser } from "@/config/bhavinEdition";
 import { BHAVIN_MA_ORIGIN } from "@/config/bhavinServers";
 import { BhavinWebView } from "@/modules/bhavin-webview";
 import {
@@ -42,7 +43,7 @@ export default function BhavinHubModal({
 }: BhavinHubModalProps) {
   const insets = useSafeAreaInsets();
   const authUsername = useAuth((s) => s.username);
-  const isAdmin = (authUsername ?? "").trim().toLowerCase() === "bhavin2807";
+  const isAdmin = isBhavinAdminUser(authUsername);
   const [tab, setTab] = useState<"info" | "ir" | "web">(
     initialTab === "ir" && !isAdmin ? "info" : initialTab,
   );

@@ -13,11 +13,25 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: friends
+            artifact_name: Bhavin-Friends-apk
+            apk_filename: Bhavin-Friends.apk
+          - edition: personal
+            artifact_name: Bhavin-Personal-apk
+            apk_filename: Bhavin-Personal.apk
     env:
       EXPO_PUBLIC_DISTRIBUTION: store
       EXPO_PUBLIC_OPENSUBSONIC_API_VERSION: "1.16.1"
       EXPO_PUBLIC_CLIENT_NAME: bhavin
       EXPO_PUBLIC_ENV: production
+      EXPO_PUBLIC_BHAVIN_EDITION: ${{ matrix.edition }}
+      EXPO_PUBLIC_NUVIO_ANON_KEY: ${{ secrets.NUVIO_ANON_KEY }}
+      EXPO_PUBLIC_BHAVIN_AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || '' }}
+      EXPO_PUBLIC_BHAVIN_AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || '' }}
       APP_VARIANT: production
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"
@@ -47,8 +61,6 @@ jobs:
       - name: Install Android SDK Licenses & Platforms
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls -la "$ANDROID_HOME/platforms" || true
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
           "$SDKMANAGER" "platforms;android-37" || true
@@ -73,6 +85,7 @@ jobs:
             -storepass bhavin2807 -keypass bhavin2807 \
             -dname "CN=Bhavin Music, OU=Mobile, O=Bhavin, L=London, S=UK, C=GB"
           python3 - <<'PY'
+          import re
           from pathlib import Path
           p = Path("build.gradle")
           txt = p.read_text(encoding="utf-8")
@@ -89,8 +102,6 @@ jobs:
                   "signingConfigs {" + release_cfg + "\n        debug {",
                   1,
               )
-              # Ensure release buildType uses signingConfigs.release
-              import re
               txt = re.sub(
                   r"(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?signingConfig\s+)signingConfigs\.debug",
                   r"\1signingConfigs.release",
@@ -98,26 +109,25 @@ jobs:
                   count=1,
               )
               p.write_text(txt, encoding="utf-8")
-              print("Configured release signingConfig in build.gradle")
           PY
 
-      - name: Build arm64-v8a Release APK
+      - name: Build arm64-v8a Release APK (${{ matrix.edition }})
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=3
 
-      - name: Package Bhavin.apk
+      - name: Package ${{ matrix.apk_filename }}
         run: |
           mkdir -p dist
           APK=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           echo "Found APK: $APK"
-          cp "$APK" dist/Bhavin.apk
-          ls -lh dist/Bhavin.apk
+          cp "$APK" "dist/${{ matrix.apk_filename }}"
+          ls -lh "dist/${{ matrix.apk_filename }}"
 
-      - name: Upload Bhavin.apk artifact
+      - name: Upload ${{ matrix.artifact_name }}
         uses: actions/upload-artifact@v4
         with:
-          name: Bhavin-apk
-          path: dist/Bhavin.apk
-          retention-days: 14
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.apk_filename }}
+          retention-days: 30

@@ -137,6 +137,28 @@ const withAndroidTv = (config) => {
           a?.$?.["android:name"]?.endsWith(".MainActivity"),
       );
       if (mainActivity) {
+        mainActivity.$ = mainActivity.$ ?? {};
+        // Enable native Android System Picture-in-Picture (PiP) for IPTV & 4K Cinema
+        mainActivity.$["android:supportsPictureInPicture"] = "true";
+        const existingCfg = mainActivity.$["android:configChanges"] ?? "";
+        const requiredCfg = [
+          "keyboard",
+          "keyboardHidden",
+          "orientation",
+          "screenLayout",
+          "screenSize",
+          "smallestScreenSize",
+          "uiMode",
+        ];
+        const cfgSet = new Set(
+          existingCfg
+            .split("|")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+        for (const item of requiredCfg) cfgSet.add(item);
+        mainActivity.$["android:configChanges"] = Array.from(cfgSet).join("|");
+
         const filters = mainActivity["intent-filter"] ?? [];
         const launcherFilter = filters.find((f) =>
           (f.category ?? []).some(
