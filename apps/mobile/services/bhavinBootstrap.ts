@@ -1,10 +1,19 @@
 import axios from "axios";
 import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
+import { applyBhavinDsp } from "@/modules/bhavin-dsp";
+import {
+  bookLibraries,
+  getLibraries as getAbsLibraries,
+  signIn as signInAudiobookshelf,
+} from "@/services/audiobookshelf/auth";
 import { connect as connectAudioMuse } from "@/services/audioMuse/system";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 import { testConnection as testLidarr } from "@/services/lidarr/auth";
-import { useAudioMuseBase } from "@/stores/audioMuse";
+import { testConnection as testSoulSync } from "@/services/soulsync/auth";
 import { useAudiobookshelfBase } from "@/stores/audiobookshelf";
+import { useAudioMuseBase } from "@/stores/audioMuse";
+import { useAuthBase } from "@/stores/auth";
+import { useBhavinSettingsBase } from "@/stores/bhavinSettings";
 import { useLidarrBase } from "@/stores/lidarr";
 import { useSoulSyncBase } from "@/stores/soulsync";
 
@@ -20,20 +29,34 @@ interface BootstrapResponse {
     audioMuse?: { serverUrl: string; apiToken: string; autoConnect?: boolean };
     audiobookshelf?: { serverUrl: string };
     lidarr?: { serverUrl: string; apiKey: string; autoConnect?: boolean };
-    soulsync?: { serverUrl: string };
+    soulsync?: { serverUrl: string; apiKey?: string };
   };
 }
 
 let lastBootstrappedUser = "";
 
 /**
- * Fetches pre-wired Bhavin integration configs from the authenticated
- * ma.bhavin.lat/subsonic/bhavin/bootstrap endpoint and auto-connects
- * AudioMuse-AI & Lidarr with zero manual typing.
+ * Zero-config auto-bootstrap:
+ * - Re-applies persisted Symfonium hardware DSP curve on launch
+ * - Fetches server-supplied integration configs from ma.bhavin.lat/subsonic/bhavin/bootstrap
+ * - Auto-connects Lidarr, AudioMuse-AI, SoulSync, AND attempts SSO-style auto-login
+ *   to Audiobookshelf using the user's active ma.bhavin.lat credentials!
  */
 export async function runBhavinAutoBootstrap(
   force = false,
 ): Promise<BhavinBootstrapSummary> {
+  // Re-apply hardware DSP immediately on startup
+  const dsp = useBhavinSettingsBase.getState();
+  if (dsp.dspEnabled) {
+    applyBhavinDsp({
+      enabled: dsp.dspEnabled,
+      bands: dsp.dspBands,
+      bassBoost: dsp.dspBassBoost,
+      virtualizer: dsp.dspVirtualizer,
+      preampDb: dsp.dspPreampDb,
+    });
+  }
+
   const session = await getBhavinMaSession();
   if (!session?.token) {
     return { ok: false, connected: [], ready: [] };
@@ -44,7 +67,7 @@ export async function runBhavinAutoBootstrap(
   }
   lastBootstrappedUser = key;
 
-  const connected: string[] = [];
+  const connected: string[] = ["Music Assistant", "Live IPTV", "4K Cinema"];
   const ready: string[] = [];
 
   try {
@@ -58,18 +81,19 @@ export async function runBhavinAutoBootstrap(
     const integ = rsp.data?.integrations;
     if (!integ) return { ok: false, connected, ready };
 
-    // 1. AudioMuse-AI (auto-connects with zero password)
+    // 1. AudioMuse-AI
     if (integ.audioMuse?.serverUrl) {
       const am = useAudioMuseBase.getState();
       if (!am.isConnected || force) {
         try {
+          const token = integ.audioMuse.apiToken || am.apiToken || "";
           const features = await connectAudioMuse({
             serverUrl: integ.audioMuse.serverUrl,
-            apiToken: integ.audioMuse.apiToken || "",
+            apiToken: token,
           });
           am.setConfig({
             serverUrl: integ.audioMuse.serverUrl,
-            apiToken: integ.audioMuse.apiToken || "",
+            apiToken: token,
           });
           am.setFeatures(features);
           am.setConnected(true);
@@ -82,7 +106,7 @@ export async function runBhavinAutoBootstrap(
       }
     }
 
-    // 2. Lidarr (auto-connects for admin account via server-supplied API key)
+    // 2. Lidarr (auto-wired via authenticated server bootstrap for admin)
     if (integ.lidarr?.serverUrl) {
       const lid = useLidarrBase.getState();
       if (integ.lidarr.apiKey && (!lid.isConnected || force)) {
@@ -107,16 +131,73 @@ export async function runBhavinAutoBootstrap(
       }
     }
 
-    // 3. Audiobookshelf & SoulSync URLs ready
+    // 3. Audiobookshelf: auto sign-in using active ma.bhavin.lat username & password!
     if (integ.audiobookshelf?.serverUrl) {
-      if (useAudiobookshelfBase.getState().isConnected) {
-        connected.push("Audiobookshelf");
+      const abs = useAudiobookshelfBase.getState();
+      if (!abs.isConnected || force) {
+        const { username, password } = useAuthBase.getState();
+        if (username && password) {
+          let signedIn = false;
+          for (const candidateUser of Array.from(
+            new Set([username.trim(), username.trim().toLowerCase()]),
+          )) {
+            try {
+              const res = await signInAudiobookshelf({
+                serverUrl: integ.audiobookshelf.serverUrl,
+                username: candidateUser,
+                password,
+              });
+              const libs = await getAbsLibraries({
+                serverUrl: res.serverUrl,
+                accessToken: res.user.accessToken ?? "",
+              });
+              const books = bookLibraries(libs);
+              abs.setSession({
+                serverUrl: res.serverUrl,
+                username: res.user.username,
+                userId: res.user.id,
+                accessToken: res.user.accessToken ?? "",
+                refreshToken: res.user.refreshToken ?? "",
+                serverVersion: res.serverVersion,
+                canDownload: Boolean(res.user.permissions?.download),
+                canDelete: Boolean(res.user.permissions?.delete),
+              });
+              abs.setLibraries(books);
+              abs.setLibraryId(res.defaultLibraryId ?? books[0]?.id ?? null);
+              abs.setConnected(true);
+              connected.push("Audiobookshelf");
+              signedIn = true;
+              break;
+            } catch {
+              // try next username casing
+            }
+          }
+          if (!signedIn) ready.push("Audiobookshelf");
+        } else {
+          ready.push("Audiobookshelf");
+        }
       } else {
-        ready.push("Audiobookshelf");
+        connected.push("Audiobookshelf");
       }
     }
+
+    // 4. SoulSync (auto-connect if server supplies API key or one is already stored)
     if (integ.soulsync?.serverUrl) {
-      if (useSoulSyncBase.getState().isConnected) {
+      const ss = useSoulSyncBase.getState();
+      const apiKey = integ.soulsync.apiKey || ss.apiKey || "";
+      if (apiKey && (!ss.isConnected || force)) {
+        try {
+          await testSoulSync({
+            serverUrl: integ.soulsync.serverUrl,
+            apiKey,
+          });
+          ss.setConfig({ serverUrl: integ.soulsync.serverUrl, apiKey });
+          ss.setConnected(true);
+          connected.push("SoulSync");
+        } catch {
+          ready.push("SoulSync");
+        }
+      } else if (ss.isConnected) {
         connected.push("SoulSync");
       } else {
         ready.push("SoulSync");

@@ -60,6 +60,7 @@ class BhavinNativeMediaPlayerView(
   private var currentSubUrl: String? = null
   private var currentSubLang: String = "en"
   private var isLiveMode: Boolean = false
+  private var isLiteMode: Boolean = false
   private var isMuted: Boolean = false
   private var startPositionMs: Long = 0L
   private var lastCommand: String? = null
@@ -224,9 +225,17 @@ class BhavinNativeMediaPlayerView(
       dsFactory.setDefaultRequestProperties(headers)
     }
 
-    val loadControl = if (isLiveMode) {
+    val loadControl = if (isLiteMode) {
+      // Lean low-RAM buffer engineered for 6 simultaneous Multiview streams
+      DefaultLoadControl.Builder()
+        .setBufferDurationsMs(750, 6000, 300, 600)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+    } else if (isLiveMode) {
+      // Ultra-low-latency Live TV with 2-minute live timeshift/rewind back-buffer!
       DefaultLoadControl.Builder()
         .setBufferDurationsMs(1000, 15000, 350, 750)
+        .setBackBuffer(120_000, true)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     } else {
@@ -267,9 +276,17 @@ class BhavinNativeMediaPlayerView(
     val exo = ExoPlayer.Builder(context, renderersFactory)
       .setMediaSourceFactory(mediaSourceFactory)
       .setLoadControl(loadControl)
-      .setAudioAttributes(audioAttrs, !isMuted)
-      .setHandleAudioBecomingNoisy(!isMuted)
+      .setAudioAttributes(audioAttrs, !isMuted && !isLiteMode)
+      .setHandleAudioBecomingNoisy(!isMuted && !isLiteMode)
       .build()
+
+    if (isLiteMode) {
+      // Cap adaptive multiview streams to 540p30 so 6 concurrent players run smoothly
+      exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+        .setMaxVideoSize(960, 540)
+        .setMaxVideoFrameRate(30)
+        .build()
+    }
 
     exo.volume = if (isMuted) 0f else 1f
     exo.addListener(object : Player.Listener {
@@ -447,6 +464,15 @@ class BhavinNativeMediaPlayerView(
     }
   }
 
+  fun setLiteMode(lite: Boolean) {
+    if (lite == isLiteMode) return
+    isLiteMode = lite
+    if (!currentUrl.isNullOrBlank()) {
+      buildOrRebuildPlayer()
+      loadCurrentMedia()
+    }
+  }
+
   fun setMuted(muted: Boolean) {
     isMuted = muted
     player?.volume = if (muted) 0f else 1f
@@ -502,6 +528,14 @@ class BhavinNativeMediaPlayerView(
         "seek" -> {
           val ms = parts.getOrNull(1)?.toLongOrNull() ?: return@post
           exo.seekTo(ms.coerceAtLeast(0L))
+        }
+        "seekBy" -> {
+          val delta = parts.getOrNull(1)?.toLongOrNull() ?: return@post
+          val nextPos = (exo.currentPosition + delta).coerceAtLeast(0L)
+          exo.seekTo(nextPos)
+        }
+        "liveEdge" -> {
+          exo.seekToDefaultPosition()
         }
         "speed" -> {
           val spd = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0.5f, 2.5f) ?: 1.0f
@@ -626,6 +660,10 @@ class BhavinPlayerModule : Module() {
 
       Prop("isLive") { view: BhavinNativeMediaPlayerView, live: Boolean ->
         view.setLive(live)
+      }
+
+      Prop("liteMode") { view: BhavinNativeMediaPlayerView, lite: Boolean ->
+        view.setLiteMode(lite)
       }
 
       Prop("muted") { view: BhavinNativeMediaPlayerView, muted: Boolean ->

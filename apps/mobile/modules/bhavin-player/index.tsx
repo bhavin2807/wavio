@@ -25,6 +25,7 @@ export type BhavinPlayerViewProps = ViewProps & {
   url?: string;
   headersJson?: string;
   isLive?: boolean;
+  liteMode?: boolean;
   muted?: boolean;
   startPositionMs?: number;
   subtitleUrl?: string;

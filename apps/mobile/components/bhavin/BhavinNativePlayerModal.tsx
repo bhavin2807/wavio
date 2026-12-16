@@ -3,6 +3,7 @@ import AudioLines from "lucide-react-native/icons/audio-lines";
 import Captions from "lucide-react-native/icons/captions";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
+import Download from "lucide-react-native/icons/download";
 import Layers from "lucide-react-native/icons/layers";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Pause from "lucide-react-native/icons/pause";
@@ -10,10 +11,12 @@ import Play from "lucide-react-native/icons/play";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
+import Timer from "lucide-react-native/icons/timer";
 import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -48,12 +51,14 @@ interface BhavinNativePlayerModalProps {
   initialSourceIdx?: number;
   startPositionMs?: number;
   externalSubtitles?: BhavinCinemaSubtitle[];
+  recentChannels?: { id: string; name: string }[];
+  onSelectRecentChannel?: (channelId: string) => void;
   onChannelStep?: (delta: -1 | 1) => void;
   onProgressSave?: (positionMs: number, durationMs: number) => void;
   onClose: () => void;
 }
 
-type DrawerMode = "none" | "sources" | "audio" | "subtitles" | "speed";
+type DrawerMode = "none" | "sources" | "audio" | "subtitles" | "speed" | "sleep";
 
 function formatMs(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -74,6 +79,8 @@ export default function BhavinNativePlayerModal({
   initialSourceIdx = 0,
   startPositionMs = 0,
   externalSubtitles = [],
+  recentChannels = [],
+  onSelectRecentChannel,
   onChannelStep,
   onProgressSave,
   onClose,
@@ -81,6 +88,9 @@ export default function BhavinNativePlayerModal({
   const defaultAspect = useBhavinSettings((s) => s.videoAspectMode);
   const autoBackup = useBhavinSettings((s) => s.iptvAutoBackup);
   const showFrameRate = useBhavinSettings((s) => s.iptvShowFrameRate);
+  const timeshiftEnabled = useBhavinSettings((s) => s.iptvTimeshiftEnabled);
+  const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
+  const [sleepMinLeft, setSleepMinLeft] = useState<number>(0);
 
   const [sourceIdx, setSourceIdx] = useState(initialSourceIdx);
   const [aspectMode, setAspectMode] =
@@ -174,8 +184,29 @@ export default function BhavinNativePlayerModal({
     }
     setImmersiveFullscreen(false);
     void ScreenOrientation.unlockAsync().catch(() => {});
+    setSleepEndAt(null);
     onClose();
   }, [isLive, onProgressSave, onClose]);
+
+  // TiviMate / Symfonium Sleep Timer countdown
+  useEffect(() => {
+    if (!visible || !sleepEndAt) {
+      setSleepMinLeft(0);
+      return;
+    }
+    const tick = () => {
+      const rem = sleepEndAt - Date.now();
+      if (rem <= 0) {
+        setSleepEndAt(null);
+        handleClose();
+      } else {
+        setSleepMinLeft(Math.ceil(rem / 60000));
+      }
+    };
+    tick();
+    const id = setInterval(tick, 15000);
+    return () => clearInterval(id);
+  }, [visible, sleepEndAt, handleClose]);
 
   const switchSource = useCallback(
     (nextIdx: number, reason?: string) => {
@@ -600,6 +631,49 @@ export default function BhavinNativePlayerModal({
                 </Pressable>
 
                 <Pressable
+                  onPress={() =>
+                    setDrawer((d) => (d === "sleep" ? "none" : "sleep"))
+                  }
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 9,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    backgroundColor:
+                      sleepMinLeft > 0 ? "#10b981" : "rgba(255,255,255,0.18)",
+                  }}
+                >
+                  <Timer size={13} color={sleepMinLeft > 0 ? "#000" : "#fff"} />
+                  {sleepMinLeft > 0 && (
+                    <Text
+                      style={{ color: "#000", fontSize: 10, fontWeight: "800" }}
+                    >
+                      {sleepMinLeft}m
+                    </Text>
+                  )}
+                </Pressable>
+
+                {!isLive && activeSource?.url && (
+                  <Pressable
+                    onPress={() => {
+                      void Linking.openURL(activeSource.url).catch(() => {});
+                    }}
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      backgroundColor: "rgba(255,255,255,0.18)",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Download size={14} color="#fff" />
+                  </Pressable>
+                )}
+
+                <Pressable
                   onPress={() => sendCmd("reload")}
                   style={{
                     width: 34,
@@ -690,6 +764,43 @@ export default function BhavinNativePlayerModal({
                 </View>
               )}
 
+              {/* TiviMate Quick History Strip for instant last-watched zapping */}
+              {isLive && recentChannels.length > 1 && onSelectRecentChannel && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {recentChannels.slice(0, 8).map((rc) => (
+                    <Pressable
+                      key={rc.id}
+                      onPress={() => onSelectRecentChannel(rc.id)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor:
+                          rc.name === title
+                            ? "#10b981"
+                            : "rgba(255,255,255,0.14)",
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: rc.name === title ? "#000" : "#e5e7eb",
+                          fontSize: 10.5,
+                          fontWeight: "700",
+                          maxWidth: 130,
+                        }}
+                      >
+                        {rc.name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
+
               <View
                 style={{
                   flexDirection: "row",
@@ -697,11 +808,13 @@ export default function BhavinNativePlayerModal({
                   justifyContent: "space-between",
                 }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                  {!isLive && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  {(!isLive || timeshiftEnabled) && (
                     <Pressable
                       onPress={() =>
-                        sendCmd(`seek:${Math.max(0, positionMs - 15000)}`)
+                        isLive
+                          ? sendCmd("seekBy:-10000")
+                          : sendCmd(`seek:${Math.max(0, positionMs - 15000)}`)
                       }
                       style={{
                         flexDirection: "row",
@@ -721,7 +834,7 @@ export default function BhavinNativePlayerModal({
                           fontWeight: "700",
                         }}
                       >
-                        -15s
+                        {isLive ? "-10s" : "-15s"}
                       </Text>
                     </Pressable>
                   )}
@@ -750,10 +863,12 @@ export default function BhavinNativePlayerModal({
                     </Text>
                   </Pressable>
 
-                  {!isLive && (
+                  {(!isLive || timeshiftEnabled) && (
                     <Pressable
                       onPress={() =>
-                        sendCmd(`seek:${Math.min(durationMs, positionMs + 15000)}`)
+                        isLive
+                          ? sendCmd("seekBy:10000")
+                          : sendCmd(`seek:${Math.min(durationMs, positionMs + 15000)}`)
                       }
                       style={{
                         flexDirection: "row",
@@ -773,7 +888,25 @@ export default function BhavinNativePlayerModal({
                           fontWeight: "700",
                         }}
                       >
-                        +15s
+                        {isLive ? "+10s" : "+15s"}
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  {isLive && timeshiftEnabled && (
+                    <Pressable
+                      onPress={() => sendCmd("liveEdge")}
+                      style={{
+                        paddingHorizontal: 9,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        backgroundColor: "rgba(239,68,68,0.85)",
+                      }}
+                    >
+                      <Text
+                        style={{ color: "#fff", fontSize: 10, fontWeight: "900" }}
+                      >
+                        ● LIVE
                       </Text>
                     </Pressable>
                   )}
@@ -894,7 +1027,9 @@ export default function BhavinNativePlayerModal({
                     ? "Switch Audio Track"
                     : drawer === "subtitles"
                       ? "Subtitles"
-                      : "Playback Speed"}
+                      : drawer === "sleep"
+                        ? "Sleep Timer"
+                        : "Playback Speed"}
               </Text>
               <Pressable onPress={() => setDrawer("none")}>
                 <X size={18} color="#9ca3af" />
@@ -1151,6 +1286,36 @@ export default function BhavinNativePlayerModal({
                       }}
                     >
                       {sp}x
+                    </Text>
+                  </Pressable>
+                ))}
+
+              {drawer === "sleep" &&
+                [0, 15, 30, 45, 60, 90].map((mins) => (
+                  <Pressable
+                    key={mins}
+                    onPress={() => {
+                      setSleepEndAt(
+                        mins > 0 ? Date.now() + mins * 60_000 : null,
+                      );
+                      setDrawer("none");
+                    }}
+                    style={{
+                      padding: 11,
+                      borderRadius: 10,
+                      backgroundColor:
+                        (mins === 0 && !sleepEndAt) ||
+                        (mins > 0 && sleepMinLeft === mins)
+                          ? "#12352c"
+                          : "#1b2130",
+                      borderWidth: 1,
+                      borderColor: "#262d3d",
+                    }}
+                  >
+                    <Text
+                      style={{ color: "#fff", fontSize: 13, fontWeight: "700" }}
+                    >
+                      {mins === 0 ? "Off" : `Stop in ${mins} minutes`}
                     </Text>
                   </Pressable>
                 ))}

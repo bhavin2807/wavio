@@ -1,5 +1,6 @@
 import Bookmark from "lucide-react-native/icons/bookmark";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
+import EyeOff from "lucide-react-native/icons/eye-off";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Play from "lucide-react-native/icons/play";
@@ -12,7 +13,7 @@ import Tv from "lucide-react-native/icons/tv";
 import Volume2 from "lucide-react-native/icons/volume-2";
 import VolumeX from "lucide-react-native/icons/volume-x";
 import X from "lucide-react-native/icons/x";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -49,9 +50,52 @@ import {
   parseCustomIptvM3u,
   searchCinema,
 } from "@/services/bhavinMediaHub";
-import useBhavinSettings from "@/stores/bhavinSettings";
+import useBhavinSettings, {
+  type BhavinMultiviewLayout,
+  type BhavinNuvioProfileId,
+} from "@/stores/bhavinSettings";
 
 type WatchMode = "livetv" | "cinema" | "sports" | "multiview";
+
+const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
+
+const MULTIVIEW_LAYOUTS: {
+  id: BhavinMultiviewLayout;
+  label: string;
+  count: number;
+}[] = [
+  { id: "2", label: "2×", count: 2 },
+  { id: "4", label: "4× (2×2)", count: 4 },
+  { id: "6", label: "6× Grid", count: 6 },
+  { id: "1+5", label: "1+5 Focus", count: 6 },
+];
+
+const NUVIO_PROFILES: {
+  id: BhavinNuvioProfileId;
+  label: string;
+  priorityKeywords: string[];
+}[] = [
+  {
+    id: "p1_india",
+    label: "Indian Cinema",
+    priorityKeywords: ["bollywood", "latest", "indian", "gujarati", "south"],
+  },
+  {
+    id: "p2_hindi",
+    label: "Desi Hindi",
+    priorityKeywords: ["hindi", "bollywood", "south", "indian web"],
+  },
+  {
+    id: "p3_gujarati",
+    label: "Gujarati",
+    priorityKeywords: ["gujarati", "bollywood", "indian"],
+  },
+  {
+    id: "p4_sports",
+    label: "Global & Sports",
+    priorityKeywords: ["global", "hollywood", "latest"],
+  },
+];
 
 function formatClockTime(unixSec: number): string {
   try {
@@ -72,22 +116,43 @@ export default function BhavinWatchTabScreen() {
   // Settings & persisted watch data
   const iptvFavoriteIds = useBhavinSettings((s) => s.iptvFavoriteIds);
   const iptvRecentIds = useBhavinSettings((s) => s.iptvRecentIds);
+  const iptvHiddenChannelNames = useBhavinSettings(
+    (s) => s.iptvHiddenChannelNames,
+  );
+  const iptvLockAdult = useBhavinSettings((s) => s.iptvLockAdult);
+  const iptvMergeAcePlaylist = useBhavinSettings((s) => s.iptvMergeAcePlaylist);
   const toggleIptvFavorite = useBhavinSettings((s) => s.toggleIptvFavorite);
   const recordIptvRecent = useBhavinSettings((s) => s.recordIptvRecent);
+  const toggleHideIptvChannel = useBhavinSettings(
+    (s) => s.toggleHideIptvChannel,
+  );
   const iptvShowEpg = useBhavinSettings((s) => s.iptvShowEpg);
   const iptvCustomM3uUrl = useBhavinSettings((s) => s.iptvCustomM3uUrl);
+  const multiviewLayout = useBhavinSettings((s) => s.multiviewLayout);
+  const setMultiviewLayout = useBhavinSettings((s) => s.setMultiviewLayout);
+  const multiviewSavedIds = useBhavinSettings(
+    (s) => s.multiviewSavedChannelIds,
+  );
+  const setMultiviewSavedIds = useBhavinSettings(
+    (s) => s.setMultiviewSavedChannelIds,
+  );
+  const nuvioProfile = useBhavinSettings((s) => s.nuvioProfile);
+  const setNuvioProfile = useBhavinSettings((s) => s.setNuvioProfile);
   const cinemaExtraAddons = useBhavinSettings((s) => s.cinemaExtraAddons);
   const continueWatching = useBhavinSettings((s) => s.continueWatching);
   const saveContinueWatching = useBhavinSettings((s) => s.saveContinueWatching);
   const watchlist = useBhavinSettings((s) => s.watchlist);
   const toggleWatchlist = useBhavinSettings((s) => s.toggleWatchlist);
 
-  // IPTV State
+  // IPTV State + TiviMate Split Mini-Preview Player
   const [iptvLoading, setIptvLoading] = useState(false);
   const [channels, setChannels] = useState<BhavinIptvChannel[]>([]);
   const [groups, setGroups] = useState<BhavinIptvGroup[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<string>("ALL");
   const [iptvQuery, setIptvQuery] = useState("");
+  const [previewChannel, setPreviewChannel] =
+    useState<BhavinIptvChannel | null>(null);
+  const [previewStreamIdx, setPreviewStreamIdx] = useState(0);
   const [epgModalChannel, setEpgModalChannel] =
     useState<BhavinIptvChannel | null>(null);
   const [epgTimeline, setEpgTimeline] = useState<BhavinEpgProgramme[]>([]);
@@ -96,14 +161,22 @@ export default function BhavinWatchTabScreen() {
   // Sports State
   const [sportsChannels, setSportsChannels] = useState<BhavinIptvChannel[]>([]);
 
-  // Multiview State (2 live screens simultaneously + per-slot auto-backup failover!)
-  const [multiSlot1, setMultiSlot1] = useState<BhavinIptvChannel | null>(null);
-  const [multiSlot2, setMultiSlot2] = useState<BhavinIptvChannel | null>(null);
-  const [multiStreamIdx1, setMultiStreamIdx1] = useState(0);
-  const [multiStreamIdx2, setMultiStreamIdx2] = useState(0);
-  const [multiAudioSlot, setMultiAudioSlot] = useState<1 | 2>(1);
-  const [multiPickerSlot, setMultiPickerSlot] = useState<1 | 2 | null>(null);
+  // 6-Screen Simultaneous Multiview State!
+  const [multiSlots, setMultiSlots] = useState<(BhavinIptvChannel | null)[]>([
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ]);
+  const [multiStreamIdxs, setMultiStreamIdxs] = useState<number[]>([
+    0, 0, 0, 0, 0, 0,
+  ]);
+  const [multiAudioSlot, setMultiAudioSlot] = useState<number>(0);
+  const [multiPickerSlot, setMultiPickerSlot] = useState<number | null>(null);
   const [multiPickerQuery, setMultiPickerQuery] = useState("");
+  const seededMultiRef = useRef(false);
 
   // Cinema State
   const [cinemaLoading, setCinemaLoading] = useState(false);
@@ -161,7 +234,14 @@ export default function BhavinWatchTabScreen() {
     externalSubtitles: [],
   });
 
-  // Load IPTV channels & Sports
+  const persistMultiLineup = useCallback(
+    (nextSlots: (BhavinIptvChannel | null)[]) => {
+      setMultiviewSavedIds(nextSlots.map((c) => c?.id ?? ""));
+    },
+    [setMultiviewSavedIds],
+  );
+
+  // Load ALL 3 User IPTV Sources (VPS1 play.m3u + backups.m3u + ace.bhavin.lat/play.m3u + optional custom M3U)
   const loadIptv = useCallback(async () => {
     setIptvLoading(true);
     try {
@@ -170,6 +250,27 @@ export default function BhavinWatchTabScreen() {
         fetchIptvChannels({ sports: true }),
       ]);
       let merged = allRsp?.channels ?? [];
+      const seenUrls = new Set(
+        merged.flatMap((c) => c.streams.map((s) => s.url)),
+      );
+
+      // Merge 3rd playlist from user's Nuvio backup: https://ace.bhavin.lat/play.m3u
+      if (iptvMergeAcePlaylist) {
+        try {
+          const aceExtra = await parseCustomIptvM3u(ACE_PLAY2_URL);
+          const uniqueAce = aceExtra
+            .filter((c) => c.streams[0]?.url && !seenUrls.has(c.streams[0].url))
+            .map((c, idx) => ({
+              ...c,
+              id: `ace2_${idx}_${c.id}`,
+              group: c.group.replace(/^Custom · /, "") || "ACE PLAY2",
+            }));
+          merged = [...merged, ...uniqueAce];
+        } catch {
+          // ignore if ace.bhavin.lat unreachable
+        }
+      }
+
       if (iptvCustomM3uUrl.trim()) {
         try {
           const custom = await parseCustomIptvM3u(iptvCustomM3uUrl.trim());
@@ -178,18 +279,31 @@ export default function BhavinWatchTabScreen() {
           // ignore custom M3U error
         }
       }
+
       setChannels(merged);
       setGroups(allRsp?.groups ?? []);
       const sp = sportsRsp?.channels ?? [];
       setSportsChannels(sp);
-      if (!multiSlot1 && sp[0]) setMultiSlot1(sp[0]);
-      if (!multiSlot2 && sp[1]) setMultiSlot2(sp[1]);
+
+      // Seed 6 simultaneous Multiview slots from saved lineup or top Sports/Indian channels!
+      if (!seededMultiRef.current && merged.length > 0) {
+        seededMultiRef.current = true;
+        const byId = new Map(merged.map((c) => [c.id, c]));
+        const restored = multiviewSavedIds
+          .slice(0, 6)
+          .map((id) => (id ? (byId.get(id) ?? null) : null));
+        const pool = sp.length >= 6 ? sp : [...sp, ...merged];
+        const initialSix: (BhavinIptvChannel | null)[] = [];
+        for (let i = 0; i < 6; i += 1) {
+          initialSix.push(restored[i] ?? pool[i] ?? null);
+        }
+        setMultiSlots(initialSix);
+      }
     } finally {
       setIptvLoading(false);
     }
-  }, [iptvCustomM3uUrl, multiSlot1, multiSlot2]);
+  }, [iptvMergeAcePlaylist, iptvCustomM3uUrl, multiviewSavedIds]);
 
-  // Load Cinema Home Catalogs
   const loadCinema = useCallback(async () => {
     setCinemaLoading(true);
     try {
@@ -205,32 +319,68 @@ export default function BhavinWatchTabScreen() {
     void loadCinema();
   }, [loadIptv, loadCinema]);
 
-  // Filtered IPTV list
+  // Filtered IPTV list (honors Nuvio hidden_channels & lock_adult_content!)
+  const visibleChannels = useMemo(() => {
+    const hiddenSet = new Set(
+      iptvHiddenChannelNames.map((n) => n.toLowerCase()),
+    );
+    return channels.filter((c) => {
+      if (hiddenSet.has(c.name.toLowerCase())) return false;
+      if (
+        iptvLockAdult &&
+        /\b(adult|xxx|18\+|porn|erotic)\b/i.test(`${c.group} ${c.name}`)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [channels, iptvHiddenChannelNames, iptvLockAdult]);
+
   const filteredChannels = useMemo(() => {
     const q = iptvQuery.trim().toLowerCase();
-    let list = channels;
+    let list = visibleChannels;
     if (selectedGroup === "FAVORITES") {
-      list = channels.filter((c) => iptvFavoriteIds.includes(c.id));
+      list = visibleChannels.filter(
+        (c) =>
+          iptvFavoriteIds.includes(c.id) ||
+          (iptvFavoriteIds.length === 0 &&
+            /sony|set\.hd|colors|star plus|zee/i.test(`${c.tvgId} ${c.name}`)),
+      );
     } else if (selectedGroup === "RECENT") {
-      const byId = new Map(channels.map((c) => [c.id, c]));
+      const byId = new Map(visibleChannels.map((c) => [c.id, c]));
       list = iptvRecentIds
         .map((id) => byId.get(id))
         .filter((c): c is BhavinIptvChannel => Boolean(c));
     } else if (selectedGroup !== "ALL") {
-      list = channels.filter((c) => c.group === selectedGroup);
+      list = visibleChannels.filter((c) => c.group === selectedGroup);
     }
-    if (!q) return list.slice(0, 150);
+    if (!q) return list.slice(0, 180);
     return list
       .filter((c) => {
         const hay =
           `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`.toLowerCase();
         return hay.includes(q);
       })
-      .slice(0, 150);
-  }, [channels, selectedGroup, iptvQuery, iptvFavoriteIds, iptvRecentIds]);
+      .slice(0, 180);
+  }, [
+    visibleChannels,
+    selectedGroup,
+    iptvQuery,
+    iptvFavoriteIds,
+    iptvRecentIds,
+  ]);
+
+  const recentChannelItems = useMemo(() => {
+    const byId = new Map(visibleChannels.map((c) => [c.id, c]));
+    return iptvRecentIds
+      .map((id) => byId.get(id))
+      .filter((c): c is BhavinIptvChannel => Boolean(c))
+      .map((c) => ({ id: c.id, name: c.name }));
+  }, [visibleChannels, iptvRecentIds]);
 
   const openChannelPlayer = useCallback(
     (ch: BhavinIptvChannel) => {
+      setPreviewChannel(null);
       recordIptvRecent(ch.id);
       const sources: BhavinPlayableSource[] = ch.streams.map((s) => ({
         url: s.url,
@@ -260,7 +410,7 @@ export default function BhavinWatchTabScreen() {
           ? sportsChannels
           : filteredChannels.length > 0
             ? filteredChannels
-            : channels;
+            : visibleChannels;
       if (!activeList.length) return;
       const curIdx = activeList.findIndex(
         (c) => c.id === playerState.activeChannelId,
@@ -276,36 +426,65 @@ export default function BhavinWatchTabScreen() {
       mode,
       sportsChannels,
       filteredChannels,
-      channels,
+      visibleChannels,
       playerState.activeChannelId,
       openChannelPlayer,
     ],
   );
 
-  // Multiview auto-failover: tries next backup stream first, then switches to next channel on 401/error!
+  // Independent 6-screen Multiview Auto-Backup + Next-Channel Failover (on HTTP 401 or ANY error!)
   const handleMultiviewError = useCallback(
-    (slot: 1 | 2) => {
-      const ch = slot === 1 ? multiSlot1 : multiSlot2;
-      const curStreamIdx = slot === 1 ? multiStreamIdx1 : multiStreamIdx2;
+    (slotIdx: number) => {
+      const ch = multiSlots[slotIdx];
+      const curStreamIdx = multiStreamIdxs[slotIdx] ?? 0;
       if (ch && curStreamIdx + 1 < ch.streams.length) {
-        if (slot === 1) setMultiStreamIdx1(curStreamIdx + 1);
-        else setMultiStreamIdx2(curStreamIdx + 1);
+        setMultiStreamIdxs((prev) => {
+          const next = [...prev];
+          next[slotIdx] = curStreamIdx + 1;
+          return next;
+        });
         return;
       }
-      const pool = sportsChannels.length > 1 ? sportsChannels : channels;
+      const pool = sportsChannels.length >= 6 ? sportsChannels : visibleChannels;
       if (!pool.length) return;
-      const idx = ch ? pool.findIndex((c) => c.id === ch.id) : -1;
+      const idx = ch ? pool.findIndex((c) => c.id === ch.id) : slotIdx;
       const nextCh = pool[(idx + 1 + pool.length) % pool.length];
       if (!nextCh) return;
-      if (slot === 1) {
-        setMultiSlot1(nextCh);
-        setMultiStreamIdx1(0);
-      } else {
-        setMultiSlot2(nextCh);
-        setMultiStreamIdx2(0);
-      }
+      setMultiSlots((prev) => {
+        const next = [...prev];
+        next[slotIdx] = nextCh;
+        return next;
+      });
+      setMultiStreamIdxs((prev) => {
+        const next = [...prev];
+        next[slotIdx] = 0;
+        return next;
+      });
     },
-    [multiSlot1, multiSlot2, multiStreamIdx1, multiStreamIdx2, sportsChannels, channels],
+    [multiSlots, multiStreamIdxs, sportsChannels, visibleChannels],
+  );
+
+  const fillSixMultiview = useCallback(
+    (kind: "sports" | "indian") => {
+      const pool =
+        kind === "sports"
+          ? sportsChannels.length >= 6
+            ? sportsChannels
+            : [...sportsChannels, ...visibleChannels]
+          : visibleChannels.filter((c) =>
+              /indian|hindi|gujarati/i.test(c.group),
+            );
+      const src = pool.length >= 6 ? pool : visibleChannels;
+      const next: (BhavinIptvChannel | null)[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        next.push(src[i] ?? null);
+      }
+      setMultiSlots(next);
+      setMultiStreamIdxs([0, 0, 0, 0, 0, 0]);
+      setMultiAudioSlot(0);
+      persistMultiLineup(next);
+    },
+    [sportsChannels, visibleChannels, persistMultiLineup],
   );
 
   const openEpgGuide = useCallback(async (ch: BhavinIptvChannel) => {
@@ -320,7 +499,20 @@ export default function BhavinWatchTabScreen() {
     }
   }, []);
 
-  // Cinema Search
+  // Cinema Search & Profile-Aware Row Ordering
+  const orderedCinemaRows = useMemo(() => {
+    const prof = NUVIO_PROFILES.find((p) => p.id === nuvioProfile);
+    if (!prof || cinemaRows.length === 0) return cinemaRows;
+    return [...cinemaRows].sort((a, b) => {
+      const score = (title: string) => {
+        const lower = title.toLowerCase();
+        const idx = prof.priorityKeywords.findIndex((kw) => lower.includes(kw));
+        return idx < 0 ? 99 : idx;
+      };
+      return score(a.title) - score(b.title);
+    });
+  }, [cinemaRows, nuvioProfile]);
+
   const runCinemaSearch = useCallback(async () => {
     const q = cinemaQuery.trim();
     if (!q) {
@@ -336,7 +528,6 @@ export default function BhavinWatchTabScreen() {
     }
   }, [cinemaQuery]);
 
-  // Cinema Detail + Stream Loader
   const loadStreamsForTarget = useCallback(
     async (mtype: "movie" | "series", targetId: string) => {
       setStreamsLoading(true);
@@ -468,7 +659,145 @@ export default function BhavinWatchTabScreen() {
     [continueWatching],
   );
 
+  const activeMultiCount =
+    MULTIVIEW_LAYOUTS.find((l) => l.id === multiviewLayout)?.count ?? 6;
   const bottomPad = insets.bottom + TAB_BAR_CONTENT_HEIGHT + 96;
+
+  // Render a single Multiview pane (reused across 2x, 4x, 6x Grid & 1+5 Focus!)
+  const renderMultiviewPane = (slotIdx: number, compact = false) => {
+    const ch = multiSlots[slotIdx];
+    const sIdx = multiStreamIdxs[slotIdx] ?? 0;
+    const streamUrl = ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url;
+    const audioOn = multiAudioSlot === slotIdx;
+
+    return (
+      <Pressable
+        key={`mv-${slotIdx}`}
+        onPress={() => setMultiAudioSlot(slotIdx)}
+        style={{
+          flex: 1,
+          backgroundColor: "#000",
+          borderRadius: 10,
+          overflow: "hidden",
+          borderWidth: audioOn ? 2 : 1,
+          borderColor: audioOn ? "#10b981" : "#262d3d",
+        }}
+      >
+        {streamUrl ? (
+          <BhavinPlayerView
+            style={{ flex: 1, width: "100%", height: "100%" }}
+            url={streamUrl}
+            isLive
+            liteMode={activeMultiCount >= 3}
+            muted={!audioOn}
+            aspectMode="stretch"
+            pinchZoomEnabled={false}
+            cutoutFullscreen={false}
+            onPlayerEvent={(ev) => {
+              try {
+                const m = JSON.parse(ev.nativeEvent.data) as { type?: string };
+                if (m.type === "error") handleMultiviewError(slotIdx);
+              } catch {
+                // ignore
+              }
+            }}
+          />
+        ) : (
+          <View
+            style={{
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 6,
+            }}
+          >
+            <Text style={{ color: "#9ca3af", fontSize: 11, textAlign: "center" }}>
+              Screen {slotIdx + 1} · Tap Pick
+            </Text>
+          </View>
+        )}
+
+        {/* Compact Overlay Controls */}
+        <View
+          style={{
+            position: "absolute",
+            left: 4,
+            right: 4,
+            bottom: 4,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            backgroundColor: "rgba(0,0,0,0.74)",
+            borderRadius: 8,
+            paddingHorizontal: 6,
+            paddingVertical: 4,
+            gap: 4,
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            style={{
+              color: "#fff",
+              fontSize: compact ? 9.5 : 11,
+              fontWeight: "800",
+              flex: 1,
+            }}
+          >
+            {slotIdx + 1}. {ch?.name ?? "Empty"}
+          </Text>
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              setMultiAudioSlot(slotIdx);
+            }}
+            style={{
+              padding: 4,
+              borderRadius: 999,
+              backgroundColor: audioOn ? "#10b981" : "#374151",
+            }}
+          >
+            {audioOn ? (
+              <Volume2 size={11} color="#000" />
+            ) : (
+              <VolumeX size={11} color="#fff" />
+            )}
+          </Pressable>
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              setMultiPickerQuery("");
+              setMultiPickerSlot(slotIdx);
+            }}
+            style={{
+              paddingHorizontal: 6,
+              paddingVertical: 3,
+              borderRadius: 6,
+              backgroundColor: "#1f2937",
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 9.5, fontWeight: "700" }}>
+              Pick
+            </Text>
+          </Pressable>
+          {ch && (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                openChannelPlayer(ch);
+              }}
+              style={{
+                padding: 4,
+                borderRadius: 6,
+                backgroundColor: "#1f2937",
+              }}
+            >
+              <Maximize2 size={11} color="#fff" />
+            </Pressable>
+          )}
+        </View>
+      </Pressable>
+    );
+  };
 
   return (
     <View
@@ -482,9 +811,9 @@ export default function BhavinWatchTabScreen() {
       <View
         style={{
           paddingHorizontal: 16,
-          paddingTop: 12,
-          paddingBottom: 10,
-          gap: 10,
+          paddingTop: 10,
+          paddingBottom: 8,
+          gap: 8,
         }}
       >
         <View
@@ -495,14 +824,14 @@ export default function BhavinWatchTabScreen() {
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Tv size={22} color="#10b981" />
+            <Tv size={21} color="#10b981" />
             <View>
-              <Text style={{ color: "#fff", fontSize: 20, fontWeight: "800" }}>
-                Nuvio + IPTV
+              <Text style={{ color: "#fff", fontSize: 19, fontWeight: "800" }}>
+                Nuvio + TiviMate
               </Text>
               <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                {channels.length} Live Channels · 4K RD Cinema · Live EPG &
-                Auto-Backup
+                {visibleChannels.length} Live Channels · 6× Multiview · 4K RD
+                Cinema
               </Text>
             </View>
           </View>
@@ -541,20 +870,23 @@ export default function BhavinWatchTabScreen() {
               { id: "livetv", label: "Live TV", Icon: Tv },
               { id: "cinema", label: "Cinema", Icon: Sparkles },
               { id: "sports", label: "Sports", Icon: RadioIcon },
-              { id: "multiview", label: "Multiview", Icon: LayoutGrid },
+              { id: "multiview", label: "6× Multi", Icon: LayoutGrid },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = mode === id;
             return (
               <Pressable
                 key={id}
-                onPress={() => setMode(id)}
+                onPress={() => {
+                  setPreviewChannel(null);
+                  setMode(id);
+                }}
                 style={{
                   flex: 1,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
-                  gap: 5,
+                  gap: 4,
                   paddingVertical: 8,
                   borderRadius: 9,
                   backgroundColor: active ? "#10b981" : "transparent",
@@ -565,7 +897,7 @@ export default function BhavinWatchTabScreen() {
                   numberOfLines={1}
                   style={{
                     color: active ? "#000" : "#e5e7eb",
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: "800",
                   }}
                 >
@@ -577,10 +909,115 @@ export default function BhavinWatchTabScreen() {
         </View>
       </View>
 
-      {/* ==================== MODE 1: LIVE TV (478 CHANNELS + EPG + 2,289 BACKUPS) ==================== */}
+      {/* ==================== MODE 1: TIVIMATE LIVE TV + MINI-PREVIEW + EPG ==================== */}
       {mode === "livetv" && (
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: 16, paddingBottom: 10, gap: 8 }}>
+          {/* TiviMate-Style Live Mini-Preview Window while browsing guide */}
+          {previewChannel && (
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginBottom: 8,
+                height: 176,
+                borderRadius: 14,
+                overflow: "hidden",
+                backgroundColor: "#000",
+                borderWidth: 1.5,
+                borderColor: "#10b981",
+              }}
+            >
+              <BhavinPlayerView
+                style={{ flex: 1, width: "100%", height: "100%" }}
+                url={
+                  previewChannel.streams[previewStreamIdx]?.url ??
+                  previewChannel.streams[0]?.url
+                }
+                isLive
+                aspectMode="stretch"
+                pinchZoomEnabled={false}
+                cutoutFullscreen={false}
+                onPlayerEvent={(ev) => {
+                  try {
+                    const m = JSON.parse(ev.nativeEvent.data) as {
+                      type?: string;
+                    };
+                    if (m.type === "error") {
+                      if (
+                        previewStreamIdx + 1 <
+                        previewChannel.streams.length
+                      ) {
+                        setPreviewStreamIdx((i) => i + 1);
+                      }
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }}
+              />
+              <View
+                style={{
+                  position: "absolute",
+                  left: 8,
+                  right: 8,
+                  bottom: 8,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  backgroundColor: "rgba(0,0,0,0.74)",
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "800" }}
+                  >
+                    {previewChannel.name}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: "#10b981", fontSize: 10.5 }}
+                  >
+                    {previewChannel.now?.title ?? previewChannel.group}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => openChannelPlayer(previewChannel)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: "#10b981",
+                  }}
+                >
+                  <Maximize2 size={12} color="#000" />
+                  <Text
+                    style={{ color: "#000", fontSize: 11, fontWeight: "800" }}
+                  >
+                    Full
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setPreviewChannel(null)}
+                  style={{
+                    padding: 5,
+                    borderRadius: 999,
+                    backgroundColor: "#374151",
+                  }}
+                >
+                  <X size={13} color="#fff" />
+                </Pressable>
+              </View>
+            </View>
+          )}
+
+          <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
             <View
               style={{
                 flexDirection: "row",
@@ -596,7 +1033,7 @@ export default function BhavinWatchTabScreen() {
               <TextInput
                 value={iptvQuery}
                 onChangeText={setIptvQuery}
-                placeholder="Search channels, Hindi, Gujarati, Sky Sports, shows..."
+                placeholder="Search 576+ channels, Hindi, Gujarati, Sky Sports, shows..."
                 placeholderTextColor="#6b7280"
                 style={{
                   flex: 1,
@@ -619,8 +1056,11 @@ export default function BhavinWatchTabScreen() {
               contentContainerStyle={{ gap: 7 }}
             >
               {[
-                { id: "ALL", label: `All (${channels.length})` },
-                { id: "FAVORITES", label: `★ Favs (${iptvFavoriteIds.length})` },
+                { id: "ALL", label: `All (${visibleChannels.length})` },
+                {
+                  id: "FAVORITES",
+                  label: `★ Favs`,
+                },
                 { id: "RECENT", label: `Recent (${iptvRecentIds.length})` },
                 ...groups.map((g) => ({
                   id: g.name,
@@ -666,22 +1106,27 @@ export default function BhavinWatchTabScreen() {
               <View style={{ paddingVertical: 40, alignItems: "center" }}>
                 <ActivityIndicator size="large" color="#10b981" />
                 <Text style={{ color: "#9ca3af", marginTop: 10, fontSize: 13 }}>
-                  Loading 478 Live Channels + EPG + Auto-Backups...
+                  Loading Live Channels + EPG + 2,289 Auto-Backups...
                 </Text>
               </View>
             ) : (
               filteredChannels.map((ch) => {
                 const isFav = iptvFavoriteIds.includes(ch.id);
+                const isPreviewing = previewChannel?.id === ch.id;
                 return (
                   <Pressable
                     key={ch.id}
                     onPress={() => openChannelPlayer(ch)}
+                    onLongPress={() => {
+                      setPreviewStreamIdx(0);
+                      setPreviewChannel(ch);
+                    }}
                     style={{
-                      backgroundColor: "#161922",
+                      backgroundColor: isPreviewing ? "#122923" : "#161922",
                       borderRadius: 14,
                       padding: 12,
                       borderWidth: 1,
-                      borderColor: "#232836",
+                      borderColor: isPreviewing ? "#10b981" : "#232836",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 11,
@@ -691,8 +1136,8 @@ export default function BhavinWatchTabScreen() {
                       <Image
                         source={{ uri: ch.logo }}
                         style={{
-                          width: 46,
-                          height: 46,
+                          width: 44,
+                          height: 44,
                           borderRadius: 10,
                           backgroundColor: "#0e1015",
                         }}
@@ -701,15 +1146,15 @@ export default function BhavinWatchTabScreen() {
                     ) : (
                       <View
                         style={{
-                          width: 46,
-                          height: 46,
+                          width: 44,
+                          height: 44,
                           borderRadius: 10,
                           backgroundColor: "#1f2534",
                           alignItems: "center",
                           justifyContent: "center",
                         }}
                       >
-                        <Tv size={20} color="#10b981" />
+                        <Tv size={19} color="#10b981" />
                       </View>
                     )}
 
@@ -815,7 +1260,7 @@ export default function BhavinWatchTabScreen() {
                           numberOfLines={1}
                           style={{ color: "#9ca3af", fontSize: 11 }}
                         >
-                          {ch.group}
+                          {ch.group} · Hold for Mini-Preview
                         </Text>
                       )}
                     </View>
@@ -829,7 +1274,7 @@ export default function BhavinWatchTabScreen() {
                         hitSlop={8}
                       >
                         <Star
-                          size={18}
+                          size={17}
                           color={isFav ? "#f59e0b" : "#6b7280"}
                           fill={isFav ? "#f59e0b" : "none"}
                         />
@@ -841,7 +1286,16 @@ export default function BhavinWatchTabScreen() {
                         }}
                         hitSlop={8}
                       >
-                        <CalendarDays size={16} color="#9ca3af" />
+                        <CalendarDays size={15} color="#9ca3af" />
+                      </Pressable>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          toggleHideIptvChannel(ch.name);
+                        }}
+                        hitSlop={8}
+                      >
+                        <EyeOff size={14} color="#6b7280" />
                       </Pressable>
                     </View>
                   </Pressable>
@@ -852,16 +1306,12 @@ export default function BhavinWatchTabScreen() {
         </View>
       )}
 
-      {/* ==================== MODE 2: CINEMA (NUVIO / STREMIO MOVIES & SERIES) ==================== */}
+      {/* ==================== MODE 2: NUVIO CINEMA (4 PROFILES + 4K RD STREAMS) ==================== */}
       {mode === "cinema" && (
         <View style={{ flex: 1 }}>
-          <View style={{ paddingHorizontal: 16, paddingBottom: 10 }}>
+          <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
             <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-              }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
             >
               <View
                 style={{
@@ -922,6 +1372,39 @@ export default function BhavinWatchTabScreen() {
                 )}
               </Pressable>
             </View>
+
+            {/* 4 Nuvio Profile Presets imported from user's backup */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 7 }}
+            >
+              {NUVIO_PROFILES.map((prof) => {
+                const active = nuvioProfile === prof.id;
+                return (
+                  <Pressable
+                    key={prof.id}
+                    onPress={() => setNuvioProfile(prof.id)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      backgroundColor: active ? "#10b981" : "#181c26",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? "#000" : "#d1d5db",
+                        fontSize: 11.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {prof.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
 
           <ScrollView
@@ -931,7 +1414,6 @@ export default function BhavinWatchTabScreen() {
               gap: 18,
             }}
           >
-            {/* Search Results */}
             {cinemaSearchResults && (
               <View style={{ gap: 14 }}>
                 {[
@@ -1002,7 +1484,6 @@ export default function BhavinWatchTabScreen() {
               </View>
             )}
 
-            {/* Continue Watching */}
             {continueWatchingList.length > 0 && !cinemaSearchResults && (
               <View style={{ gap: 8 }}>
                 <Text
@@ -1100,7 +1581,6 @@ export default function BhavinWatchTabScreen() {
               </View>
             )}
 
-            {/* Watchlist */}
             {watchlist.length > 0 && !cinemaSearchResults && (
               <View style={{ gap: 8 }}>
                 <Text
@@ -1162,8 +1642,7 @@ export default function BhavinWatchTabScreen() {
               </View>
             )}
 
-            {/* Curated Indian & Global Catalog Carousels */}
-            {cinemaLoading && cinemaRows.length === 0 ? (
+            {cinemaLoading && orderedCinemaRows.length === 0 ? (
               <View style={{ paddingVertical: 40, alignItems: "center" }}>
                 <ActivityIndicator size="large" color="#10b981" />
                 <Text style={{ color: "#9ca3af", marginTop: 10, fontSize: 13 }}>
@@ -1171,7 +1650,7 @@ export default function BhavinWatchTabScreen() {
                 </Text>
               </View>
             ) : (
-              cinemaRows.map((row) => (
+              orderedCinemaRows.map((row) => (
                 <View key={row.id} style={{ gap: 8 }}>
                   <Text
                     style={{
@@ -1253,15 +1732,40 @@ export default function BhavinWatchTabScreen() {
               padding: 14,
               borderWidth: 1,
               borderColor: "#10b981",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
             }}
           >
-            <Text style={{ color: "#10b981", fontSize: 13, fontWeight: "800" }}>
-              LIVE SPORTS HUB ({sportsChannels.length} Channels)
-            </Text>
-            <Text style={{ color: "#d1d5db", fontSize: 11.5, marginTop: 2 }}>
-              Sky Sports · TNT · Cricket · Willow · Star Sports · Sony Ten ·
-              AceStream HD with instant failover backups
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{ color: "#10b981", fontSize: 13, fontWeight: "800" }}
+              >
+                LIVE SPORTS HUB ({sportsChannels.length} Channels)
+              </Text>
+              <Text style={{ color: "#d1d5db", fontSize: 11, marginTop: 2 }}>
+                Cricket · Premier League · Sky Sports · TNT · Willow · Star
+                Sports · AceStream HD
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                fillSixMultiview("sports");
+                setMultiviewLayout("6");
+                setMode("multiview");
+              }}
+              style={{
+                paddingHorizontal: 11,
+                paddingVertical: 8,
+                borderRadius: 999,
+                backgroundColor: "#10b981",
+              }}
+            >
+              <Text style={{ color: "#000", fontSize: 11, fontWeight: "900" }}>
+                Watch 6× Live
+              </Text>
+            </Pressable>
           </View>
 
           {sportsChannels.map((ch) => (
@@ -1330,7 +1834,12 @@ export default function BhavinWatchTabScreen() {
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation();
-                  setMultiSlot2(ch);
+                  setMultiSlots((prev) => {
+                    const next = [...prev];
+                    next[0] = ch;
+                    persistMultiLineup(next);
+                    return next;
+                  });
                   setMode("multiview");
                 }}
                 style={{
@@ -1351,164 +1860,157 @@ export default function BhavinWatchTabScreen() {
         </ScrollView>
       )}
 
-      {/* ==================== MODE 4: NUVIO DUAL-SCREEN MULTIVIEW ==================== */}
+      {/* ==================== MODE 4: 6-SCREEN SIMULTANEOUS IPTV MULTIVIEW ==================== */}
       {mode === "multiview" && (
         <View
           style={{
             flex: 1,
-            paddingHorizontal: 12,
+            paddingHorizontal: 10,
             paddingBottom: insets.bottom + TAB_BAR_CONTENT_HEIGHT + 72,
-            flexDirection: isWide ? "row" : "column",
-            gap: 10,
+            gap: 8,
           }}
         >
-          {(
-            [
-              { slot: 1 as const, ch: multiSlot1, sIdx: multiStreamIdx1 },
-              { slot: 2 as const, ch: multiSlot2, sIdx: multiStreamIdx2 },
-            ] as const
-          ).map(({ slot, ch, sIdx }) => {
-            const audioOn = multiAudioSlot === slot;
-            const streamUrl = ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url;
-            return (
-              <View
-                key={slot}
-                style={{
-                  flex: 1,
-                  backgroundColor: "#000",
-                  borderRadius: 14,
-                  overflow: "hidden",
-                  borderWidth: 2,
-                  borderColor: audioOn ? "#10b981" : "#262d3d",
-                }}
-              >
-                {streamUrl ? (
-                  <BhavinPlayerView
-                    style={{ flex: 1, width: "100%", height: "100%" }}
-                    url={streamUrl}
-                    isLive
-                    muted={!audioOn}
-                    aspectMode="stretch"
-                    pinchZoomEnabled={false}
-                    cutoutFullscreen={false}
-                    onPlayerEvent={(ev) => {
-                      try {
-                        const m = JSON.parse(ev.nativeEvent.data) as {
-                          type?: string;
-                        };
-                        if (m.type === "error") handleMultiviewError(slot);
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                  />
-                ) : (
-                  <View
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Text style={{ color: "#9ca3af", fontSize: 13 }}>
-                      Tap Pick Channel for Screen {slot}
-                    </Text>
-                  </View>
-                )}
-
-                {/* Multiview Pane Controls */}
-                <View
+          {/* Layout & Quick-Fill Bar */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{ gap: 6, alignItems: "center" }}
+          >
+            {MULTIVIEW_LAYOUTS.map((l) => {
+              const active = multiviewLayout === l.id;
+              return (
+                <Pressable
+                  key={l.id}
+                  onPress={() => setMultiviewLayout(l.id)}
                   style={{
-                    position: "absolute",
-                    left: 8,
-                    right: 8,
-                    bottom: 8,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    backgroundColor: "rgba(0,0,0,0.72)",
-                    borderRadius: 10,
                     paddingHorizontal: 10,
-                    paddingVertical: 6,
-                    gap: 8,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: active ? "#10b981" : "#181c26",
                   }}
                 >
                   <Text
-                    numberOfLines={1}
                     style={{
-                      color: "#fff",
-                      fontSize: 12,
+                      color: active ? "#000" : "#e5e7eb",
+                      fontSize: 11,
                       fontWeight: "800",
-                      flex: 1,
                     }}
                   >
-                    {slot}. {ch?.name ?? "Empty"}
+                    {l.label}
                   </Text>
-                  <Pressable
-                    onPress={() => setMultiAudioSlot(slot)}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: audioOn ? "#10b981" : "#374151",
-                    }}
-                  >
-                    {audioOn ? (
-                      <Volume2 size={12} color="#000" />
-                    ) : (
-                      <VolumeX size={12} color="#fff" />
-                    )}
-                    <Text
-                      style={{
-                        color: audioOn ? "#000" : "#fff",
-                        fontSize: 10,
-                        fontWeight: "800",
-                      }}
-                    >
-                      {audioOn ? "Audio" : "Muted"}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setMultiPickerQuery("");
-                      setMultiPickerSlot(slot);
-                    }}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: "#1f2937",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: "#fff",
-                        fontSize: 10,
-                        fontWeight: "700",
-                      }}
-                    >
-                      Pick
-                    </Text>
-                  </Pressable>
-                  {ch && (
-                    <Pressable
-                      onPress={() => openChannelPlayer(ch)}
-                      style={{
-                        padding: 5,
-                        borderRadius: 999,
-                        backgroundColor: "#1f2937",
-                      }}
-                    >
-                      <Maximize2 size={12} color="#fff" />
-                    </Pressable>
-                  )}
+                </Pressable>
+              );
+            })}
+            <Pressable
+              onPress={() => fillSixMultiview("sports")}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: "#12352c",
+                borderWidth: 1,
+                borderColor: "#10b981",
+              }}
+            >
+              <Text
+                style={{ color: "#10b981", fontSize: 11, fontWeight: "800" }}
+              >
+                Fill 6× Sports
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => fillSixMultiview("indian")}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: "#1f2534",
+              }}
+            >
+              <Text
+                style={{ color: "#e5e7eb", fontSize: 11, fontWeight: "700" }}
+              >
+                Fill 6× Hindi/Guj
+              </Text>
+            </Pressable>
+          </ScrollView>
+
+          {/* 2-Screen Layout */}
+          {multiviewLayout === "2" && (
+            <View
+              style={{
+                flex: 1,
+                flexDirection: isWide ? "row" : "column",
+                gap: 6,
+              }}
+            >
+              {renderMultiviewPane(0)}
+              {renderMultiviewPane(1)}
+            </View>
+          )}
+
+          {/* 4-Screen 2x2 Grid */}
+          {multiviewLayout === "4" && (
+            <View style={{ flex: 1, gap: 6 }}>
+              <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                {renderMultiviewPane(0, true)}
+                {renderMultiviewPane(1, true)}
+              </View>
+              <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                {renderMultiviewPane(2, true)}
+                {renderMultiviewPane(3, true)}
+              </View>
+            </View>
+          )}
+
+          {/* 6-Screen Simultaneous Grid (3x2 landscape/TV, 2x3 portrait phone!) */}
+          {multiviewLayout === "6" &&
+            (isWide ? (
+              <View style={{ flex: 1, gap: 6 }}>
+                <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                  {renderMultiviewPane(0, true)}
+                  {renderMultiviewPane(1, true)}
+                  {renderMultiviewPane(2, true)}
+                </View>
+                <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                  {renderMultiviewPane(3, true)}
+                  {renderMultiviewPane(4, true)}
+                  {renderMultiviewPane(5, true)}
                 </View>
               </View>
-            );
-          })}
+            ) : (
+              <View style={{ flex: 1, gap: 6 }}>
+                <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                  {renderMultiviewPane(0, true)}
+                  {renderMultiviewPane(1, true)}
+                </View>
+                <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                  {renderMultiviewPane(2, true)}
+                  {renderMultiviewPane(3, true)}
+                </View>
+                <View style={{ flex: 1, flexDirection: "row", gap: 6 }}>
+                  {renderMultiviewPane(4, true)}
+                  {renderMultiviewPane(5, true)}
+                </View>
+              </View>
+            ))}
+
+          {/* 1+5 Focus Layout: Big Main Screen + 5 Simultaneous Side/Bottom Screens */}
+          {multiviewLayout === "1+5" && (
+            <View style={{ flex: 1, gap: 6 }}>
+              <View style={{ flex: 1.5 }}>{renderMultiviewPane(0)}</View>
+              <View style={{ flex: 1, flexDirection: "row", gap: 5 }}>
+                {renderMultiviewPane(1, true)}
+                {renderMultiviewPane(2, true)}
+                {renderMultiviewPane(3, true)}
+              </View>
+              <View style={{ flex: 1, flexDirection: "row", gap: 5 }}>
+                {renderMultiviewPane(4, true)}
+                {renderMultiviewPane(5, true)}
+              </View>
+            </View>
+          )}
         </View>
       )}
 
@@ -1578,29 +2080,18 @@ export default function BhavinWatchTabScreen() {
                       gap: 3,
                     }}
                   >
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: p.isLive ? "#10b981" : "#9ca3af",
-                          fontSize: 11,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {p.isLive ? "● ON NOW · " : ""}
-                        {formatClockTime(p.start)} – {formatClockTime(p.stop)}
-                      </Text>
-                    </View>
                     <Text
                       style={{
-                        color: "#fff",
-                        fontSize: 14,
-                        fontWeight: "700",
+                        color: p.isLive ? "#10b981" : "#9ca3af",
+                        fontSize: 11,
+                        fontWeight: "800",
                       }}
+                    >
+                      {p.isLive ? "● ON NOW · " : ""}
+                      {formatClockTime(p.start)} – {formatClockTime(p.stop)}
+                    </Text>
+                    <Text
+                      style={{ color: "#fff", fontSize: 14, fontWeight: "700" }}
                     >
                       {p.title}
                     </Text>
@@ -1620,7 +2111,7 @@ export default function BhavinWatchTabScreen() {
         </View>
       </Modal>
 
-      {/* ==================== MULTIVIEW CHANNEL PICKER MODAL ==================== */}
+      {/* ==================== 6-SCREEN MULTIVIEW CHANNEL PICKER MODAL ==================== */}
       <Modal
         visible={multiPickerSlot != null}
         animationType="slide"
@@ -1652,7 +2143,7 @@ export default function BhavinWatchTabScreen() {
               }}
             >
               <Text style={{ color: "#fff", fontSize: 16, fontWeight: "800" }}>
-                Pick Channel for Screen {multiPickerSlot}
+                Pick Channel for Screen {(multiPickerSlot ?? 0) + 1}
               </Text>
               <Pressable onPress={() => setMultiPickerSlot(null)}>
                 <X size={20} color="#fff" />
@@ -1661,7 +2152,7 @@ export default function BhavinWatchTabScreen() {
             <TextInput
               value={multiPickerQuery}
               onChangeText={setMultiPickerQuery}
-              placeholder="Filter channels..."
+              placeholder="Filter 576+ channels..."
               placeholderTextColor="#6b7280"
               style={{
                 backgroundColor: "#181d28",
@@ -1673,24 +2164,30 @@ export default function BhavinWatchTabScreen() {
               }}
             />
             <ScrollView contentContainerStyle={{ gap: 8 }}>
-              {channels
+              {visibleChannels
                 .filter((c) =>
                   `${c.name} ${c.group}`
                     .toLowerCase()
                     .includes(multiPickerQuery.trim().toLowerCase()),
                 )
-                .slice(0, 80)
+                .slice(0, 100)
                 .map((c) => (
                   <Pressable
                     key={c.id}
                     onPress={() => {
-                      if (multiPickerSlot === 1) {
-                        setMultiSlot1(c);
-                        setMultiStreamIdx1(0);
-                      }
-                      if (multiPickerSlot === 2) {
-                        setMultiSlot2(c);
-                        setMultiStreamIdx2(0);
+                      if (multiPickerSlot != null) {
+                        const slotIdx = multiPickerSlot;
+                        setMultiSlots((prev) => {
+                          const next = [...prev];
+                          next[slotIdx] = c;
+                          persistMultiLineup(next);
+                          return next;
+                        });
+                        setMultiStreamIdxs((prev) => {
+                          const next = [...prev];
+                          next[slotIdx] = 0;
+                          return next;
+                        });
                       }
                       setMultiPickerSlot(null);
                     }}
@@ -1771,7 +2268,6 @@ export default function BhavinWatchTabScreen() {
               gap: 16,
             }}
           >
-            {/* Hero Poster + Meta */}
             <View style={{ flexDirection: "row", gap: 14 }}>
               <Image
                 source={
@@ -1792,7 +2288,9 @@ export default function BhavinWatchTabScreen() {
                 >
                   {detailMeta?.name || detailCard?.name}
                 </Text>
-                <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}>
+                <Text
+                  style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
+                >
                   {[
                     detailMeta?.year || detailCard?.year,
                     detailMeta?.imdbRating || detailCard?.imdbRating
@@ -1883,13 +2381,12 @@ export default function BhavinWatchTabScreen() {
 
             {detailLoading && <ActivityIndicator size="small" color="#10b981" />}
 
-            {(detailMeta?.description || detailCard?.description) ? (
+            {detailMeta?.description || detailCard?.description ? (
               <Text style={{ color: "#d1d5db", fontSize: 13, lineHeight: 19 }}>
                 {detailMeta?.description || detailCard?.description}
               </Text>
             ) : null}
 
-            {/* Series Seasons & Episodes */}
             {detailCard?.type === "series" && seasonsList.length > 0 && (
               <View style={{ gap: 10 }}>
                 <ScrollView
@@ -1972,7 +2469,6 @@ export default function BhavinWatchTabScreen() {
               </View>
             )}
 
-            {/* Resolved Real-Debrid / AIOStreams Stream Cards */}
             <View style={{ gap: 8 }}>
               <View
                 style={{
@@ -2150,6 +2646,15 @@ export default function BhavinWatchTabScreen() {
         initialSourceIdx={playerState.initialSourceIdx}
         startPositionMs={playerState.startPositionMs}
         externalSubtitles={playerState.externalSubtitles}
+        recentChannels={playerState.isLive ? recentChannelItems : []}
+        onSelectRecentChannel={
+          playerState.isLive
+            ? (cid) => {
+                const found = visibleChannels.find((c) => c.id === cid);
+                if (found) openChannelPlayer(found);
+              }
+            : undefined
+        }
         onChannelStep={playerState.isLive ? handleChannelStep : undefined}
         onProgressSave={
           playerState.cinemaResumeKey
