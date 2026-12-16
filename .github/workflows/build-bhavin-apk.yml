@@ -3,6 +3,9 @@ name: Build Bhavin APK
 on:
   push:
     branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - ".github/workflows/build-bhavin-apk.yml"
   workflow_dispatch:
 
 concurrency:
