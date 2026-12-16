@@ -248,7 +248,9 @@ export default function BhavinNativePlayerModal({
         inPipRef.current = false;
       }
     });
-    const subDim = Dimensions.addEventListener("change", ({ window }) => {
+    const subDim = Dimensions.addEventListener(
+      "change",
+      ({ window }: { window: { width: number; height: number } }) => {
       const tinyPip = window.width < 420 && window.height < 320;
       if (tinyPip) {
         inPipRef.current = true;
