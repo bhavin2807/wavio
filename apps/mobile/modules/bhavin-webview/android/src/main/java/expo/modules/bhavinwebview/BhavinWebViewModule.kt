@@ -3,6 +3,7 @@ package expo.modules.bhavinwebview
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -199,6 +200,12 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
       override fun onPermissionRequest(request: PermissionRequest?) {
         request?.grant(request.resources)
       }
+
+      override fun getDefaultVideoPoster(): Bitmap {
+        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+          eraseColor(Color.BLACK)
+        }
+      }
     }
     webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -227,17 +234,16 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
         post { onMessage(mapOf("data" to payload)) }
       }
     }
-    addJavascriptInterface(
-      object {
-        @JavascriptInterface
-        fun postMessage(payload: String) {
-          post {
-            onMessage(mapOf("data" to payload))
-          }
+    val jsBridge = object {
+      @JavascriptInterface
+      fun postMessage(payload: String) {
+        post {
+          onMessage(mapOf("data" to payload))
         }
-      },
-      "BhavinBridge"
-    )
+      }
+    }
+    addJavascriptInterface(jsBridge, "BhavinBridge")
+    addJavascriptInterface(jsBridge, "ReactNativeWebView")
   }
 
   init {

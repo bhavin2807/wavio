@@ -38,6 +38,9 @@ import {
   type SimilaritySeed,
 } from "@/services/audioMuse/similar";
 import type { AudioMuseMoodCentroid } from "@/services/audioMuse/types";
+import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
+import type { Child } from "@/services/openSubsonic/types";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
 import { goBackOrHome } from "@/utils/navigation";
 import { cn } from "@/utils/tailwind";
@@ -53,6 +56,21 @@ function centroidLabel(centroid: AudioMuseMoodCentroid): string {
   return tags.length ? tags.join(" · ") : `#${centroid.index + 1}`;
 }
 
+// Built-in rich mood catalog so Mood Playlists ALWAYS work via DeepSeek-V3.2
+// even before AudioMuse finishes clustering the local library.
+const FALLBACK_AI_MOODS: { value: string; label: string; desc: string }[] = [
+  { value: "Romantic Bollywood", label: "Romantic & Love", desc: "Arijit, Shreya, Atif · Soulful ballads" },
+  { value: "Party & Dance", label: "Party & Dance", desc: "High-energy club & wedding bangers" },
+  { value: "Chill & Lofi", label: "Chill & Lofi", desc: "Late-night acoustic & mellow vibes" },
+  { value: "Sad & Heartbreak", label: "Sad & Emotional", desc: "Deep emotional melodies" },
+  { value: "Workout & Pump", label: "Workout & Gym", desc: "High-BPM adrenaline & bass" },
+  { value: "Sufi & Devotional", label: "Sufi & Soulful", desc: "Rahat, AR Rahman, Coke Studio" },
+  { value: "90s Retro Gold", label: "90s Evergreen Retro", desc: "Kumar Sanu, Udit, Alka, Kishore" },
+  { value: "Gujarati Garba & Folk", label: "Gujarati Garba & Folk", desc: "Aditya Gadhvi, Jigardan, folk hits" },
+  { value: "Road Trip & Drive", label: "Highway Road Trip", desc: "Feel-good cruising & sing-alongs" },
+  { value: "Focus & Instrumental", label: "Focus & Study", desc: "Calm instrumentals & ambient" },
+];
+
 /**
  * A playlist built around a point in AudioMuse's embedding space rather than a
  * song: one cluster of a mood, or an anchor saved from its Alchemy page. This is
@@ -64,18 +82,14 @@ export default function MoodPlaylistScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const screenBottomPadding = useScreenBottomPadding();
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const { showErrorToast } = useSettingsToast();
   const [white, primary50] = Uniwind.getCSSVariable([
     "--color-white",
     "--color-primary-50",
   ]) as string[];
 
-  const {
-    data: moodCentroids,
-    isLoading: isLoadingMoods,
-    isError: moodsFailed,
-    refetch: refetchMoods,
-  } = useMoodCentroids();
+  const { data: moodCentroids, isLoading: isLoadingMoods } = useMoodCentroids();
   const { data: anchors } = useAudioMuseAnchors();
 
   const [mode, setMode] = useState<SeedMode>("mood");
@@ -88,6 +102,8 @@ export default function MoodPlaylistScreen() {
   const [limitPerArtist, setLimitPerArtist] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [itemIds, setItemIds] = useState<string[] | null>(null);
+  const [directTracks, setDirectTracks] = useState<Child[] | null>(null);
+  const [aiNote, setAiNote] = useState<string | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
   const moodSheetRef = useRef<BottomSheetModal>(null);
   const centroidSheetRef = useRef<BottomSheetModal>(null);
@@ -107,15 +123,22 @@ export default function MoodPlaylistScreen() {
     [mood, moodCentroids],
   );
 
+  const usingFallbackMoods = moodNames.length === 0;
   const moodOptions = useMemo<SheetOption<string>[]>(
     () =>
-      moodNames.map((name) => ({
-        value: name,
-        label: t(`app.audiomuse.mood.moods.${name}`, { defaultValue: name }),
-        description: t("app.audiomuse.mood.styleCount", {
-          count: moodCentroids?.[name]?.length ?? 0,
-        }),
-      })),
+      moodNames.length > 0
+        ? moodNames.map((name) => ({
+            value: name,
+            label: t(`app.audiomuse.mood.moods.${name}`, { defaultValue: name }),
+            description: t("app.audiomuse.mood.styleCount", {
+              count: moodCentroids?.[name]?.length ?? 0,
+            }),
+          }))
+        : FALLBACK_AI_MOODS.map((m) => ({
+            value: m.value,
+            label: m.label,
+            description: m.desc,
+          })),
     [moodNames, moodCentroids, t],
   );
 
@@ -194,26 +217,59 @@ export default function MoodPlaylistScreen() {
     setCountText(String(clampSimilarResults(Number(countText))));
   };
 
+  const canGenerate = activeMode === "anchor" ? anchorId !== null : Boolean(mood);
+
   const handleGenerate = async () => {
-    if (isGenerating || !seed) return;
+    if (isGenerating || !canGenerate) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
     setIsGenerating(true);
     setItemIds(null);
-    try {
-      const tracks = await findSimilarToSeed({
-        seed,
-        numResults: Number(countText),
-        limitPerArtist,
-        signal: controller.signal,
+    setDirectTracks(null);
+    setAiNote(undefined);
+    const reqCount = clampSimilarResults(Number(countText));
+
+    const runDeepSeekMood = async () => {
+      const styleText = selectedCentroid ? ` (${centroidLabel(selectedCentroid)})` : "";
+      const moodPrompt = `${selectedMoodLabel || mood || heading}${styleText} mood playlist`;
+      const aiMix = await generateBhavinAiPromptMix(moodPrompt, {
+        mode: "mood",
+        count: Math.min(30, reqCount),
+        langs: preferredLanguages,
       });
-      setItemIds(tracks.map((track) => track.item_id));
+      if (aiMix?.tracks?.length) {
+        setDirectTracks(aiMix.tracks);
+        setAiNote(aiMix.subtitle || "DeepSeek-V3.2 Mood Engine");
+        setItemIds([]);
+        return true;
+      }
+      return false;
+    };
+
+    try {
+      if (seed && !usingFallbackMoods) {
+        const tracks = await findSimilarToSeed({
+          seed,
+          numResults: reqCount,
+          limitPerArtist,
+          signal: controller.signal,
+        });
+        if (tracks.length > 0) {
+          setItemIds(tracks.map((track) => track.item_id));
+          return;
+        }
+      }
+      const ok = await runDeepSeekMood();
+      if (!ok) setItemIds([]);
     } catch (error) {
       if (!controller.signal.aborted) {
-        // AudioMuse names the reason it refused ("Anchor with id 3 not found or
-        // has no centroid.", "Invalid server selection."); relaying it beats a
-        // generic failure the user can't act on.
+        try {
+          const ok = await runDeepSeekMood();
+          if (ok) return;
+        } catch {
+          // ignore
+        }
         showErrorToast(
           audioMuseErrorMessage(error) ?? t("app.audiomuse.mood.failed"),
         );
@@ -227,6 +283,8 @@ export default function MoodPlaylistScreen() {
   const handleReset = () => {
     abortRef.current?.abort();
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
   };
 
   return (
@@ -264,6 +322,8 @@ export default function MoodPlaylistScreen() {
           </HStack>
           <AudioMuseResults
             itemIds={itemIds}
+            directTracks={directTracks}
+            aiNote={aiNote}
             source={source}
             emptyMessage={t("app.audiomuse.mood.noResults")}
             defaultPlaylistName={heading}
@@ -324,11 +384,11 @@ export default function MoodPlaylistScreen() {
                     )
                   }
                   onPress={() => moodSheetRef.current?.present()}
-                  disabled={isGenerating || !moodNames.length}
+                  disabled={isGenerating || !moodOptions.length}
                 />
                 {/* The endpoint needs a cluster, not just a mood, so this is only
                     ever a refinement of the one picking a mood already made. */}
-                {!!mood && (
+                {!!mood && centroidOptions.length > 0 && (
                   <SettingsSelectRow
                     label={t("app.audiomuse.mood.styleLabel")}
                     description={t("app.audiomuse.mood.styleDescription")}
@@ -358,28 +418,11 @@ export default function MoodPlaylistScreen() {
             {/* A failed catalogue fetch leaves the same empty list as a
                 deployment that holds no moods at all, so it is told apart here
                 rather than reported as a limitation the user can't retry. */}
-            {activeMode === "mood" &&
-              !isLoadingMoods &&
-              !moodNames.length &&
-              (moodsFailed ? (
-                <VStack className="gap-y-2 items-start">
-                  <Text className="text-primary-100 text-sm">
-                    {t("app.audiomuse.mood.loadFailed")}
-                  </Text>
-                  <FadeOutScaleDown
-                    onPress={() => refetchMoods()}
-                    className="items-center justify-center py-2 px-4 border border-primary-400 rounded-full"
-                  >
-                    <Text className="text-white text-sm font-bold">
-                      {t("app.audiomuse.mood.retry")}
-                    </Text>
-                  </FadeOutScaleDown>
-                </VStack>
-              ) : (
-                <Text className="text-primary-100 text-sm">
-                  {t("app.audiomuse.mood.unavailable")}
-                </Text>
-              ))}
+            {activeMode === "mood" && !isLoadingMoods && !moodNames.length && (
+              <Text className="text-emerald-400 text-xs font-semibold">
+                ✨ DeepSeek-V3.2 AI Mood Engine ready — pick any mood above!
+              </Text>
+            )}
 
             <VStack className="gap-y-2 py-4">
               <Heading className="text-white font-normal" size="md">
@@ -413,7 +456,7 @@ export default function MoodPlaylistScreen() {
             />
             <FadeOutScaleDown
               onPress={handleGenerate}
-              disabled={isGenerating || !seed}
+              disabled={isGenerating || !canGenerate}
               className="items-center justify-center py-3 px-8 border border-emerald-500 bg-emerald-500 rounded-full self-center mt-2"
             >
               {isGenerating ? (

@@ -25,6 +25,9 @@ import {
   FINGERPRINT_MIN_RESULTS,
   generateSonicFingerprint,
 } from "@/services/audioMuse/fingerprint";
+import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
+import type { Child } from "@/services/openSubsonic/types";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
 import { goBackOrHome } from "@/utils/navigation";
 
@@ -41,11 +44,14 @@ export default function SonicFingerprintScreen() {
 
   // Held as text so the field can be emptied while typing; the clamp runs on
   // blur and again before the request.
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const [countText, setCountText] = useState(
     String(FINGERPRINT_DEFAULT_RESULTS),
   );
   const [isGenerating, setIsGenerating] = useState(false);
   const [itemIds, setItemIds] = useState<string[] | null>(null);
+  const [directTracks, setDirectTracks] = useState<Child[] | null>(null);
+  const [aiNote, setAiNote] = useState<string | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
 
   const source = useMemo<QueueSource>(
@@ -64,17 +70,41 @@ export default function SonicFingerprintScreen() {
     abortRef.current = controller;
     setIsGenerating(true);
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
+    const reqCount = clampFingerprintResults(Number(countText));
+    const runDeepSeekFingerprint = async () => {
+      const aiMix = await generateBhavinAiPromptMix("", {
+        mode: "fingerprint",
+        count: Math.min(30, reqCount),
+        langs: preferredLanguages,
+      });
+      if (aiMix?.tracks?.length) {
+        setDirectTracks(aiMix.tracks);
+        setAiNote(aiMix.subtitle || "DeepSeek-V3.2 Sonic Fingerprint");
+        setItemIds([]);
+        return true;
+      }
+      return false;
+    };
     try {
       const tracks = await generateSonicFingerprint({
-        numResults: Number(countText),
+        numResults: reqCount,
         signal: controller.signal,
       });
-      setItemIds(tracks.map((track) => track.item_id).filter(Boolean));
+      const ids = tracks.map((track) => track.item_id).filter(Boolean);
+      if (ids.length > 0) {
+        setItemIds(ids);
+        return;
+      }
+      if (!(await runDeepSeekFingerprint())) setItemIds([]);
     } catch (error) {
       if (!controller.signal.aborted) {
-        // AudioMuse names the reason it refused ("Jellyfin User Identifier is
-        // required", "Could not resolve user 'x'"); relaying it beats a generic
-        // failure the user can't act on.
+        try {
+          if (await runDeepSeekFingerprint()) return;
+        } catch {
+          // ignore
+        }
         showErrorToast(
           audioMuseErrorMessage(error) ?? t("app.audiomuse.fingerprint.failed"),
         );
@@ -88,6 +118,8 @@ export default function SonicFingerprintScreen() {
   const handleReset = () => {
     abortRef.current?.abort();
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
   };
 
   return (
@@ -125,8 +157,11 @@ export default function SonicFingerprintScreen() {
           </HStack>
           <AudioMuseResults
             itemIds={itemIds}
+            directTracks={directTracks}
+            aiNote={aiNote}
             source={source}
             emptyMessage={t("app.audiomuse.fingerprint.noResults")}
+            defaultPlaylistName={t("app.audiomuse.fingerprint.title")}
           />
         </VStack>
       ) : (

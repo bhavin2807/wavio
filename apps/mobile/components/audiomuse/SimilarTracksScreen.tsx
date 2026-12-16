@@ -26,6 +26,9 @@ import {
   SIMILAR_MAX_RESULTS,
   SIMILAR_MIN_RESULTS,
 } from "@/services/audioMuse/similar";
+import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
+import type { Child } from "@/services/openSubsonic/types";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
 import { goBackOrHome } from "@/utils/navigation";
 
@@ -49,11 +52,14 @@ export default function SimilarTracksScreen() {
 
   // Held as text so the field can be emptied while typing; the clamp runs on
   // blur and again before the request.
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const [countText, setCountText] = useState(String(SIMILAR_DEFAULT_RESULTS));
   const [limitPerArtist, setLimitPerArtist] = useState(true);
   const [radiusSimilarity, setRadiusSimilarity] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [itemIds, setItemIds] = useState<string[] | null>(null);
+  const [directTracks, setDirectTracks] = useState<Child[] | null>(null);
+  const [aiNote, setAiNote] = useState<string | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
 
   const heading = t("app.audiomuse.similar.heading", { title: trackTitle });
@@ -74,20 +80,60 @@ export default function SimilarTracksScreen() {
     abortRef.current = controller;
     setIsGenerating(true);
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
+    const reqCount = clampSimilarResults(Number(countText));
     try {
       const tracks = await findSimilarTracks({
         itemId: id,
-        numResults: Number(countText),
+        numResults: reqCount,
         limitPerArtist,
         radiusSimilarity,
         signal: controller.signal,
       });
-      setItemIds(tracks.map((track) => track.item_id));
+      if (tracks.length > 0) {
+        setItemIds(tracks.map((track) => track.item_id));
+        return;
+      }
+      // Empty AudioMuse result -> seamless DeepSeek-V3.2 / Bhavin AI similarity
+      const aiMix = await generateBhavinAiPromptMix(
+        trackTitle || "similar Hindi Bollywood hits",
+        {
+          mode: "similar",
+          trackId: id,
+          count: Math.min(30, reqCount),
+          langs: preferredLanguages,
+        },
+      );
+      if (aiMix?.tracks?.length) {
+        setDirectTracks(aiMix.tracks);
+        setAiNote(aiMix.subtitle || "DeepSeek-V3.2 Sonic Similarity");
+        setItemIds([]);
+      } else {
+        setItemIds([]);
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
-        // AudioMuse names the reason it refused ("Invalid server selection.",
-        // an index it couldn't load); relaying it beats a generic failure the
-        // user can't act on.
+        // AudioMuse unavailable or track not in local Navidrome -> automatic DeepSeek-V3.2 fallback!
+        try {
+          const aiMix = await generateBhavinAiPromptMix(
+            trackTitle || "similar Hindi Bollywood hits",
+            {
+              mode: "similar",
+              trackId: id,
+              count: Math.min(30, reqCount),
+              langs: preferredLanguages,
+            },
+          );
+          if (aiMix?.tracks?.length) {
+            setDirectTracks(aiMix.tracks);
+            setAiNote(aiMix.subtitle || "DeepSeek-V3.2 Sonic Similarity");
+            setItemIds([]);
+            return;
+          }
+        } catch {
+          // fall through to toast only if BOTH AudioMuse & DeepSeek fail
+        }
         showErrorToast(
           audioMuseErrorMessage(error) ?? t("app.audiomuse.similar.failed"),
         );
@@ -101,6 +147,8 @@ export default function SimilarTracksScreen() {
   const handleReset = () => {
     abortRef.current?.abort();
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
   };
 
   return (
@@ -138,6 +186,8 @@ export default function SimilarTracksScreen() {
           </HStack>
           <AudioMuseResults
             itemIds={itemIds}
+            directTracks={directTracks}
+            aiNote={aiNote}
             source={source}
             emptyMessage={t("app.audiomuse.similar.noResults")}
             defaultPlaylistName={heading}

@@ -23,6 +23,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
 import {
+  type BhavinPlayerEvent,
+  BhavinPlayerView,
+} from "@/modules/bhavin-player";
+import {
   BhavinWebView,
   type BhavinWebViewMessageEvent,
   setImmersiveFullscreen,
@@ -71,10 +75,10 @@ function fmtCompact(n?: number): string {
 
 /**
  * In-App SmartTube Engine (inspired by yuliskov/SmartTube):
- * - Plays Official Sports Highlights & Movie Trailers 100% IN-APP (no external Chrome!)
+ * - Plays Official Sports Highlights & Movie Trailers 100% IN-APP via Native Media3 ExoPlayer HLS (+ WebView fallback!)
  * - SponsorBlock Auto-Skip (Sponsor / Intro / Outro / Self-Promo)
  * - Return YouTube Dislike (Likes / Dislikes / Rating) & DeArrow Clean Titles
- * - 4K / 1440p / 1080p Quality Selector, Playback Speed (0.5x–2x), A-B Loop
+ * - 4K / 1440p / 1080p / 720p Quality Selector, Playback Speed (0.5x–2x), A-B Loop
  * - Stretch / Zoom / Fit + Edge-to-Edge Notch-Ignoring Fullscreen
  */
 export default function BhavinSmartTubeModal({
@@ -99,6 +103,8 @@ export default function BhavinSmartTubeModal({
   const [activeTitle, setActiveTitle] = useState("");
   const [stInfo, setStInfo] = useState<BhavinSmartTubeInfo | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [engine, setEngine] = useState<"native" | "webview">("native");
+  const [nativeBuffering, setNativeBuffering] = useState(true);
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [curSec, setCurSec] = useState(0);
@@ -112,9 +118,27 @@ export default function BhavinSmartTubeModal({
   const [loopB, setLoopB] = useState<number | null>(null);
   const [showHud, setShowHud] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [playerCmd, setPlayerCmd] = useState("");
   const [jsCmd, setJsCmd] = useState("");
+
   const cmdSeqRef = useRef(0);
-  const initialVidRef = useRef("");
+  const nativeSeqRef = useRef(0);
+  const lastSkippedEndRef = useRef(-1);
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+  const sbEnabledRef = useRef(sbEnabled);
+  sbEnabledRef.current = sbEnabled;
+  const stInfoRef = useRef(stInfo);
+  stInfoRef.current = stInfo;
+  const loopARef = useRef(loopA);
+  loopARef.current = loopA;
+  const loopBRef = useRef(loopB);
+  loopBRef.current = loopB;
+
+  const sendNativeCmd = useCallback((cmd: string) => {
+    nativeSeqRef.current += 1;
+    setPlayerCmd(`${nativeSeqRef.current}:${cmd}`);
+  }, []);
 
   const sendSmartCmd = useCallback((action: string, val?: unknown) => {
     cmdSeqRef.current += 1;
@@ -144,6 +168,8 @@ export default function BhavinSmartTubeModal({
     setErrorText(null);
     setStInfo(null);
     setCandidates([]);
+    setEngine("native");
+    setNativeBuffering(true);
     setSpeed(1.0);
     setLoopA(null);
     setLoopB(null);
@@ -151,11 +177,10 @@ export default function BhavinSmartTubeModal({
     setDurSec(0);
     setShowHud(true);
     setAspect(defaultStretch ? "stretch" : "fit");
-    initialVidRef.current = "";
+    lastSkippedEndRef.current = -1;
 
     let cancelled = false;
     if (videoId) {
-      initialVidRef.current = videoId;
       setActiveVideoId(videoId);
       setActiveTitle(title || "Official Video");
       setResolving(false);
@@ -168,7 +193,6 @@ export default function BhavinSmartTubeModal({
           if (cancelled) return;
           setCandidates(list);
           if (list[0]?.ytId) {
-            initialVidRef.current = list[0].ytId;
             setActiveVideoId(list[0].ytId);
             setActiveTitle(list[0].title || title || highlightQuery);
           } else {
@@ -191,11 +215,14 @@ export default function BhavinSmartTubeModal({
   useEffect(() => {
     if (!visible || !activeVideoId) return;
     let cancelled = false;
+    lastSkippedEndRef.current = -1;
     void fetchBhavinSmartTubeInfo(activeVideoId).then((info) => {
       if (cancelled || !info) return;
       setStInfo(info);
-      sendSmartCmd("sbSegments", info.segments);
-      sendSmartCmd("sbEnabled", sbEnabled);
+      if (engineRef.current === "webview") {
+        sendSmartCmd("sbSegments", info.segments);
+        sendSmartCmd("sbEnabled", sbEnabled);
+      }
     });
     return () => {
       cancelled = true;
@@ -208,11 +235,75 @@ export default function BhavinSmartTubeModal({
     return () => setImmersiveFullscreen(false);
   }, [visible, isLandscape, aspect]);
 
-  const playerUrl = useMemo(() => {
-    const vid = initialVidRef.current || activeVideoId;
-    if (!vid) return "";
-    return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/smarttube/player?v=${encodeURIComponent(vid)}&q=${encodeURIComponent(quality)}`;
+  const nativeHlsUrl = useMemo(() => {
+    if (!activeVideoId) return "";
+    const safeId = activeVideoId.replace(/[^A-Za-z0-9_-]/g, "");
+    return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(safeId)}&q=${encodeURIComponent(quality)}&max=1`;
   }, [activeVideoId, quality]);
+
+  const webPlayerUrl = useMemo(() => {
+    if (!activeVideoId) return "";
+    const safeId = activeVideoId.replace(/[^A-Za-z0-9_-]/g, "");
+    return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/smarttube/player?v=${encodeURIComponent(safeId)}&q=${encodeURIComponent(quality)}`;
+  }, [activeVideoId, quality]);
+
+  const handleNativeEvent = useCallback(
+    (ev: BhavinPlayerEvent) => {
+      try {
+        const msg = JSON.parse(ev.nativeEvent.data) as {
+          type?: string;
+          positionMs?: number;
+          durationMs?: number;
+          isPlaying?: boolean;
+          isBuffering?: boolean;
+          state?: string;
+        };
+        if (msg.type === "progress") {
+          const cur = (msg.positionMs ?? 0) / 1000;
+          const dur = (msg.durationMs ?? 0) / 1000;
+          setCurSec(cur);
+          if (dur > 0) setDurSec(dur);
+          if (typeof msg.isPlaying === "boolean") setIsPlaying(msg.isPlaying);
+          if (typeof msg.isBuffering === "boolean")
+            setNativeBuffering(msg.isBuffering);
+
+          // Native SponsorBlock Auto-Skip!
+          const segs = stInfoRef.current?.segments ?? [];
+          if (sbEnabledRef.current && segs.length > 0 && msg.isPlaying) {
+            for (const s of segs) {
+              if (
+                cur >= s.start &&
+                cur < s.end - 0.5 &&
+                Math.abs(lastSkippedEndRef.current - s.end) > 0.4
+              ) {
+                lastSkippedEndRef.current = s.end;
+                sendNativeCmd(`seek:${Math.round(s.end * 1000)}`);
+                flashToast(
+                  `⏭ SponsorBlock skipped ${(s.category || "segment").toUpperCase()}`,
+                );
+                break;
+              }
+            }
+          }
+          // Native A-B Loop!
+          const la = loopARef.current;
+          const lb = loopBRef.current;
+          if (la !== null && lb !== null && lb > la && cur >= lb && msg.isPlaying) {
+            sendNativeCmd(`seek:${Math.round(la * 1000)}`);
+          }
+        } else if (msg.type === "state") {
+          if (msg.state === "ready") setNativeBuffering(false);
+          else if (msg.state === "buffering") setNativeBuffering(true);
+        } else if (msg.type === "error") {
+          setNativeBuffering(false);
+          setEngine("webview");
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [sendNativeCmd, flashToast],
+  );
 
   const handleMessage = useCallback(
     (ev: BhavinWebViewMessageEvent) => {
@@ -250,7 +341,9 @@ export default function BhavinSmartTubeModal({
     const next =
       aspect === "stretch" ? "zoom" : aspect === "zoom" ? "fit" : "stretch";
     setAspect(next);
-    sendSmartCmd("aspect", next);
+    if (engineRef.current === "webview") {
+      sendSmartCmd("aspect", next);
+    }
     flashToast(`Aspect: ${next.toUpperCase()}`);
   };
 
@@ -258,7 +351,11 @@ export default function BhavinSmartTubeModal({
     const idx = SPEED_OPTIONS.indexOf(speed);
     const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length] ?? 1;
     setSpeed(next);
-    sendSmartCmd("speed", next);
+    if (engineRef.current === "native") {
+      sendNativeCmd(`speed:${next}`);
+    } else {
+      sendSmartCmd("speed", next);
+    }
     flashToast(`Speed: ${next}×`);
   };
 
@@ -270,17 +367,40 @@ export default function BhavinSmartTubeModal({
     } else if (loopB === null) {
       const b = Math.max(loopA + 2, curSec);
       setLoopB(b);
-      sendSmartCmd("setLoop", { a: loopA, b });
+      if (engineRef.current === "webview") {
+        sendSmartCmd("setLoop", { a: loopA, b });
+      }
       flashToast(`Looping ${fmtSec(loopA)} → ${fmtSec(b)}`);
     } else {
       setLoopA(null);
       setLoopB(null);
-      sendSmartCmd("setLoop", { a: null, b: null });
+      if (engineRef.current === "webview") {
+        sendSmartCmd("setLoop", { a: null, b: null });
+      }
       flashToast("A-B Loop Cleared");
     }
   };
 
+  const handleTogglePlay = () => {
+    if (engineRef.current === "native") {
+      const next = !isPlaying;
+      setIsPlaying(next);
+      sendNativeCmd(next ? "play" : "pause");
+    } else {
+      sendSmartCmd("toggle");
+    }
+  };
+
+  const handleSeekBy = (deltaSec: number) => {
+    if (engineRef.current === "native") {
+      sendNativeCmd(`seekBy:${Math.round(deltaSec * 1000)}`);
+    } else {
+      sendSmartCmd("seekBy", deltaSec);
+    }
+  };
+
   const handleClose = () => {
+    sendNativeCmd("pause");
     sendSmartCmd("pause");
     setImmersiveFullscreen(false);
     void ScreenOrientation.unlockAsync().catch(() => {});
@@ -295,6 +415,7 @@ export default function BhavinSmartTubeModal({
       animationType="fade"
       presentationStyle="fullScreen"
       statusBarTranslucent
+      supportedOrientations={["portrait", "landscape"]}
       onRequestClose={handleClose}
     >
       <View style={{ flex: 1, backgroundColor: "#000" }}>
@@ -354,10 +475,40 @@ export default function BhavinSmartTubeModal({
                 <Text style={{ color: "#fff", fontWeight: "800" }}>Close</Text>
               </Pressable>
             </View>
-          ) : playerUrl ? (
+          ) : engine === "native" && nativeHlsUrl ? (
+            <>
+              <BhavinPlayerView
+                style={{ flex: 1, width: "100%", height: "100%" }}
+                url={nativeHlsUrl}
+                muted={false}
+                aspectMode={aspect}
+                pinchZoomEnabled
+                cutoutFullscreen={isLandscape || aspect !== "fit"}
+                command={playerCmd}
+                onPlayerEvent={handleNativeEvent}
+              />
+              {nativeBuffering && (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: "rgba(0,0,0,0.45)",
+                  }}
+                >
+                  <ActivityIndicator size="large" color="#10b981" />
+                </View>
+              )}
+            </>
+          ) : webPlayerUrl ? (
             <BhavinWebView
               style={{ flex: 1, width: "100%", height: "100%" }}
-              url={playerUrl}
+              url={webPlayerUrl}
               jsCommand={jsCmd}
               pinchZoomEnabled
               defaultStretch={aspect !== "fit"}
@@ -503,7 +654,7 @@ export default function BhavinSmartTubeModal({
                   }}
                 >
                   <Pressable
-                    onPress={() => sendSmartCmd("seekBy", -10)}
+                    onPress={() => handleSeekBy(-10)}
                     style={{
                       padding: 9,
                       borderRadius: 999,
@@ -513,7 +664,7 @@ export default function BhavinSmartTubeModal({
                     <RotateCcw size={18} color="#fff" />
                   </Pressable>
                   <Pressable
-                    onPress={() => sendSmartCmd("toggle")}
+                    onPress={handleTogglePlay}
                     style={{
                       padding: 13,
                       borderRadius: 999,
@@ -527,7 +678,7 @@ export default function BhavinSmartTubeModal({
                     )}
                   </Pressable>
                   <Pressable
-                    onPress={() => sendSmartCmd("seekBy", 10)}
+                    onPress={() => handleSeekBy(10)}
                     style={{
                       padding: 9,
                       borderRadius: 999,
@@ -561,7 +712,9 @@ export default function BhavinSmartTubeModal({
                       onPress={() => {
                         const next = !sbEnabled;
                         setSbEnabled(next);
-                        sendSmartCmd("sbEnabled", next);
+                        if (engineRef.current === "webview") {
+                          sendSmartCmd("sbEnabled", next);
+                        }
                         flashToast(
                           next
                             ? `SponsorBlock ON (${stInfo?.segments?.length ?? 0} skips)`
@@ -710,8 +863,8 @@ export default function BhavinSmartTubeModal({
                 </Text>
               ) : null}
               <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "700" }}>
-                SmartTube Engine · SponsorBlock ({stInfo?.segments?.length ?? 0}{" "}
-                segments) · DeArrow · Pinch-to-Zoom & Notch-Free Fullscreen
+                SmartTube Native Engine · SponsorBlock (
+                {stInfo?.segments?.length ?? 0} segments) · DeArrow · Pinch-to-Zoom
               </Text>
             </View>
 
@@ -735,7 +888,9 @@ export default function BhavinSmartTubeModal({
                       key={q.id}
                       onPress={() => {
                         setQuality(q.id);
-                        sendSmartCmd("quality", q.id);
+                        if (engineRef.current === "webview") {
+                          sendSmartCmd("quality", q.id);
+                        }
                         flashToast(`Quality: ${q.label}`);
                       }}
                       style={{
@@ -781,7 +936,11 @@ export default function BhavinSmartTubeModal({
                       onPress={() => {
                         setActiveVideoId(vid.ytId);
                         setActiveTitle(vid.title);
-                        sendSmartCmd("loadVideo", vid.ytId);
+                        setEngine("native");
+                        setNativeBuffering(true);
+                        if (engineRef.current === "webview") {
+                          sendSmartCmd("loadVideo", vid.ytId);
+                        }
                       }}
                       style={{
                         padding: 11,
@@ -800,13 +959,10 @@ export default function BhavinSmartTubeModal({
                           fontWeight: "800",
                         }}
                       >
-                        {vid.official ? "✓ " : ""}
                         {vid.title}
                       </Text>
-                      <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                        {[vid.channel, vid.duration, vid.views]
-                          .filter(Boolean)
-                          .join(" · ")}
+                      <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                        {[vid.channel, vid.duration].filter(Boolean).join(" · ")}
                       </Text>
                     </Pressable>
                   );

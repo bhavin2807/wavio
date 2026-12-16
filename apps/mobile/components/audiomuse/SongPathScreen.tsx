@@ -40,6 +40,9 @@ import {
   type PathEndpoint,
 } from "@/services/audioMuse/path";
 import useAudioMuse, { selectLyricsPathAvailable } from "@/stores/audioMuse";
+import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
+import type { Child } from "@/services/openSubsonic/types";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
 import { goBackOrHome } from "@/utils/navigation";
 
@@ -85,8 +88,11 @@ export default function SongPathScreen() {
   // blur and again before the request.
   const [lengthText, setLengthText] = useState(String(PATH_DEFAULT_LENGTH));
   const [fixSize, setFixSize] = useState(false);
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const [isGenerating, setIsGenerating] = useState(false);
   const [itemIds, setItemIds] = useState<string[] | null>(null);
+  const [directTracks, setDirectTracks] = useState<Child[] | null>(null);
+  const [aiNote, setAiNote] = useState<string | undefined>(undefined);
   const [pickerSide, setPickerSide] = useState<"start" | "end">("start");
   const abortRef = useRef<AbortController | null>(null);
   const pickerRef = useRef<BottomSheetModal | null>(null);
@@ -145,23 +151,48 @@ export default function SongPathScreen() {
     abortRef.current = controller;
     setIsGenerating(true);
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
+    const reqLen = clampPathLength(Number(lengthText));
+    const runDeepSeekPath = async () => {
+      const aiMix = await generateBhavinAiPromptMix(
+        `Smooth musical journey starting from "${startLabel || "start song"}" and ending at "${endLabel || "destination song"}"`,
+        {
+          mode: "path",
+          count: Math.min(30, Math.max(8, reqLen)),
+          langs: preferredLanguages,
+        },
+      );
+      if (aiMix?.tracks?.length) {
+        setDirectTracks(aiMix.tracks);
+        setAiNote(aiMix.subtitle || "DeepSeek-V3.2 Song Path");
+        setItemIds([]);
+        return true;
+      }
+      return false;
+    };
     try {
       const tracks = await findSongPath({
         start,
         end,
-        length: Number(lengthText),
+        length: reqLen,
         fixSize,
         lyrics,
         moodPct,
         signal: controller.signal,
       });
-      setItemIds(tracks.map((track) => track.item_id));
+      if (tracks.length > 0) {
+        setItemIds(tracks.map((track) => track.item_id));
+        return;
+      }
+      if (!(await runDeepSeekPath())) setItemIds([]);
     } catch (error) {
       if (!controller.signal.aborted) {
-        // AudioMuse names the reason it refused ("No path found between the
-        // selected songs within 25 steps.", "One or both selected songs are not
-        // in the Lyrics index"); relaying it beats a generic failure the user
-        // can't act on.
+        try {
+          if (await runDeepSeekPath()) return;
+        } catch {
+          // ignore
+        }
         showErrorToast(
           audioMuseErrorMessage(error) ?? t("app.audiomuse.path.failed"),
         );
@@ -175,6 +206,8 @@ export default function SongPathScreen() {
   const handleReset = () => {
     abortRef.current?.abort();
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
   };
 
   const renderEndpointRow = (side: "start" | "end", label: string | null) => (
@@ -236,6 +269,8 @@ export default function SongPathScreen() {
           </HStack>
           <AudioMuseResults
             itemIds={itemIds}
+            directTracks={directTracks}
+            aiNote={aiNote}
             source={source}
             emptyMessage={t("app.audiomuse.path.noResults")}
             defaultPlaylistName={heading}

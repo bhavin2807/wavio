@@ -90,6 +90,9 @@ class BhavinNativeMediaPlayerView(
   private var pinchZoomEnabled: Boolean = true
   private var zoomScale: Float = 1.0f
   private var userPaused: Boolean = false
+  private var lastSyncHardSeekAt: Long = 0L
+  private var lastSyncRate: Float = 1.0f
+  private var lastSyncDriftMs: Long = 0L
 
   private val measureAndLayout = Runnable {
     if (width > 0 && height > 0) {
@@ -166,10 +169,11 @@ class BhavinNativeMediaPlayerView(
           put("height", vf?.height ?: 0)
           put("fps", if ((vf?.frameRate ?: -1f) > 0f) vf!!.frameRate.toDouble() else 0.0)
           put("bitrate", vf?.bitrate ?: 0)
+          put("driftMs", lastSyncDriftMs)
         }
         emitEvent(payload)
       }
-      mainHandler.postDelayed(this, 500L)
+      mainHandler.postDelayed(this, 350L)
     }
   }
 
@@ -780,7 +784,58 @@ class BhavinNativeMediaPlayerView(
         }
         "speed" -> {
           val spd = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0.5f, 2.5f) ?: 1.0f
+          lastSyncRate = spd
           exo.playbackParameters = PlaybackParameters(spd)
+        }
+        "syncTo" -> {
+          val targetMs = parts.getOrNull(1)?.toLongOrNull() ?: return@post
+          val wantPlay = parts.getOrNull(2) != "false"
+          val forceSeek = parts.getOrNull(3) == "force"
+          userPaused = !wantPlay
+          if (!wantPlay) {
+            if (exo.isPlaying) {
+              exo.playWhenReady = false
+              exo.pause()
+            }
+            if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
+              lastSyncRate = 1.0f
+              exo.playbackParameters = PlaybackParameters(1.0f)
+            }
+            return@post
+          }
+          if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) {
+            exo.prepare()
+          }
+          if (!exo.playWhenReady) {
+            exo.playWhenReady = true
+            exo.play()
+          }
+          if (exo.playbackState == Player.STATE_BUFFERING && !forceSeek) return@post
+          val dur = if (exo.duration == C.TIME_UNSET) 0L else exo.duration
+          val clamped = if (dur > 1000L) targetMs.coerceIn(0L, dur - 350L) else targetMs.coerceAtLeast(0L)
+          val cur = exo.currentPosition.coerceAtLeast(0L)
+          val diff = clamped - cur
+          val absDiff = kotlin.math.abs(diff)
+          lastSyncDriftMs = diff
+          val now = System.currentTimeMillis()
+          if (forceSeek || (absDiff > 360L && (now - lastSyncHardSeekAt) > 1100L)) {
+            if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
+              lastSyncRate = 1.0f
+              exo.playbackParameters = PlaybackParameters(1.0f)
+            }
+            lastSyncHardSeekAt = now
+            exo.seekTo((clamped + 50L).coerceAtLeast(0L))
+          } else if (absDiff > 50L) {
+            val step = if (absDiff > 180L) 0.055f else 0.025f
+            val nextRate = if (diff > 0L) (1.0f + step) else (1.0f - step)
+            if (kotlin.math.abs(lastSyncRate - nextRate) > 0.008f) {
+              lastSyncRate = nextRate
+              exo.playbackParameters = PlaybackParameters(nextRate)
+            }
+          } else if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
+            lastSyncRate = 1.0f
+            exo.playbackParameters = PlaybackParameters(1.0f)
+          }
         }
         "reload" -> {
           buildOrRebuildPlayer()

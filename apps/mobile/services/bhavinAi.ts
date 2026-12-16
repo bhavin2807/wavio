@@ -56,9 +56,25 @@ export async function fetchBhavinAiPlaylists(
   return rsp.data?.ok ? rsp.data : null;
 }
 
+export type BhavinAiMode =
+  | "playlist"
+  | "sound"
+  | "lyrics"
+  | "dj"
+  | "similar"
+  | "mood"
+  | "path"
+  | "fingerprint";
+
 export async function generateBhavinAiPromptMix(
   prompt: string,
-  opts?: { langs?: string[]; mode?: "playlist" | "sound" | "lyrics" | "dj" },
+  opts?: {
+    langs?: string[];
+    mode?: BhavinAiMode;
+    trackId?: string;
+    artist?: string;
+    count?: number;
+  },
 ): Promise<BhavinAiMix | null> {
   const session = await getBhavinMaSession();
   if (!session?.token) return null;
@@ -68,10 +84,13 @@ export async function generateBhavinAiPromptMix(
       prompt,
       langs: opts?.langs,
       mode: opts?.mode ?? "playlist",
+      trackId: opts?.trackId,
+      artist: opts?.artist,
+      count: opts?.count,
     },
     {
       headers: { Authorization: `Bearer ${session.token}` },
-      timeout: 30000,
+      timeout: 35000,
     },
   );
   return rsp.data?.mix ?? null;

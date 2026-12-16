@@ -1,4 +1,4 @@
-/* Bhavin Desktop & iOS PWA Super-App v6.0 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
+/* Bhavin Desktop & iOS PWA Super-App v6.1 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
  * SmartTube Highlights/Trailers, ERDB Rated Cinema & Actors, Real-LLM AI,
  * Multi-Language Profiles (Gujarati/Hindi/Kannada/Bhojpuri/English),
  * TiviMate 9x + 1+5 Focus + 20 Saved Multiview Setups, EPG Search & Nuvio Cloud Sync!
@@ -458,16 +458,27 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
   $("vid-title").textContent = title || "SmartTube In-App Player";
   $("vid-sub").textContent = "SmartTube Engine · SponsorBlock & Zero Ads";
   modal.classList.add("open");
+  const playNativeOrEmbed = (vid) => {
+    const hlsUrl = `${MA_BASE}/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`;
+    if (frame) frame.style.display = "none";
+    vEl.style.display = "block";
+    attachStream(vEl, hlsUrl, () => {
+      // Seamless fallback to patched SmartTube iframe if native HLS fails
+      try { vEl.pause(); vEl.style.display = "none"; } catch {}
+      frame.style.display = "block";
+      frame.src = `${MA_BASE}/bhavin/smarttube/player?v=${encodeURIComponent(vid)}&q=highres`;
+    });
+  };
   if (videoId) {
-    frame.src = `${MA_BASE}/bhavin/smarttube/player?v=${encodeURIComponent(videoId)}&q=highres`;
+    playNativeOrEmbed(videoId);
   } else if (highlightQuery) {
     $("vid-sub").textContent = "Resolving Official Highlights...";
     bhavinApi(`/bhavin/sports/highlight?q=${encodeURIComponent(highlightQuery)}`).then((res) => {
       const top = res?.videos?.[0];
       if (top?.ytId) {
         $("vid-title").textContent = top.title || title;
-        $("vid-sub").textContent = `${top.channel || "Official"} · SmartTube In-App`;
-        frame.src = `${MA_BASE}/bhavin/smarttube/player?v=${encodeURIComponent(top.ytId)}&q=highres`;
+        $("vid-sub").textContent = `${top.channel || "Official"} · SmartTube Native 4K/HD`;
+        playNativeOrEmbed(top.ytId);
       } else {
         $("vid-sub").textContent = "No official highlights found yet";
       }
@@ -1242,7 +1253,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v6.0 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v6.1 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 

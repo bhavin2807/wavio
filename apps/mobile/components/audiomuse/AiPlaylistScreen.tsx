@@ -21,6 +21,9 @@ import {
   AudioMuseChatError,
   generateChatPlaylist,
 } from "@/services/audioMuse/chat";
+import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
+import type { Child } from "@/services/openSubsonic/types";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
 import { goBackOrHome } from "@/utils/navigation";
 
@@ -41,6 +44,7 @@ export default function AiPlaylistScreen() {
     "--color-primary-50",
   ]) as string[];
 
+  const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const [prompt, setPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   // Progress lines repeat and carry no id of their own, so each gets a
@@ -49,6 +53,8 @@ export default function AiPlaylistScreen() {
   const [logLines, setLogLines] = useState<{ id: number; line: string }[]>([]);
   const logIdRef = useRef(0);
   const [itemIds, setItemIds] = useState<string[] | null>(null);
+  const [directTracks, setDirectTracks] = useState<Child[] | null>(null);
+  const [aiNote, setAiNote] = useState<string | undefined>(undefined);
   const [resultPrompt, setResultPrompt] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
@@ -66,7 +72,24 @@ export default function AiPlaylistScreen() {
     setIsGenerating(true);
     setLogLines([]);
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
     try {
+      // Primary: DeepSeek-V3.2 / OmniRouter Hi-Res Playlist Engine (understands exact prompt across Qobuz + Tidal + Navidrome!)
+      setLogLines([{ id: logIdRef.current++, line: "Curating with DeepSeek-V3.2 across Qobuz, Tidal & Navidrome Hi-Res..." }]);
+      const aiMix = await generateBhavinAiPromptMix(userInput, {
+        mode: "playlist",
+        langs: preferredLanguages,
+        count: 22,
+      });
+      if (aiMix?.tracks?.length) {
+        setResultPrompt(aiMix.title || userInput);
+        setDirectTracks(aiMix.tracks);
+        setAiNote(aiMix.subtitle || "DeepSeek-V3.2 Hi-Res Curation");
+        setItemIds([]);
+        return;
+      }
+      // Secondary: AudioMuse local chat pipeline
       const response = await generateChatPlaylist(userInput, {
         onLog: (line) =>
           setLogLines((lines) =>
@@ -81,9 +104,6 @@ export default function AiPlaylistScreen() {
       setItemIds(ids);
     } catch (error) {
       if (!controller.signal.aborted) {
-        // AudioMuse explains a refusal in its own words ("No AI provider
-        // selected", a missing key, an unusable query); relaying that beats a
-        // generic failure the user can't act on.
         showErrorToast(
           error instanceof AudioMuseChatError && error.message
             ? error.message
@@ -99,6 +119,8 @@ export default function AiPlaylistScreen() {
   const handleReset = () => {
     abortRef.current?.abort();
     setItemIds(null);
+    setDirectTracks(null);
+    setAiNote(undefined);
     setLogLines([]);
   };
 
@@ -140,8 +162,11 @@ export default function AiPlaylistScreen() {
           </HStack>
           <AudioMuseResults
             itemIds={itemIds}
+            directTracks={directTracks}
+            aiNote={aiNote}
             source={source}
             emptyMessage={t("app.audiomuse.prompt.noResults")}
+            defaultPlaylistName={resultPrompt}
           />
         </VStack>
       ) : (

@@ -19,6 +19,7 @@ import useAudioMuse, {
   selectEmptyReason,
 } from "@/stores/audioMuse";
 import { useCurrentMusicFolderIds } from "@/stores/musicFolders";
+import type { Child } from "@/services/openSubsonic/types";
 import type { QueueSource } from "@/stores/queue";
 import { loadingData } from "@/utils/loadingData";
 
@@ -27,6 +28,8 @@ import { loadingData } from "@/utils/loadingData";
 // backend — not this component — decides how ids resolve.
 export default function AudioMuseResults({
   itemIds,
+  directTracks,
+  aiNote,
   source,
   emptyMessage,
   canSave = true,
@@ -40,6 +43,10 @@ export default function AudioMuseResults({
   /** Scrolls with the list, above the count and actions. */
   header?: ReactNode;
   itemIds: string[];
+  /** Pre-resolved Hi-Res tracks from DeepSeek-V3.2 / Bhavin AI fallback when AudioMuse index is empty or unavailable. */
+  directTracks?: Child[] | null;
+  /** Optional subtitle note shown above song count (e.g. model name). */
+  aiNote?: string;
   source: QueueSource;
   emptyMessage?: string;
   canSave?: boolean;
@@ -53,21 +60,33 @@ export default function AudioMuseResults({
 
   const selectedFolderIds = useCurrentMusicFolderIds();
   const searchFolderIds = useSearchMusicFolderIds();
-  const { data, isLoading, error } = useHydratedTracks(itemIds, {
-    musicFolderIds: isSearch ? searchFolderIds : selectedFolderIds,
-  });
+  const hasDirect = Boolean(directTracks && directTracks.length > 0);
+  const { data, isLoading: hydrating, error: hydrateError } = useHydratedTracks(
+    hasDirect ? [] : itemIds,
+    {
+      musicFolderIds: isSearch ? searchFolderIds : selectedFolderIds,
+    },
+  );
+  const isLoading = hasDirect ? false : hydrating;
+  const error = hasDirect ? null : hydrateError;
   const recommendable = useWithoutUnrecommended(data?.tracks);
-  const tracks = isSearch ? data?.tracks : recommendable;
-  const outsideSelectionCount = data?.outsideSelection ?? 0;
+  const tracks = hasDirect
+    ? (directTracks ?? [])
+    : isSearch
+      ? data?.tracks
+      : recommendable;
+  const outsideSelectionCount = hasDirect ? 0 : (data?.outsideSelection ?? 0);
   const handleTrackPress = useTrackListPress(tracks, source);
   const analyzedTrackCount = useAudioMuse((store) => store.analyzedTrackCount);
   const clapIndexedCount = useAudioMuse((store) => store.clapIndexedCount);
 
   // The generator answers with ids the library may no longer have; saying so
   // beats silently returning a shorter playlist than the count promised.
-  const missingCount = data
-    ? itemIds.length - data.tracks.length - outsideSelectionCount
-    : 0;
+  const missingCount = hasDirect
+    ? 0
+    : data
+      ? itemIds.length - data.tracks.length - outsideSelectionCount
+      : 0;
 
   // An empty result set usually means the query matched nothing — but on a
   // deployment that never finished (or never ran) an analysis it means the index
@@ -104,6 +123,11 @@ export default function AudioMuseResults({
         <VStack className="pb-2 gap-y-3">
           {header}
           <VStack className="gap-y-1 px-6">
+            {aiNote ? (
+              <Text className="text-emerald-400 text-xs font-semibold" numberOfLines={2}>
+                ✨ {aiNote}
+              </Text>
+            ) : null}
             <Text className="text-primary-100" numberOfLines={1}>
               {t("app.shared.songCount", { count: tracks?.length ?? 0 })}
             </Text>

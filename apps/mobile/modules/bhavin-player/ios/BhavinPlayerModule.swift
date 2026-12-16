@@ -283,6 +283,8 @@ public class BhavinPlayerModule: Module {
       Prop("aspectMode") { (view: BhavinIosMediaPlayerView, mode: String?) in
         view.setAspectMode(mode)
       }
+      Prop("preferHindiAudio") { (_ view: BhavinIosMediaPlayerView, _ enabled: Bool) in }
+      Prop("preferredAudioLangs") { (_ view: BhavinIosMediaPlayerView, _ langs: String?) in }
       Prop("pinchZoomEnabled") { (_ view: BhavinIosMediaPlayerView, _ enabled: Bool) in }
       Prop("cutoutFullscreen") { (_ view: BhavinIosMediaPlayerView, _ enabled: Bool) in }
       Prop("command") { (view: BhavinIosMediaPlayerView, cmd: String?) in

@@ -1098,7 +1098,7 @@ export async function fetchBhavinAiDj(params: {
       },
       {
         headers: { Authorization: `Bearer ${session.token}` },
-        timeout: 25000,
+        timeout: 35000,
       },
     );
     return rsp.data?.ok ? rsp.data : null;
