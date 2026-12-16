@@ -62,10 +62,11 @@ export default function LyricsBody({
     karaokeWordFill &&
     visible &&
     groups.some((rows) => rows.some((row) => row.fill));
-  const { currentIndex, scrollIndex, position } = useLyricsLineIndex(lyrics, {
-    frameAccurate: fillEnabled,
-    scrollLeadMs: SCROLL_LEAD_MS,
-  });
+  const { currentIndex, scrollIndex, position, virtualStarts } =
+    useLyricsLineIndex(lyrics, {
+      frameAccurate: fillEnabled,
+      scrollLeadMs: SCROLL_LEAD_MS,
+    });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: lyrics is the trigger: new lyrics invalidate the measured line layouts
   useEffect(() => {
@@ -111,15 +112,18 @@ export default function LyricsBody({
           }}
           contentContainerStyle={{
             paddingTop: 32,
-            // Lets the last lines scroll up to the anchor too.
-            paddingBottom: synced
-              ? Math.max(32, containerHeight * (1 - ACTIVE_LINE_ANCHOR))
-              : 32,
+            // Lets the last lines scroll up to the anchor for BOTH synced & plain lyrics!
+            paddingBottom: Math.max(
+              32,
+              containerHeight * (1 - ACTIVE_LINE_ANCHOR),
+            ),
             paddingHorizontal: 24,
           }}
         >
           {lyrics?.line.map((line, index) => {
             const { start } = line;
+            const effectiveStart =
+              synced && start != null ? start : virtualStarts?.[index];
             const agent = getAgentForLine(lyrics, index);
             const isActive = index === currentIndex;
             return (
@@ -137,16 +141,17 @@ export default function LyricsBody({
                   rows={groups[index] ?? []}
                   sizes={sizes}
                   isActive={isActive}
-                  isPast={index < currentIndex}
+                  isPast={currentIndex >= 0 && index < currentIndex}
                   align={agentAlign(agent?.role)}
                   muted={agent?.role === "bg" || agent?.role === "group"}
-                  plain={!synced}
+                  plain={false}
                   karaoke={karaokeEnabled}
                   fillPosition={isActive && fillEnabled ? position : undefined}
                   offsetMs={offsetMs}
                   onPress={
-                    synced && start != null
-                      ? () => seekTo(Math.max(0, (start - offsetMs) / 1000))
+                    effectiveStart != null
+                      ? () =>
+                          seekTo(Math.max(0, (effectiveStart - offsetMs) / 1000))
                       : undefined
                   }
                 />

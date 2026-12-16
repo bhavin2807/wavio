@@ -1,8 +1,10 @@
 package expo.modules.bhavinplayer
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognizerIntent
 import android.util.Rational
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -41,6 +44,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -823,6 +827,8 @@ class BhavinPlayerModule : Module() {
   private var recStartMs: Long = 0L
   private var recPath: String = ""
   private var recThread: Thread? = null
+  private val voiceReqCode = 28071
+  private var pendingVoicePromise: Promise? = null
 
   private fun stopPvrInternal(): Map<String, Any> {
     recActive.set(false)
@@ -945,6 +951,48 @@ class BhavinPlayerModule : Module() {
 
     OnDestroy {
       stopPvrInternal()
+      pendingVoicePromise?.resolve("")
+      pendingVoicePromise = null
+    }
+
+    AsyncFunction("startVoiceSearchAsync") { prompt: String?, promise: Promise ->
+      val act = appContext.currentActivity
+      if (act == null) {
+        promise.resolve("")
+        return@AsyncFunction
+      }
+      pendingVoicePromise?.resolve("")
+      pendingVoicePromise = promise
+      try {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+          putExtra(
+            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+          )
+          putExtra(
+            RecognizerIntent.EXTRA_PROMPT,
+            prompt ?: "Speak song, artist, podcast, audiobook, TV or movie..."
+          )
+          putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        act.startActivityForResult(intent, voiceReqCode)
+      } catch (_: Throwable) {
+        pendingVoicePromise = null
+        promise.resolve("")
+      }
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode == voiceReqCode) {
+        val p = pendingVoicePromise
+        pendingVoicePromise = null
+        if (payload.resultCode == Activity.RESULT_OK) {
+          val matches = payload.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+          p?.resolve(matches?.firstOrNull()?.trim() ?: "")
+        } else {
+          p?.resolve("")
+        }
+      }
     }
 
     View(BhavinNativeMediaPlayerView::class) {

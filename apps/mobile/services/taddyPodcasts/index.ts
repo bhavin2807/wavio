@@ -1,4 +1,5 @@
 import axios from "axios";
+import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
 import i18n from "@/config/i18n";
 import { reportError } from "@/services/errorReporting";
 import usePodcasts from "@/stores/podcasts";
@@ -29,7 +30,15 @@ const taddyPodcastsApiInstance = axios.create({
 taddyPodcastsApiInstance.interceptors.request.use(
   (config) => {
     const { taddyPodcastsApiKey, taddyPodcastsUserId } = usePodcasts.getState();
-    if (taddyPodcastsApiKey && taddyPodcastsUserId) {
+    const useBhavinBackend =
+      !taddyPodcastsApiKey ||
+      taddyPodcastsApiKey === "bhavin-live" ||
+      !taddyPodcastsUserId ||
+      taddyPodcastsUserId === "bhavin-live";
+    if (useBhavinBackend) {
+      config.baseURL = `${BHAVIN_MA_SUBSONIC_URL}/bhavin/podcasts/graphql`;
+    } else {
+      config.baseURL = "https://api.taddy.org";
       config.headers["X-API-KEY"] = taddyPodcastsApiKey;
       config.headers["X-USER-ID"] = taddyPodcastsUserId;
     }

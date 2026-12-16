@@ -44,6 +44,7 @@ export type BhavinPlayerViewProps = ViewProps & {
 
 type BhavinPlayerNativeMod = {
   enterPipMode?(aspectW: number, aspectH: number): boolean;
+  startVoiceSearchAsync?(prompt?: string): Promise<string>;
   startRecording?(
     url: string,
     headersJson: string | null,
@@ -73,6 +74,17 @@ export function enterBhavinPipMode(aspectW = 16, aspectH = 9): boolean {
     return NativePlayerModule?.enterPipMode?.(aspectW, aspectH) ?? false;
   } catch {
     return false;
+  }
+}
+
+export async function startBhavinVoiceSearch(
+  prompt = "Speak song, artist, podcast, audiobook, TV or movie...",
+): Promise<string> {
+  try {
+    const res = await NativePlayerModule?.startVoiceSearchAsync?.(prompt);
+    return typeof res === "string" ? res.trim() : "";
+  } catch {
+    return "";
   }
 }
 

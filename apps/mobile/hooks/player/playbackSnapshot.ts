@@ -27,8 +27,21 @@ function currentTrackDuration(): number {
 // duration would peg progress past its end (bar jumps to the end, total-time
 // label shrinks). Whenever an offset is in play, use the full metadata duration.
 function resolveDuration(rawDuration: number): number {
-  if (getStreamStartOffset() > 0) return currentTrackDuration();
-  return rawDuration || currentTrackDuration();
+  const meta = currentTrackDuration();
+  if (getStreamStartOffset() > 0 && meta > 0) return meta;
+  // Guard against bogus container/live-FLAC durations (e.g. 46:36 on a 4:36 song):
+  // whenever server track metadata provides a real duration, reject wildly off values.
+  if (
+    meta > 0 &&
+    (!rawDuration ||
+      !Number.isFinite(rawDuration) ||
+      rawDuration <= 0 ||
+      rawDuration > meta * 1.35 ||
+      rawDuration < meta * 0.5)
+  ) {
+    return meta;
+  }
+  return rawDuration || meta;
 }
 
 function readLocalSnapshot(): PlaybackSnapshot {

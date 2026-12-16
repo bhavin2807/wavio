@@ -38,6 +38,7 @@ import { useCanSearchByRecording } from "@/hooks/audioMuse/useCanSearchByRecordi
 import { useGenres } from "@/hooks/backend/useBrowsing";
 import { useCapabilities } from "@/hooks/useCapabilities";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { Genre } from "@/services/openSubsonic/types";
 import useApp from "@/stores/app";
 import useAuth from "@/stores/auth";
@@ -150,6 +151,17 @@ export default function SearchScreen() {
     router.navigate("/(app)/(tabs)/(search)/recent-searches");
   };
 
+  const handleVoiceSearchPress = async () => {
+    const spoken = await startBhavinVoiceSearch(
+      "Speak song, artist, podcast, audiobook, TV or movie...",
+    );
+    if (spoken) {
+      router.navigate(
+        `/(app)/(tabs)/(search)/search-results?query=${encodeURIComponent(spoken)}`,
+      );
+    }
+  };
+
   // Where people look for "what's this song?".
   const showRecordingSearch = useCanSearchByRecording();
   const handleRecordingSearchPress = () => {
@@ -211,13 +223,20 @@ export default function SearchScreen() {
               </Text>
             </HStack>
           </FadeOutScaleDown>
+          <FadeOutScaleDown
+            testID="voice-search-button"
+            onPress={() => void handleVoiceSearchPress()}
+            className="py-3 px-3"
+          >
+            <Mic size={22} color="#10b981" />
+          </FadeOutScaleDown>
           {showRecordingSearch && (
             <FadeOutScaleDown
               testID="recording-search-button"
               onPress={handleRecordingSearchPress}
               className="py-3 px-3"
             >
-              <Mic size={22} color={gray500} />
+              <Mic size={20} color={gray500} />
             </FadeOutScaleDown>
           )}
         </HStack>

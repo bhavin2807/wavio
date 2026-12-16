@@ -92,25 +92,25 @@ jobs:
             ls -lh "../../dist/$IPA_NAME"
           }
 
-          build_one "friends" "Bhavin-iOS-5.1.0.ipa" "$FRIENDS_USER" "$FRIENDS_PASS"
-          build_one "personal" "Bhavin-iOS-Personal-5.1.0.ipa" "$PERSONAL_USER" "$PERSONAL_PASS"
+          build_one "friends" "Bhavin-iOS-5.2.0.ipa" "$FRIENDS_USER" "$FRIENDS_PASS"
+          build_one "personal" "Bhavin-iOS-Personal-5.2.0.ipa" "$PERSONAL_USER" "$PERSONAL_PASS"
 
       - name: Upload Friends iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Bhavin-iOS-friends-ipa
-          path: dist/Bhavin-iOS-5.1.0.ipa
+          path: dist/Bhavin-iOS-5.2.0.ipa
           retention-days: 30
 
       - name: Upload Personal iOS IPA Artifact (Private)
         uses: actions/upload-artifact@v4
         with:
           name: Bhavin-iOS-personal-ipa
-          path: dist/Bhavin-iOS-Personal-5.1.0.ipa
+          path: dist/Bhavin-iOS-Personal-5.2.0.ipa
           retention-days: 30
 
-      - name: Publish clean public iOS IPA to GitHub Release v5.1.0
+      - name: Publish clean public iOS IPA to GitHub Release v5.2.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v5.1.0 dist/Bhavin-iOS-5.1.0.ipa --clobber -R "${{ github.repository }}"
+          gh release upload v5.2.0 dist/Bhavin-iOS-5.2.0.ipa --clobber -R "${{ github.repository }}"

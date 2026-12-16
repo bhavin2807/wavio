@@ -323,9 +323,14 @@ export const cacheEstimatedBytes = (track: CacheableTrack): number => {
 export const offlineFileInfo = (
   track: Child,
 ): { url: string; suffix: string } => {
+  const baseDl = downloadUrl(track.id);
+  const maxQualityUrl =
+    baseDl.includes("/rest/download") && !baseDl.includes("hires=1")
+      ? `${baseDl}&format=raw&hires=1`
+      : baseDl;
   const original = {
-    url: downloadUrl(track.id),
-    suffix: track.suffix || "mp3",
+    url: maxQualityUrl,
+    suffix: track.suffix || "flac",
   };
   const { downloadFormat: format, downloadMaxBitRate } = useAppBase.getState();
   if (format === "raw") return original;

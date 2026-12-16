@@ -195,6 +195,42 @@ export default function BhavinVideoModal({
     };
   }, [visible, isLandscape, stretchMode]);
 
+  // Keep YouTube video playing continuously across portrait <-> landscape rotations!
+  useEffect(() => {
+    if (!visible || !ytPlayerUrl) return;
+    const wantPlay =
+      audioModeRef.current === "yt" ? ytFreePlaying : isPlayingRef.current;
+    const kick = () => {
+      sendJs(
+        `window.__bhavinResumeAfterRotate && window.__bhavinResumeAfterRotate(${wantPlay ? "true" : "false"});`,
+      );
+      if (audioModeRef.current === "flac" && wantPlay) {
+        const { pos } = computeInterpolatedAudioPos();
+        const lead = btSyncLeadMsRef.current / 1000;
+        const target = Math.max(0, pos + effectiveAutoOffset + lead);
+        sendJs(
+          `window.__bhavinSync && window.__bhavinSync(${target.toFixed(3)}, true);`,
+        );
+      }
+    };
+    const t1 = setTimeout(kick, 180);
+    const t2 = setTimeout(kick, 600);
+    const t3 = setTimeout(kick, 1200);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [
+    visible,
+    isLandscape,
+    ytPlayerUrl,
+    ytFreePlaying,
+    effectiveAutoOffset,
+    computeInterpolatedAudioPos,
+    sendJs,
+  ]);
+
   // Fetch ranked YouTube candidates when track changes
   useEffect(() => {
     if (!visible || !track?.title) return;

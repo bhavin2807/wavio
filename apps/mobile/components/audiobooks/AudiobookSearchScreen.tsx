@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
+import Mic from "lucide-react-native/icons/mic";
 import Search from "lucide-react-native/icons/search";
 import X from "lucide-react-native/icons/x";
 import { useState } from "react";
@@ -25,6 +26,7 @@ import {
 } from "@/hooks/audiobooks/useAudiobooks";
 import useDebounce from "@/hooks/useDebounce";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import { goBackOrHome } from "@/utils/navigation";
 
 export default function AudiobookSearchScreen() {
@@ -53,6 +55,16 @@ export default function AudiobookSearchScreen() {
     debounce.cancel();
     setTerm("");
     setDebouncedTerm("");
+  };
+
+  const handleVoiceSearch = async () => {
+    const spoken = await startBhavinVoiceSearch(
+      "Speak audiobook title or author...",
+    );
+    if (!spoken) return;
+    debounce.cancel();
+    setTerm(spoken);
+    setDebouncedTerm(spoken);
   };
 
   const books = data?.books ?? [];
@@ -93,6 +105,12 @@ export default function AudiobookSearchScreen() {
                 autoCorrect={false}
                 autoFocus
               />
+              <InputSlot
+                className="pr-3"
+                onPress={() => void handleVoiceSearch()}
+              >
+                <Mic size={22} color="#10b981" />
+              </InputSlot>
               {term.length > 0 && (
                 <InputSlot className="pr-3" onPress={handleClear}>
                   <InputIcon as={X} size="xl" />

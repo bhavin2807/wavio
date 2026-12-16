@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ChevronDownIcon from "lucide-react-native/icons/chevron-down";
+import Mic from "lucide-react-native/icons/mic";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import X from "lucide-react-native/icons/x";
 import { useMemo, useRef } from "react";
@@ -53,6 +54,7 @@ import { Text } from "@/components/ui/text";
 import { VStack } from "@/components/ui/vstack";
 import { useInfiniteSearchPodcasts } from "@/hooks/taddyPodcasts/usePodcasts";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import {
   Country,
   Genre,
@@ -168,6 +170,14 @@ function PodcastsSearchScreen() {
     queryClient.invalidateQueries({ queryKey: ["taddyPodcasts:search"] });
   };
 
+  const handleVoiceSearchPress = async () => {
+    const spoken = await startBhavinVoiceSearch(
+      "Speak podcast name, host or topic...",
+    );
+    if (!spoken) return;
+    form.setFieldValue("query", spoken);
+  };
+
   const handlePresentFiltersPress = () => {
     KeyboardController.dismiss();
     filtersSheetRef.current?.present();
@@ -249,6 +259,12 @@ function PodcastsSearchScreen() {
                     enterKeyHint="search"
                     autoFocus
                   />
+                  <InputSlot
+                    className="pr-3"
+                    onPress={() => void handleVoiceSearchPress()}
+                  >
+                    <Mic size={22} color="#10b981" />
+                  </InputSlot>
                   <InputSlot className="pr-3" onPress={handleSearchClearPress}>
                     <InputIcon as={X} size="xl" />
                   </InputSlot>

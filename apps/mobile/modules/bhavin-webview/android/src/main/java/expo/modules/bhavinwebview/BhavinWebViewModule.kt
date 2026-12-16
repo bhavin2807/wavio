@@ -108,6 +108,11 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    try {
+      webView.onResume()
+      webView.resumeTimers()
+    } catch (_: Throwable) {
+    }
     if (pinchZoomEnabled && defaultStretch) {
       applyModalCutoutAndImmersive(true)
     }
@@ -115,6 +120,11 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
+    try {
+      webView.onResume()
+      webView.resumeTimers()
+    } catch (_: Throwable) {
+    }
     if (defaultStretch && w > 0 && h > 0) {
       post {
         zoomScale = computeStretchScale()
@@ -311,11 +321,8 @@ class BhavinNativeWebView(context: Context, appContext: AppContext) : ExpoView(c
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    try {
-      webView.evaluateJavascript("try{if(window.__bhavinStop)window.__bhavinStop();}catch(e){}", null)
-      webView.onPause()
-    } catch (_: Throwable) {
-    }
+    // Do NOT pause/stop WebView on transient detach during portrait<->landscape
+    // window cutout relayouts — React explicitly runs __bhavinStop() when closing the modal.
   }
 }
 

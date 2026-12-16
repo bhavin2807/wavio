@@ -5,6 +5,7 @@ import EyeOff from "lucide-react-native/icons/eye-off";
 import Folder from "lucide-react-native/icons/folder";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
+import Mic from "lucide-react-native/icons/mic";
 import Play from "lucide-react-native/icons/play";
 import RadioIcon from "lucide-react-native/icons/radio";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
@@ -37,7 +38,10 @@ import {
   BhavinSportsHubView,
 } from "@/components/bhavin/BhavinSportsAndCalendarViews";
 import { TAB_BAR_CONTENT_HEIGHT } from "@/components/FloatingPlayer";
-import { BhavinPlayerView } from "@/modules/bhavin-player";
+import {
+  BhavinPlayerView,
+  startBhavinVoiceSearch,
+} from "@/modules/bhavin-player";
 import {
   type BhavinCinemaCard,
   type BhavinCinemaEpisode,
@@ -1350,6 +1354,17 @@ export default function BhavinWatchTabScreen() {
                   paddingHorizontal: 8,
                 }}
               />
+              <Pressable
+                onPress={async () => {
+                  const spoken = await startBhavinVoiceSearch(
+                    "Speak TV channel, sport or show name...",
+                  );
+                  if (spoken) setIptvQuery(spoken);
+                }}
+                style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+              >
+                <Mic size={16} color="#10b981" />
+              </Pressable>
               {iptvQuery ? (
                 <Pressable onPress={() => setIptvQuery("")}>
                   <X size={15} color="#9ca3af" />
@@ -1918,6 +1933,19 @@ export default function BhavinWatchTabScreen() {
                     paddingHorizontal: 8,
                   }}
                 />
+                <Pressable
+                  onPress={async () => {
+                    const spoken = await startBhavinVoiceSearch(
+                      "Speak movie or web series name...",
+                    );
+                    if (spoken) {
+                      setCinemaQuery(spoken);
+                    }
+                  }}
+                  style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+                >
+                  <Mic size={16} color="#10b981" />
+                </Pressable>
                 {cinemaQuery ? (
                   <Pressable
                     onPress={() => {

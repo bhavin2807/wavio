@@ -17,8 +17,16 @@ import {
   isAudiobookshelfSource,
 } from "@/services/audiobooks/audiobookshelf";
 import {
+  bhavinAudiobookCoverUri,
+  bhavinAudiobookGetBook,
+  bhavinAudiobookReadBooks,
+  bhavinAudiobookSearch,
+  bhavinAudiobookShelves,
+} from "@/services/audiobooks/bhavinStream";
+import {
   type AudiobookSource,
   audiobookSourceOf,
+  isBhavinAudiobookId,
   nativeAudiobookId,
 } from "@/services/audiobooks/ids";
 import {
@@ -81,6 +89,8 @@ export function audiobookSources(): AudiobookSource[] {
   const sources: AudiobookSource[] = [];
   if (isAudiobookshelfSource()) sources.push("audiobookshelf");
   if (isJellyfinAudiobookSource()) sources.push("jellyfin");
+  // Zero-disk cloud/archive streaming audiobooks are ALWAYS available on Bhavin!
+  sources.push("bhavin");
   return sources;
 }
 
@@ -90,7 +100,9 @@ export function hasAudiobookSource(): boolean {
 
 /** Whether a book's server can be asked for it right now. */
 export function isAudiobookServerReachable(id: string): boolean {
-  return audiobookSourceOf(id) === "jellyfin"
+  const src = audiobookSourceOf(id);
+  if (src === "bhavin") return getIsOnline();
+  return src === "jellyfin"
     ? getIsEffectivelyOnline()
     : getIsOnline() && isAudiobookshelfConnected();
 }
@@ -121,6 +133,9 @@ export function audiobookCoverUri(
   width = 400,
 ): string | undefined {
   if (!id) return undefined;
+  if (isBhavinAudiobookId(id)) {
+    return bhavinAudiobookCoverUri(id);
+  }
   if (audiobookSourceOf(id) === "jellyfin") {
     return artworkUrl(nativeAudiobookId(id), width) || undefined;
   }
@@ -137,11 +152,14 @@ export function audiobookAuthorImageUri(id: string): string | undefined {
 }
 
 export async function getShelves(source: AudiobookSource): Promise<Shelf[]> {
+  if (source === "bhavin") return bhavinAudiobookShelves();
   return source === "jellyfin" ? jellyfinShelves() : absShelves();
 }
 
 export function getBook(id: string): Promise<BookDetail> {
-  return audiobookSourceOf(id) === "jellyfin" ? jellyfinBook(id) : absBook(id);
+  const src = audiobookSourceOf(id);
+  if (src === "bhavin") return bhavinAudiobookGetBook(id);
+  return src === "jellyfin" ? jellyfinBook(id) : absBook(id);
 }
 
 export async function browseBooks(
@@ -156,9 +174,11 @@ export async function browseBooks(
     async (source) => {
       const offset = start[source] ?? 0;
       const window =
-        source === "jellyfin"
-          ? await jellyfinReadBooks(query, offset, count)
-          : await absReadBooks(query, offset, count);
+        source === "bhavin"
+          ? await bhavinAudiobookReadBooks(offset, count)
+          : source === "jellyfin"
+            ? await jellyfinReadBooks(query, offset, count)
+            : await absReadBooks(query, offset, count);
       return [source, window] as const;
     },
   );
@@ -234,6 +254,7 @@ export async function searchAudiobooks(term: string): Promise<SearchResults> {
   const results = await fromEach({
     audiobookshelf: () => absSearch(term),
     jellyfin: () => jellyfinSearch(term),
+    bhavin: () => bhavinAudiobookSearch(term),
   });
   return {
     books: results.flatMap((r) => r.books),

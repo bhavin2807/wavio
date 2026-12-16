@@ -99,9 +99,9 @@ export interface RecommendationParams {
 }
 
 const DEFAULT_TADDY_API_KEY =
-  process.env.EXPO_PUBLIC_TADDY_PODCASTS_API_KEY || "";
+  process.env.EXPO_PUBLIC_TADDY_PODCASTS_API_KEY || "bhavin-live";
 const DEFAULT_TADDY_USER_ID =
-  process.env.EXPO_PUBLIC_TADDY_PODCASTS_API_USER_ID || "";
+  process.env.EXPO_PUBLIC_TADDY_PODCASTS_API_USER_ID || "bhavin-live";
 const DEFAULT_TADDY_LANGUAGE =
   (process.env.EXPO_PUBLIC_TADDY_PODCASTS_API_LANGUAGE as
     | keyof typeof Language
@@ -109,7 +109,7 @@ const DEFAULT_TADDY_LANGUAGE =
 const DEFAULT_TADDY_COUNTRY =
   (process.env.EXPO_PUBLIC_TADDY_PODCASTS_API_COUNTRY as
     | keyof typeof Country
-    | undefined) || "UNITED_STATES_OF_AMERICA";
+    | undefined) || "INDIA";
 
 const MAX_PROGRESS_ENTRIES = 50;
 

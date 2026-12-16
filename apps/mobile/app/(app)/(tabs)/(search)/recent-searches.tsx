@@ -23,6 +23,7 @@ import { useSearch3 } from "@/hooks/backend/useSearching";
 import useDebounce from "@/hooks/useDebounce";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import useSearchMusicFolderIds from "@/hooks/useSearchMusicFolderIds";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { AlbumID3, ArtistID3, Child } from "@/services/openSubsonic/types";
 import useRecentSearches, { type RecentSearch } from "@/stores/recentSearches";
 import { goBackOrHome } from "@/utils/navigation";
@@ -100,6 +101,23 @@ export default function RecentSearchesScreen() {
     form.setFieldValue("query", "");
   };
 
+  const handleVoiceSearch = async () => {
+    const spoken = await startBhavinVoiceSearch(
+      "Speak song, artist, podcast, audiobook, TV or movie...",
+    );
+    if (!spoken) return;
+    form.setFieldValue("query", spoken);
+    setDebouncedQuery(spoken);
+    addRecentSearch({
+      id: `query:${spoken}`,
+      title: spoken,
+      type: "query",
+    });
+    router.navigate(
+      `/(app)/(tabs)/(search)/search-results?query=${encodeURIComponent(spoken)}`,
+    );
+  };
+
   const handleOnSumbit = () => {
     const trimmed = query.trim();
     if (trimmed.length > 0) {
@@ -145,6 +163,13 @@ export default function RecentSearchesScreen() {
                   enterKeyHint="search"
                   onSubmitEditing={handleOnSumbit}
                 />
+                <InputSlot
+                  testID="voice-search-button"
+                  className="pr-3"
+                  onPress={() => void handleVoiceSearch()}
+                >
+                  <Mic size={22} color="#10b981" />
+                </InputSlot>
                 {canSearchByRecording && (
                   <InputSlot
                     testID="recording-search-button"

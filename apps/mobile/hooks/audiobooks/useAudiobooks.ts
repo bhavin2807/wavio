@@ -80,6 +80,8 @@ function useSources() {
     const jellyfin = isJellyfin && jellyfinLibraries.length > 0;
     if (abs) sources.push("audiobookshelf");
     if (jellyfin) sources.push("jellyfin");
+    // Bhavin zero-disk cloud/archive streaming audiobooks are ALWAYS ready!
+    sources.push("bhavin");
     return {
       sources,
       key: [
@@ -88,6 +90,7 @@ function useSources() {
         jellyfin
           ? `${scope}|${jellyfinLibraries.map((l) => l.id).join(",")}`
           : null,
+        "bhavin",
       ] as const,
       absKey: ["abs", absUrl, absUser] as const,
       enabled: sources.length > 0,

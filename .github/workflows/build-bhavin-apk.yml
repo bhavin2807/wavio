@@ -138,10 +138,10 @@ jobs:
           path: dist/${{ matrix.apk_filename }}
           retention-days: 30
 
-      - name: Publish clean Friends APK to GitHub Release v5.1.0
+      - name: Publish clean Friends APK to GitHub Release v5.2.0
         if: matrix.edition == 'friends'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/Bhavin-Friends.apk dist/Bhavin.apk
-          gh release upload v5.1.0 dist/Bhavin-Friends.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"
+          gh release upload v5.2.0 dist/Bhavin-Friends.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"

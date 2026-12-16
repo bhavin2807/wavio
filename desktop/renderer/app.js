@@ -1,6 +1,6 @@
-/* Bhavin Desktop & iOS PWA Super-App v5.1 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
- * Unified Feishin Music + Roon Signal Path + Plexamp FFT Visualizer + TiviMate Live TV/EPG/9x Multiview +
- * Built-In PrivadoVPN HTTP Tunnel + Nuvio 4K Cinema (Hindi/Gujarati Auto-Best) + Symfonium AutoEQ DSP + Nuvio Cloud Sync
+/* Bhavin Desktop & iOS PWA Super-App v5.2 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
+ * Unified Feishin Music + Voice Mic Search + Live Podcasts & Audiobooks Streaming + 100% EPG +
+ * PrivadoVPN HTTP Tunnel + Nuvio 4K Cinema (Hindi/Gujarati Auto-Best) + Symfonium AutoEQ DSP + Nuvio Cloud Sync
  */
 const MA_BASE = "https://ma.bhavin.lat/subsonic";
 const NUVIO_API = "https://api.nuvio.tv";
@@ -480,23 +480,99 @@ async function renderView() {
       root.innerHTML = `<div class="panel-box"><h3>MyTVOnline+ Universal Global Search</h3><p style="color:#9ca3af;font-size:13px;">Type any song, artist, TV channel, sports match, movie, or web series in the top bar to search Music (Spotify/Tidal/Qobuz/FLAC), Live TV/EPG, and 4K Cinema at once.</p></div>`;
       return;
     }
-    root.innerHTML = `<p style="color:#10b981;">Searching Music + Live TV/EPG + 4K Cinema for "${q}"...</p>`;
-    const [mRes, cRes] = await Promise.all([
+    root.innerHTML = `<p style="color:#10b981;">Searching Music + Podcasts + Audiobooks + Live TV/EPG + 4K Cinema for "${q}"...</p>`;
+    const [mRes, cRes, abRes, podRes] = await Promise.all([
       subsonicGet("search3", { query: q, songCount: "18", albumCount: "6", artistCount: "6" }).catch(() => null),
       bhavinApi(`/bhavin/cinema/search?q=${encodeURIComponent(q)}`).catch(() => null),
+      bhavinApi(`/bhavin/audiobooks/search?q=${encodeURIComponent(q)}`).catch(() => null),
+      bhavinApi("/bhavin/podcasts/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: "query($term:String){search(term:$term){podcastSeries{uuid name authorName imageUrl} podcastEpisodes{uuid name audioUrl duration}}}",
+          variables: { term: q },
+        }),
+      }).catch(() => null),
     ]);
     const songs = mRes?.searchResult3?.song || [];
     const tvMatches = state.channels.filter((c) => `${c.name} ${c.group} ${c.now?.title || ""}`.toLowerCase().includes(q.toLowerCase())).slice(0, 18);
     const movies = [...(cRes?.movies || []), ...(cRes?.series || [])].slice(0, 18);
+    const podcasts = (podRes?.data?.search?.podcastSeries || []).slice(0, 12);
+    const books = (abRes?.books || []).slice(0, 12);
 
     root.innerHTML = `
       <h3 class="section-title">🎵 Songs (${songs.length})</h3>
       <div class="channel-list" id="sr-songs"></div>
+      <h3 class="section-title">🎙 Podcasts (${podcasts.length})</h3>
+      <div class="channel-list" id="sr-pods"></div>
+      <h3 class="section-title">📚 Streaming Audiobooks (${books.length})</h3>
+      <div class="channel-list" id="sr-books"></div>
       <h3 class="section-title">📺 Live TV &amp; EPG (${tvMatches.length})</h3>
       <div class="channel-list" id="sr-tv"></div>
       <h3 class="section-title">🎬 4K Cinema (${movies.length})</h3>
       <div class="grid-cards" id="sr-cin"></div>
     `;
+    $("sr-pods").innerHTML = podcasts.map((p, i) => `
+      <div class="channel-row" data-podi="${i}">
+        <img src="${p.imageUrl || "../assets/icon.png"}" />
+        <div class="info">
+          <div style="font-weight:800;font-size:13px;">${p.name}</div>
+          <div style="font-size:11px;color:#10b981;">${p.authorName || "Podcast · Live Stream"}</div>
+        </div>
+        <button class="btn">▶ Latest</button>
+      </div>`).join("") || `<div style="color:#6b7280;font-size:12px;">No podcasts found</div>`;
+    $("sr-pods").querySelectorAll("[data-podi]").forEach((el) => {
+      el.onclick = async () => {
+        const p = podcasts[Number(el.dataset.podi)];
+        const detail = await bhavinApi("/bhavin/podcasts/graphql", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: "query($uuid:ID){getPodcastSeries(uuid:$uuid){name imageUrl episodes{uuid name audioUrl duration}}}",
+            variables: { uuid: p.uuid },
+          }),
+        }).catch(() => null);
+        const eps = detail?.data?.getPodcastSeries?.episodes || [];
+        if (eps[0]?.audioUrl) {
+          const aEl = $("audio-el");
+          ensureWebAudioDsp();
+          if (audioCtx?.state === "suspended") audioCtx.resume();
+          aEl.src = eps[0].audioUrl;
+          aEl.play().catch(() => {});
+          $("audio-title").textContent = eps[0].name;
+          $("audio-artist").textContent = `${p.name} · Podcast`;
+          $("audio-art").src = p.imageUrl || "../assets/icon.png";
+          $("audio-play").textContent = "⏸";
+        }
+      };
+    });
+    $("sr-books").innerHTML = books.map((b, i) => `
+      <div class="channel-row" data-bki="${i}">
+        <img src="${b.coverUrl || "../assets/icon.png"}" />
+        <div class="info">
+          <div style="font-weight:800;font-size:13px;">${b.title}</div>
+          <div style="font-size:11px;color:#10b981;">${b.author || "Audiobook"} · Zero-Disk Stream</div>
+        </div>
+        <button class="btn">▶ Listen</button>
+      </div>`).join("") || `<div style="color:#6b7280;font-size:12px;">No audiobooks found</div>`;
+    $("sr-books").querySelectorAll("[data-bki]").forEach((el) => {
+      el.onclick = async () => {
+        const b = books[Number(el.dataset.bki)];
+        const det = await bhavinApi(`/bhavin/audiobooks/book?id=${encodeURIComponent(b.id)}`).catch(() => null);
+        const f0 = det?.book?.files?.[0];
+        if (f0?.streamUrl) {
+          const aEl = $("audio-el");
+          ensureWebAudioDsp();
+          if (audioCtx?.state === "suspended") audioCtx.resume();
+          aEl.src = f0.streamUrl;
+          aEl.play().catch(() => {});
+          $("audio-title").textContent = `${b.title} · ${f0.title || "Ch 1"}`;
+          $("audio-artist").textContent = `${b.author || "Audiobook"} · Stream`;
+          $("audio-art").src = b.coverUrl || "../assets/icon.png";
+          $("audio-play").textContent = "⏸";
+        }
+      };
+    });
     $("sr-songs").innerHTML = songs.map((s, i) => `
       <div class="channel-row" data-si="${i}">
         <img src="${coverUrl(s.coverArt || s.id)}" />
@@ -984,7 +1060,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v5.1 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v5.2 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 
@@ -1002,6 +1078,24 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   $("global-search-btn").onclick = () => { state.view = "search"; renderView(); };
   $("global-search").onkeydown = (e) => { if (e.key === "Enter") { state.view = "search"; renderView(); } };
+  if ($("voice-search-btn")) {
+    $("voice-search-btn").onclick = () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { $("global-search").focus(); return; }
+      const rec = new SR();
+      rec.lang = "en-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      $("voice-search-btn").textContent = "🔴";
+      rec.onresult = (ev) => {
+        const txt = ev.results?.[0]?.[0]?.transcript || "";
+        if (txt) { $("global-search").value = txt; state.view = "search"; renderView(); }
+      };
+      rec.onend = () => { $("voice-search-btn").textContent = "🎙"; };
+      rec.onerror = () => { $("voice-search-btn").textContent = "🎙"; };
+      try { rec.start(); } catch { $("voice-search-btn").textContent = "🎙"; }
+    };
+  }
   $("quick-sync-btn").onclick = async () => {
     if (!state.nuvio?.accessToken) { state.view = "sync"; renderView(); return; }
     await nuvioSyncNow();

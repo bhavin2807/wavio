@@ -1,6 +1,10 @@
 import axios from "axios";
 import { queryClient } from "@/config/queryClient";
-import { isJellyfinAudiobookId } from "@/services/audiobooks/ids";
+import { resolveBhavinAudiobookFileUrl } from "@/services/audiobooks/bhavinStream";
+import {
+  isBhavinAudiobookId,
+  isJellyfinAudiobookId,
+} from "@/services/audiobooks/ids";
 import {
   AudiobookshelfSessionExpiredError,
   absServerUrl,
@@ -169,6 +173,10 @@ export function audiobookPlaybackUrl(
   if (!parsed) return null;
   const downloaded = downloadedAudiobookFile(parsed.itemId, parsed.ino);
   if (downloaded) return { url: downloaded.path, isOffline: true };
+  if (isBhavinAudiobookId(parsed.itemId)) {
+    const streamUrl = resolveBhavinAudiobookFileUrl(parsed.itemId, parsed.ino);
+    return streamUrl ? { url: streamUrl, isOffline: false } : null;
+  }
   if (isJellyfinAudiobookId(parsed.itemId)) {
     return { url: staticAudioUrl(parsed.ino), isOffline: false };
   }

@@ -36,6 +36,9 @@ import { useCanSearchByRecording } from "@/hooks/audioMuse/useCanSearchByRecordi
 import { useSearch3 } from "@/hooks/backend/useSearching";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import useSearchMusicFolderIds from "@/hooks/useSearchMusicFolderIds";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
+import { bhavinAudiobookSearch } from "@/services/audiobooks/bhavinStream";
+import type { BookSummary } from "@/services/audiobooks/types";
 import {
   type BhavinCinemaCard,
   type BhavinIptvChannel,
@@ -43,6 +46,8 @@ import {
   fetchIptvChannels,
   searchCinema,
 } from "@/services/bhavinMediaHub";
+import { search as searchPodcastsApi } from "@/services/taddyPodcasts/podcasts";
+import type { PodcastSeries } from "@/services/taddyPodcasts/types";
 import type { AlbumID3, ArtistID3, Child } from "@/services/openSubsonic/types";
 import useAudioMuse from "@/stores/audioMuse";
 import useRecentSearches from "@/stores/recentSearches";
@@ -69,9 +74,11 @@ export default function SearchResultsScreen() {
   const lyricsEnabled = useAudioMuse((store) => store.lyricsEnabled);
   const canSearchByRecording = useCanSearchByRecording();
 
-  // MyTVOnline+ Universal Global Search across Music + Live TV/EPG + 4K Cinema
+  // MyTVOnline+ Universal Global Search across Music + Live TV/EPG + 4K Cinema + Podcasts + Audiobooks
   const [tvResults, setTvResults] = useState<BhavinIptvChannel[]>([]);
   const [cinemaResults, setCinemaResults] = useState<BhavinCinemaCard[]>([]);
+  const [podcastResults, setPodcastResults] = useState<PodcastSeries[]>([]);
+  const [audiobookResults, setAudiobookResults] = useState<BookSummary[]>([]);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalPlayer, setGlobalPlayer] = useState<{
     visible: boolean;
@@ -85,7 +92,9 @@ export default function SearchResultsScreen() {
   const tabs = useMemo<TabBarItem[]>(() => {
     const items: TabBarItem[] = [
       { key: "library", title: "Music" },
-      { key: "livetv", title: "Live TV & EPG" },
+      { key: "podcasts", title: "Podcasts" },
+      { key: "audiobooks", title: "Audiobooks" },
+      { key: "livetv", title: "Live TV" },
       { key: "cinema", title: "4K Cinema" },
     ];
     if (audioMuseConnected && clapEnabled) {
@@ -103,7 +112,15 @@ export default function SearchResultsScreen() {
 
   useEffect(() => {
     const q = (query ?? "").trim();
-    if (!q || (activeTab !== "livetv" && activeTab !== "cinema")) return;
+    if (
+      !q ||
+      (activeTab !== "livetv" &&
+        activeTab !== "cinema" &&
+        activeTab !== "podcasts" &&
+        activeTab !== "audiobooks")
+    ) {
+      return;
+    }
     let cancelled = false;
     setGlobalLoading(true);
     if (activeTab === "livetv") {
@@ -114,7 +131,7 @@ export default function SearchResultsScreen() {
         .finally(() => {
           if (!cancelled) setGlobalLoading(false);
         });
-    } else {
+    } else if (activeTab === "cinema") {
       void searchCinema(q)
         .then((res) => {
           if (!cancelled) {
@@ -123,6 +140,30 @@ export default function SearchResultsScreen() {
               ...(res?.series ?? []),
             ]);
           }
+        })
+        .finally(() => {
+          if (!cancelled) setGlobalLoading(false);
+        });
+    } else if (activeTab === "podcasts") {
+      void searchPodcastsApi({ searchTerm: q, limitPerPage: 20 })
+        .then((res) => {
+          if (!cancelled) {
+            setPodcastResults(res?.data?.search?.podcastSeries ?? []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setPodcastResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setGlobalLoading(false);
+        });
+    } else {
+      void bhavinAudiobookSearch(q)
+        .then((res) => {
+          if (!cancelled) setAudiobookResults(res?.books ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setAudiobookResults([]);
         })
         .finally(() => {
           if (!cancelled) setGlobalLoading(false);
@@ -208,6 +249,20 @@ export default function SearchResultsScreen() {
     router.setParams({ query: trimmed });
   };
 
+  const handleVoiceSearch = async () => {
+    const spoken = await startBhavinVoiceSearch(
+      "Speak song, artist, podcast, audiobook, TV or movie...",
+    );
+    if (!spoken) return;
+    form.setFieldValue("query", spoken);
+    addRecentSearch({
+      id: `query:${spoken}`,
+      title: spoken,
+      type: "query",
+    });
+    router.setParams({ query: spoken });
+  };
+
   const handleFilterPress = (
     type: "artists" | "albums" | "playlists" | "songs",
   ) => {
@@ -246,6 +301,13 @@ export default function SearchResultsScreen() {
                   onSubmitEditing={handleSubmitQuery}
                   enterKeyHint="search"
                 />
+                <InputSlot
+                  testID="voice-search-button"
+                  className="pr-3"
+                  onPress={() => void handleVoiceSearch()}
+                >
+                  <Mic size={22} color="#10b981" />
+                </InputSlot>
                 {canSearchByRecording && (
                   <InputSlot
                     testID="recording-search-button"
@@ -276,6 +338,119 @@ export default function SearchResultsScreen() {
           query={query}
           mode={activeTab as "sound" | "lyrics"}
         />
+      ) : activeTab === "podcasts" ? (
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: screenBottomPadding,
+            gap: 10,
+          }}
+        >
+          {globalLoading ? (
+            <View style={{ paddingVertical: 40, alignItems: "center" }}>
+              <ActivityIndicator size="large" color="#10b981" />
+            </View>
+          ) : podcastResults.length === 0 ? (
+            <EmptyDisplay />
+          ) : (
+            podcastResults.slice(0, 30).map((pod) => (
+              <Pressable
+                key={pod.uuid}
+                onPress={() =>
+                  router.navigate(
+                    `/(app)/(tabs)/(home)/podcasts/${encodeURIComponent(pod.uuid)}`,
+                  )
+                }
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  backgroundColor: "#161922",
+                  borderRadius: 12,
+                  padding: 10,
+                  borderWidth: 1,
+                  borderColor: "#232836",
+                }}
+              >
+                {pod.imageUrl ? (
+                  <Image
+                    source={{ uri: pod.imageUrl }}
+                    style={{ width: 52, height: 52, borderRadius: 10 }}
+                    resizeMode="cover"
+                  />
+                ) : null}
+                <View style={{ flex: 1, gap: 3 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}
+                  >
+                    {pod.name}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#10b981", fontSize: 11.5 }}
+                  >
+                    {pod.authorName || "Podcast · Live Stream"}
+                  </RNText>
+                </View>
+                <Play size={16} color="#10b981" fill="#10b981" />
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
+      ) : activeTab === "audiobooks" ? (
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: screenBottomPadding,
+            gap: 10,
+          }}
+        >
+          {globalLoading ? (
+            <View style={{ paddingVertical: 40, alignItems: "center" }}>
+              <ActivityIndicator size="large" color="#10b981" />
+            </View>
+          ) : audiobookResults.length === 0 ? (
+            <EmptyDisplay />
+          ) : (
+            audiobookResults.slice(0, 30).map((bk) => (
+              <Pressable
+                key={bk.id}
+                onPress={() =>
+                  router.navigate(
+                    `/(app)/(tabs)/(home)/audiobooks/${encodeURIComponent(bk.id)}`,
+                  )
+                }
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  backgroundColor: "#161922",
+                  borderRadius: 12,
+                  padding: 10,
+                  borderWidth: 1,
+                  borderColor: "#232836",
+                }}
+              >
+                <View style={{ flex: 1, gap: 3 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#fff", fontSize: 14, fontWeight: "800" }}
+                  >
+                    {bk.title}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    style={{ color: "#10b981", fontSize: 11.5 }}
+                  >
+                    {bk.author} · Zero-Disk Cloud Stream
+                  </RNText>
+                </View>
+                <Play size={16} color="#10b981" fill="#10b981" />
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
       ) : activeTab === "livetv" ? (
         <ScrollView
           contentContainerStyle={{
