@@ -120,9 +120,15 @@ export async function bhavinAudiobookReadBooks(
   offset: number,
   count: number,
 ): Promise<BookWindow> {
-  if (offset > 0) return { books: [], hasMore: false };
+  if (offset > 0) return { books: [], indexes: [], next: offset, done: true };
   const res = await bhavinAudiobookSearch("Bhagavad Gita Hindi Gujarati");
-  return { books: res.books.slice(0, count), hasMore: false };
+  const slice = res.books.slice(0, count);
+  return {
+    books: slice,
+    indexes: slice.map((_, idx) => idx),
+    next: slice.length,
+    done: true,
+  };
 }
 
 export async function bhavinAudiobookGetBook(id: string): Promise<BookDetail> {
