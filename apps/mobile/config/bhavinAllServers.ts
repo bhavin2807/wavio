@@ -25,17 +25,17 @@ export const BHAVIN_VPS_INFO: Record<
 > = {
   vps1: {
     label: "VPS 1 · Media",
-    host: "132.145.26.225",
+    host: "ma.bhavin.lat",
     role: "Music, Stremio, Cloud & Proxy",
   },
   vps2: {
-    label: "VPS 2 · bhavin-2",
-    host: "141.147.103.136",
+    label: "VPS 2 · Media-2",
+    host: "audiomuse.bhavin.lat",
     role: "AudioMuse, MediaFusion, Immich & DNS",
   },
   vps3: {
-    label: "VPS 3 · Kalpana",
-    host: "141.147.85.58",
+    label: "VPS 3 · Home",
+    host: "audiobookshelf.bhavin.lat",
     role: "Audiobookshelf, Home Assistant, AI & Finance",
   },
 };

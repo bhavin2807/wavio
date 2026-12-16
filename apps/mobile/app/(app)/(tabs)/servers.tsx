@@ -155,6 +155,7 @@ export default function BhavinSuperHubScreen() {
 
   // Control Center / Integrations state
   const authUsername = useAuth((s) => s.username);
+  const isAdmin = (authUsername ?? "").trim().toLowerCase() === "bhavin2807";
   const audioMuseConnected = useAudioMuse((s) => s.isConnected);
   const lidarrConnected = useLidarr((s) => s.isConnected);
   const absConnected = useAudiobookshelf((s) => s.isConnected);
@@ -251,6 +252,12 @@ export default function BhavinSuperHubScreen() {
   useEffect(() => {
     void loadAiPlaylists();
   }, [loadAiPlaylists]);
+
+  useEffect(() => {
+    if (!isAdmin && hubTab === "servers") {
+      setHubTab("ai");
+    }
+  }, [isAdmin, hubTab]);
 
   const handlePlayMix = useCallback((mix: BhavinAiMix, startIndex = 0) => {
     if (!mix.tracks?.length) return;
@@ -375,30 +382,33 @@ export default function BhavinSuperHubScreen() {
                 Bhavin Hub
               </Text>
               <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                AI Taste · 3 VPS ({BHAVIN_ALL_SERVICES.length} apps) · 32-bit
-                Hi-Res · Mobile & TV
+                {isAdmin
+                  ? `AI Taste · 3 VPS (${BHAVIN_ALL_SERVICES.length} apps) · 32-bit Hi-Res · Mobile & TV`
+                  : "AI Taste · 32-bit Hi-Res · 4K Cinema · Live TV"}
               </Text>
             </View>
           </View>
-          <Pressable
-            onPress={() => setShowIrModal(true)}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 5,
-              paddingHorizontal: 11,
-              paddingVertical: 7,
-              borderRadius: 999,
-              backgroundColor: "#12352c",
-              borderWidth: 1,
-              borderColor: "#10b981",
-            }}
-          >
-            <RadioIcon size={14} color="#10b981" />
-            <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}>
-              Amp IR
-            </Text>
-          </Pressable>
+          {isAdmin && (
+            <Pressable
+              onPress={() => setShowIrModal(true)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 11,
+                paddingVertical: 7,
+                borderRadius: 999,
+                backgroundColor: "#12352c",
+                borderWidth: 1,
+                borderColor: "#10b981",
+              }}
+            >
+              <RadioIcon size={14} color="#10b981" />
+              <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}>
+                Amp IR
+              </Text>
+            </Pressable>
+          )}
         </View>
 
         {/* Segmented Super-Hub Tabs */}
@@ -415,14 +425,18 @@ export default function BhavinSuperHubScreen() {
         >
           {(
             [
-              { id: "ai", label: "AI For You", Icon: Sparkles },
-              {
-                id: "servers",
-                label: `3 Servers (${BHAVIN_ALL_SERVICES.length})`,
-                Icon: Server,
-              },
-              { id: "controls", label: "Controls", Icon: Settings2 },
-            ] as const
+              { id: "ai" as HubTab, label: "AI For You", Icon: Sparkles },
+              ...(isAdmin
+                ? [
+                    {
+                      id: "servers" as HubTab,
+                      label: `3 Servers (${BHAVIN_ALL_SERVICES.length})`,
+                      Icon: Server,
+                    },
+                  ]
+                : []),
+              { id: "controls" as HubTab, label: "Controls", Icon: Settings2 },
+            ]
           ).map(({ id, label, Icon }) => {
             const active = hubTab === id;
             return (
@@ -938,8 +952,8 @@ export default function BhavinSuperHubScreen() {
         </ScrollView>
       )}
 
-      {/* ==================== TAB 2: ALL 3 SERVERS (54 LIVE APPS) ==================== */}
-      {hubTab === "servers" && (
+      {/* ==================== TAB 2: ALL 3 SERVERS (ADMIN ONLY) ==================== */}
+      {isAdmin && hubTab === "servers" && (
         <View style={{ flex: 1 }}>
           <View style={{ paddingHorizontal: 16, paddingBottom: 10, gap: 10 }}>
             <View
@@ -1218,10 +1232,10 @@ export default function BhavinSuperHubScreen() {
                 "Live EPG",
                 "AI Taste DNA",
                 "Hardware DSP",
-                ...(lidarrConnected ? ["Lidarr"] : []),
+                ...(isAdmin && lidarrConnected ? ["Lidarr"] : []),
                 ...(absConnected ? ["Audiobookshelf"] : []),
-                ...(audioMuseConnected ? ["AudioMuse-AI"] : []),
-                ...(soulSyncConnected ? ["SoulSync"] : []),
+                ...(isAdmin && audioMuseConnected ? ["AudioMuse-AI"] : []),
+                ...(isAdmin && soulSyncConnected ? ["SoulSync"] : []),
               ].map((pill) => (
                 <View
                   key={pill}
@@ -1803,7 +1817,7 @@ export default function BhavinSuperHubScreen() {
               },
               {
                 label: "Live EPG Programme Guide & Progress",
-                desc: "Now & Next TV schedule from VPS 1 XMLTV",
+                desc: "Now & Next TV schedule from Live XMLTV",
                 value: iptvShowEpg,
                 onChange: setIptvShowEpg,
               },
@@ -1897,7 +1911,7 @@ export default function BhavinSuperHubScreen() {
               <TextInput
                 value={iptvCustomM3uUrl}
                 onChangeText={setIptvCustomM3uUrl}
-                placeholder="https://... (leave blank to use VPS 1 auto-updated IPTV)"
+                placeholder="https://... (leave blank to use built-in auto-updated IPTV)"
                 placeholderTextColor="#6b7280"
                 autoCapitalize="none"
                 style={{
@@ -2070,8 +2084,9 @@ export default function BhavinSuperHubScreen() {
                   Optional External Accounts
                 </Text>
                 <Text style={{ color: "#6b7280", fontSize: 11 }}>
-                  Lidarr · Audiobookshelf · AudioMuse-AI · SoulSync · Last.fm ·
-                  ListenBrainz
+                  {isAdmin
+                    ? "Lidarr · Audiobookshelf · AudioMuse-AI · SoulSync · Last.fm · ListenBrainz"
+                    : "Audiobookshelf · Last.fm · ListenBrainz"}
                 </Text>
               </View>
               {showExternalAccounts ? (
@@ -2082,46 +2097,52 @@ export default function BhavinSuperHubScreen() {
             </Pressable>
 
             {showExternalAccounts &&
-              (
-                [
-                  {
-                    name: "Lidarr (FLAC Auto-Downloader)",
-                    sub: "lidarr.bhavin.lat · Auto-wired",
-                    connected: lidarrConnected,
-                    route: "/(app)/(tabs)/(home)/downloaders/lidarr",
-                  },
-                  {
-                    name: "Audiobookshelf (Gita & Audiobooks)",
-                    sub: "audiobookshelf.bhavin.lat · Auto-login with MA",
-                    connected: absConnected,
-                    route: "/(app)/(tabs)/(home)/integrations/audiobookshelf",
-                  },
-                  {
-                    name: "AudioMuse-AI (Sonic & Mood AI)",
-                    sub: "audiomuse.bhavin.lat · Optional API key",
-                    connected: audioMuseConnected,
-                    route: "/(app)/(tabs)/(home)/integrations/audiomuse",
-                  },
-                  {
-                    name: "SoulSync (Music Discovery & Sync)",
-                    sub: "soulsync.bhavin.lat · Optional login",
-                    connected: soulSyncConnected,
-                    route: "/(app)/(tabs)/(home)/downloaders/soulsync",
-                  },
-                  {
-                    name: "Last.fm Scrobbling",
-                    sub: "Optional scrobble account",
-                    connected: false,
-                    route: "/(app)/(tabs)/(home)/integrations/lastfm",
-                  },
-                  {
-                    name: "ListenBrainz Stats",
-                    sub: "Optional open-source stats",
-                    connected: false,
-                    route: "/(app)/(tabs)/(home)/integrations/listenbrainz",
-                  },
-                ] as const
-              ).map((item) => (
+              [
+                ...(isAdmin
+                  ? [
+                      {
+                        name: "Lidarr (FLAC Auto-Downloader)",
+                        sub: "lidarr.bhavin.lat · Auto-wired",
+                        connected: lidarrConnected,
+                        route: "/(app)/(tabs)/(home)/downloaders/lidarr",
+                      },
+                    ]
+                  : []),
+                {
+                  name: "Audiobookshelf (Gita & Audiobooks)",
+                  sub: "audiobookshelf.bhavin.lat · Auto-login with MA",
+                  connected: absConnected,
+                  route: "/(app)/(tabs)/(home)/integrations/audiobookshelf",
+                },
+                ...(isAdmin
+                  ? [
+                      {
+                        name: "AudioMuse-AI (Sonic & Mood AI)",
+                        sub: "audiomuse.bhavin.lat · Optional API key",
+                        connected: audioMuseConnected,
+                        route: "/(app)/(tabs)/(home)/integrations/audiomuse",
+                      },
+                      {
+                        name: "SoulSync (Music Discovery & Sync)",
+                        sub: "soulsync.bhavin.lat · Optional login",
+                        connected: soulSyncConnected,
+                        route: "/(app)/(tabs)/(home)/downloaders/soulsync",
+                      },
+                    ]
+                  : []),
+                {
+                  name: "Last.fm Scrobbling",
+                  sub: "Optional scrobble account",
+                  connected: false,
+                  route: "/(app)/(tabs)/(home)/integrations/lastfm",
+                },
+                {
+                  name: "ListenBrainz Stats",
+                  sub: "Optional open-source stats",
+                  connected: false,
+                  route: "/(app)/(tabs)/(home)/integrations/listenbrainz",
+                },
+              ].map((item) => (
                 <FocusCard
                   key={item.name}
                   onPress={() => router.push(item.route as Href)}
@@ -2191,16 +2212,20 @@ export default function BhavinSuperHubScreen() {
         </ScrollView>
       )}
 
-      <BhavinBrowserModal
-        service={activeService}
-        onClose={() => setActiveService(null)}
-      />
-      <BhavinHubModal
-        visible={showIrModal}
-        track={playingTrack ?? null}
-        initialTab="ir"
-        onClose={() => setShowIrModal(false)}
-      />
+      {isAdmin && (
+        <BhavinBrowserModal
+          service={activeService}
+          onClose={() => setActiveService(null)}
+        />
+      )}
+      {isAdmin && (
+        <BhavinHubModal
+          visible={showIrModal}
+          track={playingTrack ?? null}
+          initialTab="ir"
+          onClose={() => setShowIrModal(false)}
+        />
+      )}
     </View>
   );
 }

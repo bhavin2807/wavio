@@ -80,9 +80,12 @@ export async function runBhavinAutoBootstrap(
     );
     const integ = rsp.data?.integrations;
     if (!integ) return { ok: false, connected, ready };
+    const isAdmin =
+      (useAuthBase.getState().username ?? "").trim().toLowerCase() ===
+      "bhavin2807";
 
-    // 1. AudioMuse-AI
-    if (integ.audioMuse?.serverUrl) {
+    // 1. AudioMuse-AI (admin only)
+    if (isAdmin && integ.audioMuse?.serverUrl) {
       const am = useAudioMuseBase.getState();
       if (!am.isConnected || force) {
         try {
@@ -107,7 +110,7 @@ export async function runBhavinAutoBootstrap(
     }
 
     // 2. Lidarr (auto-wired via authenticated server bootstrap for admin)
-    if (integ.lidarr?.serverUrl) {
+    if (isAdmin && integ.lidarr?.serverUrl) {
       const lid = useLidarrBase.getState();
       if (integ.lidarr.apiKey && (!lid.isConnected || force)) {
         try {
@@ -181,8 +184,8 @@ export async function runBhavinAutoBootstrap(
       }
     }
 
-    // 4. SoulSync (auto-connect if server supplies API key or one is already stored)
-    if (integ.soulsync?.serverUrl) {
+    // 4. SoulSync (admin only)
+    if (isAdmin && integ.soulsync?.serverUrl) {
       const ss = useSoulSyncBase.getState();
       const apiKey = integ.soulsync.apiKey || ss.apiKey || "";
       if (apiKey && (!ss.isConnected || force)) {

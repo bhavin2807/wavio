@@ -24,6 +24,7 @@ import {
   fetchBhavinEnrichment,
   triggerBhavinIr,
 } from "@/services/bhavinMa";
+import useAuth from "@/stores/auth";
 import type { QueueTrack } from "@/stores/queue";
 
 interface BhavinHubModalProps {
@@ -40,7 +41,11 @@ export default function BhavinHubModal({
   onClose,
 }: BhavinHubModalProps) {
   const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<"info" | "ir" | "web">(initialTab);
+  const authUsername = useAuth((s) => s.username);
+  const isAdmin = (authUsername ?? "").trim().toLowerCase() === "bhavin2807";
+  const [tab, setTab] = useState<"info" | "ir" | "web">(
+    initialTab === "ir" && !isAdmin ? "info" : initialTab,
+  );
   const [loading, setLoading] = useState(false);
   const [enrich, setEnrich] = useState<BhavinEnrichResponse | null>(null);
   const [irStatus, setIrStatus] = useState<string | null>(null);
@@ -48,10 +53,10 @@ export default function BhavinHubModal({
 
   useEffect(() => {
     if (visible) {
-      setTab(initialTab);
+      setTab(initialTab === "ir" && !isAdmin ? "info" : initialTab);
       setIrStatus(null);
     }
-  }, [visible, initialTab]);
+  }, [visible, initialTab, isAdmin]);
 
   useEffect(() => {
     if (!visible || tab !== "info" || !track?.title) return;
@@ -190,11 +195,12 @@ export default function BhavinHubModal({
             "Song Info",
             <Info size={15} color={tab === "info" ? "#000" : "#e5e7eb"} />,
           )}
-          {tabButton(
-            "ir",
-            "Amp IR",
-            <RadioIcon size={15} color={tab === "ir" ? "#000" : "#e5e7eb"} />,
-          )}
+          {isAdmin &&
+            tabButton(
+              "ir",
+              "Amp IR",
+              <RadioIcon size={15} color={tab === "ir" ? "#000" : "#e5e7eb"} />,
+            )}
           {tabButton(
             "web",
             "Full MA",
