@@ -238,7 +238,12 @@ function attachStream(videoEl, url, onError) {
   const isM3u8 = lower.includes(".m3u8");
   const isTs = lower.includes(".ts") || (!lower.includes(".mp4") && !lower.includes(".mkv") && !isM3u8 && /:\d+\/|^http/.test(lower) && !lower.includes("mediaflow"));
 
-  if (isM3u8 && window.Hls && window.Hls.isSupported()) {
+  if (isM3u8 && videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+    // Native Apple iOS/iPadOS/macOS Safari HLS engine (supports AirPlay & iOS PiP!)
+    videoEl.src = url;
+    videoEl.play().catch(() => {});
+    videoEl.onerror = () => onError?.("Safari HLS error");
+  } else if (isM3u8 && window.Hls && window.Hls.isSupported()) {
     hls = new window.Hls({ lowLatencyMode: true, maxBufferLength: 12, backBufferLength: 120 });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
@@ -718,7 +723,13 @@ async function performLogin(url, username, password) {
 
 // ---- Wire Controls & Boot ----
 window.addEventListener("DOMContentLoaded", async () => {
-  try { state.buildCfg = await window.bhavinDesktop.getBuildConfig(); } catch {}
+  try {
+    if (window.bhavinDesktop?.getBuildConfig) {
+      state.buildCfg = await window.bhavinDesktop.getBuildConfig();
+    } else if (window.BHAVIN_PWA_CONFIG) {
+      state.buildCfg = window.BHAVIN_PWA_CONFIG;
+    }
+  } catch {}
   document.querySelectorAll(".nav-btn").forEach((b) => {
     b.onclick = () => { state.view = b.dataset.view; renderView(); };
   });

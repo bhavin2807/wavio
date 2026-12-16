@@ -1,0 +1,96 @@
+name: Deploy Bhavin iPhone & iPad Web App (PWA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/renderer/**"
+      - ".github/workflows/deploy-bhavin-ios-pwa.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Assemble iPhone & iPad PWA bundle
+        env:
+          NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
+        run: |
+          mkdir -p pwa-dist/assets
+          cp desktop/assets/icon.png pwa-dist/assets/icon.png
+          cp desktop/renderer/style.css pwa-dist/style.css
+          cp desktop/renderer/app.js pwa-dist/app.js
+          sed -i 's|\.\./assets/icon\.png|assets/icon.png|g' pwa-dist/app.js
+
+          cat > pwa-dist/manifest.webmanifest <<'EOF'
+          {
+            "name": "Bhavin Super-App",
+            "short_name": "Bhavin",
+            "start_url": "./",
+            "display": "standalone",
+            "background_color": "#0c0e13",
+            "theme_color": "#10b981",
+            "icons": [
+              { "src": "assets/icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }
+            ]
+          }
+          EOF
+
+          python3 - <<'PY'
+          import json, os, pathlib
+          html = pathlib.Path("desktop/renderer/index.html").read_text(encoding="utf-8")
+          html = html.replace("../assets/icon.png", "assets/icon.png")
+          html = html.replace(
+              '<script src="../node_modules/hls.js/dist/hls.min.js"></script>',
+              '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>'
+          )
+          html = html.replace(
+              '<script src="../node_modules/mpegts.js/dist/mpegts.js"></script>',
+              '<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>'
+          )
+          pwa_head = """
+            <meta name="apple-mobile-web-app-capable" content="yes" />
+            <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+            <meta name="apple-mobile-web-app-title" content="Bhavin" />
+            <meta name="theme-color" content="#0c0e13" />
+            <link rel="apple-touch-icon" href="assets/icon.png" />
+            <link rel="manifest" href="manifest.webmanifest" />
+            <script>window.BHAVIN_PWA_CONFIG = """ + json.dumps({
+                "edition": "friends",
+                "nuvioAnonKey": os.environ.get("NUVIO_KEY", ""),
+                "autoUser": "",
+                "autoPass": "",
+            }) + """;</script>
+          """
+          html = html.replace("</head>", pwa_head + "\n</head>", 1)
+          pathlib.Path("pwa-dist/index.html").write_text(html, encoding="utf-8")
+          PY
+          ls -la pwa-dist
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pwa-dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
