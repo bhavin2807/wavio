@@ -48,6 +48,8 @@ const state = {
   audioDurationSec: 0,
   audioIsDirect: false,
   audioDragging: false,
+  audioSeekPending: null, // {target, until} — stop timeupdate snapping the thumb back after a seek
+  lyricsUserScrollUntil: 0,
   lyricsTrackId: "",
   lyricsLines: [],
   lyricsSynced: false,
@@ -393,7 +395,9 @@ function coverUrl(id) {
 function streamUrl(id, seekSec = 0) {
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
   const extra = { id, format: "raw", maxBitRate: "0" };
-  if (seekSec > 0.5) extra.timeOffset = String(Math.floor(seekSec));
+  // Server timeOffset is whole seconds only; seekMusicTo stores the same
+  // floored value in state.audioOffsetSec so reported position == actual.
+  if (seekSec >= 1) extra.timeOffset = String(Math.floor(seekSec));
   return `${base}/rest/stream?${subsonicParams(extra)}`;
 }
 function wrapVpnStreamUrl(rawUrl) {
@@ -583,6 +587,23 @@ function getMusicCurrentSec() {
   return Math.max(0, (state.audioOffsetSec || 0) + Number(el?.currentTime || 0));
 }
 
+// Interpolated FLAC clock for video sync (mirrors mobile BhavinVideoModal):
+// Chromium currentTime can step coarsely while a FLAC stream buffers, which
+// made the sync loop chase steps. Extrapolate briefly between real samples.
+let _flacClockSample = { pos: 0, ts: 0 };
+function getMusicCurrentSecInterpolated() {
+  const el = $("audio-el");
+  const raw = getMusicCurrentSec();
+  const now = Date.now();
+  const playing = Boolean(el && !el.paused && !el.ended && el.readyState >= 2);
+  if (!playing || Math.abs(raw - _flacClockSample.pos) > 0.005) {
+    _flacClockSample = { pos: raw, ts: now };
+    return raw;
+  }
+  const elapsed = Math.min(0.35, Math.max(0, (now - _flacClockSample.ts) / 1000));
+  return _flacClockSample.pos + elapsed;
+}
+
 function getMusicDurationSec() {
   const el = $("audio-el");
   const nativeDur = Number(el?.duration || 0);
@@ -600,6 +621,7 @@ function seekMusicTo(targetSec) {
   const tr = state.queue[state.qIdx];
 
   if (state.audioIsDirect || !tr?.id) {
+    state.audioSeekPending = { target: clamped, until: Date.now() + 4000 };
     try {
       el.currentTime = clamped;
       if (el.paused) {
@@ -610,18 +632,24 @@ function seekMusicTo(targetSec) {
     return;
   }
 
-  // Chunked Hi-Res FLAC stream from MA: seek natively on VPS 1 via OpenSubsonic timeOffset!
-  state.audioOffsetSec = clamped;
+  // Chunked Hi-Res FLAC stream from MA: seek natively on VPS 1 via OpenSubsonic
+  // timeOffset. That offset is whole seconds, so store the FLOORED value —
+  // storing the fractional target made getMusicCurrentSec() run up to ~1s
+  // ahead of the audio actually playing (lyrics + video sync both drifted).
+  const serverOffset = clamped >= 1 ? Math.floor(clamped) : 0;
+  state.audioOffsetSec = serverOffset;
+  _flacClockSample = { pos: serverOffset, ts: Date.now() };
+  state.audioSeekPending = { target: serverOffset, until: Date.now() + 4000 };
   ensureWebAudioDsp();
   if (audioCtx?.state === "suspended") audioCtx.resume();
-  el.src = streamUrl(tr.id, clamped);
+  el.src = streamUrl(tr.id, serverOffset);
   el.play().catch(() => {});
   $("audio-play").textContent = "⏸";
   if (dur > 0) {
-    $("audio-seek").value = String(Math.min(100, Math.round((clamped / dur) * 100)));
-    $("audio-time").textContent = `${fmtTime(clamped)} / ${fmtTime(dur)}`;
+    $("audio-seek").value = String(Math.min(1000, Math.round((serverOffset / dur) * 1000)));
+    $("audio-time").textContent = `${fmtTime(serverOffset)} / ${fmtTime(dur)}`;
   }
-  syncScrollingLyrics(clamped, dur);
+  syncScrollingLyrics(serverOffset, dur);
 }
 
 async function loadLyricsForTrack(tr) {
@@ -711,7 +739,7 @@ function syncScrollingLyrics(curSec, durSec) {
     n.classList.toggle("active", idx === active);
     n.classList.toggle("past", idx < active);
   });
-  if (active >= 0 && nodes[active]) {
+  if (active >= 0 && nodes[active] && Date.now() > (state.lyricsUserScrollUntil || 0)) {
     try { nodes[active].scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
   }
 }
@@ -747,7 +775,7 @@ function playTrackList(tracks, idx = 0) {
 
 // ---- Zero-Freeze Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + Direct-First/VPN Fallback) ----
 function attachStream(videoEl, rawUrl, onError, opts = {}) {
-  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0 } = opts;
+  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0, noWatchdogNudge = false } = opts;
   const isElectron = Boolean(window.bhavinDesktop);
   const canTryDirect =
     isElectron &&
@@ -900,7 +928,10 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
           nudges = 0;
         } else {
           stuckMs += 1500;
-          if (stuckMs >= 4500 && nudges < 2 && videoEl.buffered && videoEl.buffered.length) {
+          // Never nudge a FLAC-synced music video to the buffered edge: that
+          // jump is exactly what threw lip-sync out. The sync loop re-seeks
+          // to the FLAC target instead; watchdog still fails over if stuck.
+          if (!noWatchdogNudge && stuckMs >= 4500 && nudges < 2 && videoEl.buffered && videoEl.buffered.length) {
             try {
               const edge = videoEl.buffered.end(videoEl.buffered.length - 1);
               if (edge - cur > 0.4) {
@@ -943,6 +974,9 @@ async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season
   $("vid-live").style.display = isLive ? "inline-block" : "none";
   $("vid-time").textContent = isLive ? "LIVE" : "0:00 / 0:00";
   $("vid-next-src").style.display = (sources?.length || 0) > 1 ? "inline-block" : "none";
+  if ($("vid-audio-mode")) $("vid-audio-mode").style.display = "none";
+  if ($("vid-ver-btn")) $("vid-ver-btn").style.display = "none";
+  hideMusicSyncHud();
   $("vid-toggle").textContent = "Pause";
   $("video-modal").classList.add("open");
 
@@ -987,11 +1021,19 @@ function startMainSource(idx, toast = "") {
     { isLive: Boolean(ctx.isLive), isMultiview: false, directFirst: Boolean(ctx.isLive) },
   );
 }
+function hideMusicSyncHud() {
+  const c = $("vid-sync-controls");
+  if (c) c.style.display = "none";
+  for (const id of ["vid-sync-minus", "vid-sync-plus", "vid-sync-resync"]) {
+    if ($(id)) $(id).onclick = null;
+  }
+}
 function closeVideoModal() {
   stopMainVideoOnly();
   $("video-modal").classList.remove("open");
   if ($("vid-audio-mode")) $("vid-audio-mode").style.display = "none";
   if ($("vid-ver-btn")) $("vid-ver-btn").style.display = "none";
+  hideMusicSyncHud();
   const vEl = $("video-el");
   if (vEl) { vEl.muted = false; vEl.playbackRate = 1.0; }
   state.vidCtx = null;
@@ -1039,6 +1081,24 @@ async function openMusicVideoForCurrentTrack() {
 
   let verIdx = 0;
   let audioSource = "flac"; // "flac" (MA Hi-Res FLAC!) | "yt" (YouTube audio)
+  let loadGen = 0; // invalidates stale async work when version/track changes
+  let userPickedVersion = false;
+  let autoSwitchedOnce = false;
+  const acousticAttemptedFor = new Set();
+  const acousticCache = new Map(); // vid -> {offset, confidence}
+
+  const videoIdOf = (v) => v?.ytId || v?.videoId || v?.id || "";
+  const clampOffset = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(-180, Math.min(180, n)) : 0;
+  };
+  // Manual lip-sync trim, remembered per track+video.
+  const trimKey = (vid) => `${tr.id || tr.title || ""}:${vid}`;
+  const getTrim = (vid) => clampOffset(state.prefs.mvSyncTrim?.[trimKey(vid)] || 0);
+  const setTrim = (vid, sec) => {
+    state.prefs.mvSyncTrim = { ...(state.prefs.mvSyncTrim || {}), [trimKey(vid)]: Math.round(sec * 1000) / 1000 };
+    savePrefs();
+  };
 
   const updateMusicVidHud = () => {
     const ab = $("vid-audio-mode");
@@ -1052,19 +1112,105 @@ async function openMusicVideoForCurrentTrack() {
       vb.style.display = videos.length > 1 ? "inline-block" : "none";
       vb.textContent = `Video ${verIdx + 1}/${videos.length}`;
     }
+    const sc = $("vid-sync-controls");
+    if (sc) sc.style.display = audioSource === "flac" ? "inline-flex" : "none";
   };
 
-  const loadVersion = async (idx) => {
+  const loadVersion = async (idx, carried = null) => {
     if (seq !== _musicVidSeq) return;
-    verIdx = idx % videos.length;
+    const gen = ++loadGen;
+    verIdx = ((idx % videos.length) + videos.length) % videos.length;
     updateMusicVidHud();
     const item = videos[verIdx];
-    const vid = item.ytId || item.videoId || item.id;
+    const vid = videoIdOf(item);
     if (!vid) return;
+
+    // Sync offset state for this video. Priority (same as mobile):
+    // acoustic fingerprint offset > enrich auto_offset, plus manual trim.
+    // Target video time = FLAC position + offset + trim. Music videos often
+    // have intros / different edits, so offset is NOT zero — ignoring it was
+    // the main "sync lost on PC" bug.
+    const autoOffset = clampOffset(item.auto_offset ?? item.autoOffset ?? 0);
+    const cachedAcoustic = acousticCache.get(vid);
+    let acousticOffset = carried && Number.isFinite(carried.offset) ? clampOffset(carried.offset)
+      : cachedAcoustic ? cachedAcoustic.offset : null;
+    let acousticConf = carried && Number.isFinite(carried.confidence) ? carried.confidence
+      : cachedAcoustic ? cachedAcoustic.confidence : null;
+    let manualTrim = getTrim(vid);
+    const effectiveOffset = () => (acousticOffset != null ? acousticOffset : autoOffset) + manualTrim;
+    const syncTargetSec = () => Math.max(0, getMusicCurrentSecInterpolated() + effectiveOffset());
+    let lastDriftMs = null;
+    const renderSyncStatus = () => {
+      const el = $("vid-sync-status");
+      if (!el) return;
+      const off = effectiveOffset();
+      const src = acousticOffset != null
+        ? `acoustic${acousticConf != null ? ` ${Math.round(acousticConf * 100)}%` : ""}`
+        : autoOffset ? "auto" : "none";
+      const drift = lastDriftMs == null ? "" : ` · drift ${lastDriftMs >= 0 ? "+" : ""}${Math.round(lastDriftMs)}ms`;
+      el.textContent = `Sync ${off >= 0 ? "+" : ""}${off.toFixed(2)}s (${src})${drift}`;
+    };
+    const forceResync = (label = "Re-synced video to FLAC") => {
+      if (audioSource !== "flac" || vEl.readyState < 1) return;
+      const target = syncTargetSec();
+      try { vEl.currentTime = target; vEl.playbackRate = 1.0; } catch {}
+      $("vid-toast").textContent = `${label} (offset ${effectiveOffset() >= 0 ? "+" : ""}${effectiveOffset().toFixed(2)}s)`;
+      renderSyncStatus();
+    };
+    renderSyncStatus();
+
+    // HUD sync controls (bound per version so they act on this video/offset).
+    if ($("vid-sync-resync")) $("vid-sync-resync").onclick = () => forceResync();
+    if ($("vid-sync-minus")) $("vid-sync-minus").onclick = () => {
+      manualTrim = Math.round((manualTrim - 0.1) * 1000) / 1000;
+      setTrim(vid, manualTrim); renderSyncStatus(); forceResync("Video 100ms earlier");
+    };
+    if ($("vid-sync-plus")) $("vid-sync-plus").onclick = () => {
+      manualTrim = Math.round((manualTrim + 0.1) * 1000) / 1000;
+      setTrim(vid, manualTrim); renderSyncStatus(); forceResync("Video 100ms later");
+    };
+
+    // Acoustic fingerprint sync — same endpoint/threshold as mobile.
+    // Runs in parallel; playback starts immediately on auto_offset.
+    if (tr.id && !acousticAttemptedFor.has(vid)) {
+      acousticAttemptedFor.add(vid);
+      const alts = videos.map(videoIdOf).filter((x) => x && x !== vid).slice(0, 2);
+      const qs = new URLSearchParams({ track_id: String(tr.id), video_id: vid, alt_video_ids: alts.join(",") });
+      const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const killer = ctl ? setTimeout(() => ctl.abort(), 30000) : null;
+      bhavinApi(`/bhavin/sync-offset?${qs.toString()}`, ctl ? { signal: ctl.signal } : {})
+        .then((sync) => {
+          if (killer) clearTimeout(killer);
+          if (seq !== _musicVidSeq || gen !== loadGen || !sync?.ok) return;
+          if (!(Number(sync.confidence) >= 0.22) || !Number.isFinite(Number(sync.offset_sec))) return;
+          const bestId = sync.best_video_id || "";
+          if (bestId && bestId !== vid && !userPickedVersion && !autoSwitchedOnce) {
+            const betterIdx = videos.findIndex((v) => videoIdOf(v) === bestId);
+            if (betterIdx >= 0) {
+              autoSwitchedOnce = true;
+              acousticCache.set(bestId, { offset: clampOffset(sync.offset_sec), confidence: Number(sync.confidence) });
+              $("vid-toast").textContent = "Better-matching video version found — switching for sync…";
+              void loadVersion(betterIdx, { offset: Number(sync.offset_sec), confidence: Number(sync.confidence) });
+              return;
+            }
+          }
+          acousticOffset = clampOffset(sync.offset_sec);
+          acousticConf = Number(sync.confidence);
+          acousticCache.set(vid, { offset: acousticOffset, confidence: acousticConf });
+          renderSyncStatus();
+          if (audioSource === "flac" && Math.abs(syncTargetSec() - (vEl.currentTime || 0)) > 0.25) {
+            forceResync("Acoustic sync locked to FLAC");
+          } else {
+            $("vid-toast").textContent = `Acoustic sync offset ${acousticOffset >= 0 ? "+" : ""}${acousticOffset.toFixed(2)}s (${Math.round(acousticConf * 100)}%)`;
+          }
+        })
+        .catch(() => { if (killer) clearTimeout(killer); });
+    }
+
     $("vid-toast").textContent = `Loading ${item.title || "video"}...`;
     stopMainVideoOnly();
     const direct = await resolveDirectYouTubeDesktop(vid);
-    if (seq !== _musicVidSeq) return;
+    if (seq !== _musicVidSeq || gen !== loadGen) return;
     const candidates = [
       ...(direct?.candidates || []),
       { kind: "vps-hls", videoUrl: authenticatedBhavinUrl(`/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`), audioUrl: "", qualityLabel: "Server HLS" },
@@ -1078,6 +1224,10 @@ async function openMusicVideoForCurrentTrack() {
       subtitle: `${tr.artist || ""} · ${audioSource === "flac" ? "Bit-Perfect Hi-Res FLAC Audio" : "YouTube Audio"}`,
       isLive: false,
       isMusicVideo: true,
+      musicFlac: audioSource === "flac",
+      // Scrubbing the video in FLAC mode must move the SONG (video follows),
+      // otherwise the sync loop instantly pulls the video back.
+      seekSongToVideoSec: (videoSec) => seekMusicTo(Math.max(0, videoSec - effectiveOffset())),
       sources: candidates.map((c) => ({ url: c.videoUrl, label: c.qualityLabel })),
       idx: 0,
       ytId: vid,
@@ -1087,8 +1237,9 @@ async function openMusicVideoForCurrentTrack() {
 
     let tornDown = false;
     let innerDetach = null;
+    let syncTimer = null;
     const startCandidate = () => {
-      if (tornDown || seq !== _musicVidSeq) return;
+      if (tornDown || seq !== _musicVidSeq || gen !== loadGen) return;
       const cand = candidates[candidateIdx];
       if (!cand) {
         // Last resort: official embed (YouTube audio, not FLAC-synced) instead of a black player.
@@ -1101,7 +1252,7 @@ async function openMusicVideoForCurrentTrack() {
         if (!frame.parentNode) vEl.parentNode.insertBefore(frame, vEl.nextSibling);
         vEl.style.display = "none"; frame.style.display = "block"; frame.src = youtubeEmbedUrl(vid);
         $("vid-toast").textContent = "Official YouTube player fallback";
-        detachMainVideo = () => { tornDown = true; clearInterval(syncTimer); try { frame.src = "about:blank"; frame.style.display = "none"; } catch {} vEl.style.display = "block"; };
+        detachMainVideo = () => { tornDown = true; if (syncTimer) clearInterval(syncTimer); try { frame.src = "about:blank"; frame.style.display = "none"; } catch {} vEl.style.display = "block"; };
         return;
       }
       videoSrc = cand.videoUrl; ytAudioSrc = cand.audioUrl || "";
@@ -1109,9 +1260,9 @@ async function openMusicVideoForCurrentTrack() {
       vEl.playbackRate = 1.0;
       if (audioSource === "flac") {
         const seekToFlac = () => {
-          if (tornDown || seq !== _musicVidSeq) return;
-          const target = getMusicCurrentSec();
-          if (target > 1 && Math.abs(target - (vEl.currentTime || 0)) > 0.6) {
+          if (tornDown || seq !== _musicVidSeq || gen !== loadGen) return;
+          const target = syncTargetSec();
+          if (target > 0.5 && Math.abs(target - (vEl.currentTime || 0)) > 0.35) {
             try { vEl.currentTime = target; } catch {}
           }
         };
@@ -1124,7 +1275,7 @@ async function openMusicVideoForCurrentTrack() {
         candidateIdx += 1;
         $("vid-toast").textContent = `${err} — trying backup ${candidateIdx + 1}/${candidates.length + 1}…`;
         startCandidate();
-      }, { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 22000 });
+      }, { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 22000, noWatchdogNudge: audioSource === "flac" });
       if (audioSource === "yt" && ytAudioSrc && yaEl) {
         try { aEl.pause(); $("audio-play").textContent = "▶"; } catch {}
         yaEl.src = ytAudioSrc; yaEl.play().catch(() => {});
@@ -1136,30 +1287,36 @@ async function openMusicVideoForCurrentTrack() {
       if (aEl.paused) { aEl.play().catch(() => {}); $("audio-play").textContent = "⏸"; }
     }
 
-    // ±60ms PLL drift sync loop locking video directly to Hi-Res FLAC audio clock!
+    // PLL drift sync locking video to the FLAC clock + acoustic/auto offset.
     let lastHardSeekAt = 0;
-    const syncTimer = setInterval(() => {
-      if (tornDown) return;
+    syncTimer = setInterval(() => {
+      if (tornDown || gen !== loadGen) return;
       if (audioSource === "flac") {
         vEl.muted = true;
         if (aEl.paused) {
           if (!vEl.paused) vEl.pause();
           vEl.playbackRate = 1.0;
+          $("vid-toggle").textContent = "Play";
           return;
         }
-        // While the video is buffering/seeking, leave it alone: repeated
-        // seeks were causing the freeze + sync-loss loop on PC.
+        $("vid-toggle").textContent = "Pause";
+        // While buffering/seeking, leave it alone: repeated seeks caused
+        // the freeze + sync-loss loop on PC.
         if (vEl.seeking || vEl.readyState < 2) return;
         if (vEl.paused) vEl.play().catch(() => {});
-        const flacSec = getMusicCurrentSec();
-        const drift = flacSec - (vEl.currentTime || 0);
+        const target = syncTargetSec();
+        const drift = target - (vEl.currentTime || 0);
+        lastDriftMs = drift * 1000;
+        renderSyncStatus();
         const now = Date.now();
-        if (Math.abs(drift) > 1.5 && now - lastHardSeekAt > 3000) {
+        if (Math.abs(drift) > 0.9 && now - lastHardSeekAt > 2500) {
           lastHardSeekAt = now;
-          try { vEl.currentTime = flacSec; vEl.playbackRate = 1.0; } catch {}
+          try { vEl.currentTime = target; vEl.playbackRate = 1.0; } catch {}
           $("vid-toast").textContent = `Re-synced video to FLAC (${drift > 0 ? "+" : ""}${drift.toFixed(1)}s)`;
-        } else if (Math.abs(drift) > 0.15) {
-          vEl.playbackRate = Math.max(0.96, Math.min(1.04, 1.0 + drift * 0.08));
+        } else if (Math.abs(drift) > 0.06) {
+          // Muted video: rate correction is inaudible, so correct firmly.
+          const gain = Math.abs(drift) > 0.35 ? 0.25 : 0.12;
+          vEl.playbackRate = Math.max(0.92, Math.min(1.08, 1.0 + drift * gain));
         } else {
           vEl.playbackRate = 1.0;
         }
@@ -1173,11 +1330,11 @@ async function openMusicVideoForCurrentTrack() {
         vEl.muted = false;
         vEl.playbackRate = 1.0;
       }
-    }, 500);
+    }, 250);
 
     detachMainVideo = () => {
       tornDown = true;
-      clearInterval(syncTimer);
+      if (syncTimer) clearInterval(syncTimer);
       stopYtAudio();
       if (innerDetach) { try { innerDetach(); } catch {} }
       try { vEl.playbackRate = 1.0; vEl.pause(); vEl.removeAttribute("src"); vEl.load(); } catch {}
@@ -1192,6 +1349,7 @@ async function openMusicVideoForCurrentTrack() {
   }
   if ($("vid-ver-btn")) {
     $("vid-ver-btn").onclick = () => {
+      userPickedVersion = true;
       void loadVersion((verIdx + 1) % videos.length);
     };
   }
@@ -1333,6 +1491,9 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
   $("skip-intro-btn").style.display = "none";
   $("vid-live").style.display = "none";
   $("vid-next-src").style.display = "none";
+  if ($("vid-audio-mode")) $("vid-audio-mode").style.display = "none";
+  if ($("vid-ver-btn")) $("vid-ver-btn").style.display = "none";
+  hideMusicSyncHud();
   $("vid-toggle").textContent = "Pause";
   $("vid-title").textContent = title || "SmartTube In-App Player";
   $("vid-sub").textContent = "SmartTube Engine · Direct 4K/HD · Zero Ads";
@@ -3103,30 +3264,61 @@ window.addEventListener("DOMContentLoaded", async () => {
   aEl.ontimeupdate = () => {
     const cur = getMusicCurrentSec();
     const dur = getMusicDurationSec();
-    if (!state.audioDragging && dur > 0) {
-      $("audio-seek").value = String(Math.min(100, Math.round((cur / dur) * 100)));
+    // While scrubbing, or just after a seek while the new FLAC stream loads,
+    // timeupdate must not snap the thumb back to the old position.
+    const pending = state.audioSeekPending;
+    const seekSettling = pending && Date.now() < pending.until && Math.abs(cur - pending.target) > 2;
+    if (!state.audioDragging && !seekSettling && dur > 0) {
+      $("audio-seek").value = String(Math.min(1000, Math.round((cur / dur) * 1000)));
       $("audio-time").textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
-    } else if (!state.audioDragging) {
+    } else if (!state.audioDragging && !seekSettling) {
       $("audio-time").textContent = fmtTime(cur);
     }
+    if (pending && Math.abs(cur - pending.target) <= 2) state.audioSeekPending = null;
     syncScrollingLyrics(cur, dur);
   };
-  $("audio-seek").oninput = () => {
-    state.audioDragging = true;
+  // Song scrubbing: preview live while dragging, commit the (stream-reloading)
+  // seek once on release. Pointer events cover click, drag and release
+  // outside the bar; previously a cancelled drag left audioDragging stuck
+  // true and the bar froze, and the bar itself was squeezed to ~0px wide.
+  const audioSeekEl = $("audio-seek");
+  let audioScrubCommitted = true;
+  const audioSeekPreview = () => {
     const dur = getMusicDurationSec();
     if (dur > 0) {
-      const preview = (Number($("audio-seek").value) / 100) * dur;
+      const preview = (Number(audioSeekEl.value) / 1000) * dur;
       $("audio-time").textContent = `${fmtTime(preview)} / ${fmtTime(dur)}`;
     }
   };
-  $("audio-seek").onchange = () => {
+  const audioSeekCommit = () => {
+    if (audioScrubCommitted) return;
+    audioScrubCommitted = true;
     state.audioDragging = false;
     const dur = getMusicDurationSec();
-    if (dur > 0) {
-      seekMusicTo((Number($("audio-seek").value) / 100) * dur);
-    }
+    if (dur > 0) seekMusicTo((Number(audioSeekEl.value) / 1000) * dur);
   };
+  audioSeekEl.addEventListener("pointerdown", () => {
+    state.audioDragging = true;
+    audioScrubCommitted = false;
+    audioSeekPreview();
+  });
+  audioSeekEl.addEventListener("input", () => {
+    state.audioDragging = true;
+    if (audioScrubCommitted) audioScrubCommitted = false; // keyboard arrows
+    audioSeekPreview();
+  });
+  audioSeekEl.addEventListener("pointerup", audioSeekCommit);
+  audioSeekEl.addEventListener("pointercancel", () => {
+    audioScrubCommitted = true;
+    state.audioDragging = false;
+  });
+  audioSeekEl.addEventListener("change", audioSeekCommit);
+  audioSeekEl.addEventListener("blur", () => { state.audioDragging = false; });
   aEl.onended = () => { if (state.qIdx + 1 < state.queue.length) playTrackList(state.queue, state.qIdx + 1); };
+  // Manual scrolling (track lists / lyrics) must not be fought by auto-scroll.
+  for (const ev of ["wheel", "touchmove"]) {
+    $("content")?.addEventListener(ev, () => { state.lyricsUserScrollUntil = Date.now() + 8000; }, { passive: true });
+  }
 
   // Video modal controls + reliable ±10s/scrub seek + IntroDB Auto-Skip + keyboard shortcuts
   const vEl = $("video-el");
@@ -3167,6 +3359,13 @@ window.addEventListener("DOMContentLoaded", async () => {
     };
   }
   $("vid-toggle").onclick = () => {
+    if (state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac) {
+      // Video is locked to FLAC: pausing only the video was undone by the
+      // sync loop a tick later. Pause/resume the song instead.
+      if (aEl.paused) { aEl.play().catch(() => {}); $("audio-play").textContent = "⏸"; $("vid-toggle").textContent = "Pause"; }
+      else { aEl.pause(); $("audio-play").textContent = "▶"; $("vid-toggle").textContent = "Play"; }
+      return;
+    }
     if (vEl.paused) {
       vEl.play().catch(() => {});
       if (yaEl?.src) { try { yaEl.currentTime = vEl.currentTime; yaEl.play().catch(() => {}); } catch {} }
@@ -3177,8 +3376,14 @@ window.addEventListener("DOMContentLoaded", async () => {
       $("vid-toggle").textContent = "Play";
     }
   };
-  $("vid-rew").onclick = () => seekVideoTo((vEl.currentTime || 0) - 10, "⏪ -10s");
-  $("vid-fwd").onclick = () => seekVideoTo((vEl.currentTime || 0) + 10, "⏩ +10s");
+  $("vid-rew").onclick = () => {
+    if (state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac) seekMusicTo(getMusicCurrentSec() - 10);
+    else seekVideoTo((vEl.currentTime || 0) - 10, "⏪ -10s");
+  };
+  $("vid-fwd").onclick = () => {
+    if (state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac) seekMusicTo(getMusicCurrentSec() + 10);
+    else seekVideoTo((vEl.currentTime || 0) + 10, "⏩ +10s");
+  };
   $("vid-live").onclick = () => { if (vEl.seekable.length) seekVideoTo(vEl.seekable.end(vEl.seekable.length - 1), "● LIVE"); };
   $("vid-next-src").onclick = () => { if (state.vidCtx) startMainSource((state.vidCtx.idx + 1) % state.vidCtx.sources.length, "Switched backup"); };
   $("vid-pip").onclick = () => { try { vEl.requestPictureInPicture(); } catch {} };
@@ -3227,8 +3432,10 @@ window.addEventListener("DOMContentLoaded", async () => {
         startMainSource(next, `Skipped error slate → Auto-backup #${next + 1}`);
         return;
       }
-      $("vid-seek").value = String(Math.min(100, Math.round((vEl.currentTime / dur) * 100)));
-      $("vid-time").textContent = `${fmtTime(vEl.currentTime)} / ${fmtTime(dur)}`;
+      if (!state.vidDragging) {
+        $("vid-seek").value = String(Math.min(1000, Math.round((vEl.currentTime / dur) * 1000)));
+        $("vid-time").textContent = `${fmtTime(vEl.currentTime)} / ${fmtTime(dur)}`;
+      }
       const ms = vEl.currentTime * 1000;
       const seg = state.skipSegs?.intro || state.skipSegs?.recap || state.skipSegs?.outro;
       const btn = $("skip-intro-btn");
@@ -3240,12 +3447,36 @@ window.addEventListener("DOMContentLoaded", async () => {
       }
     }
   };
-  $("vid-seek").oninput = () => {
+  // Video scrubbing: previously every input tick issued a seek (HLS seek
+  // storm) while timeupdate overwrote the thumb mid-drag, so scrubbing
+  // appeared broken. Preview live, commit once on release. In FLAC music
+  // mode commit seeks the song and the sync loop moves the video.
+  const vidSeekEl = $("vid-seek");
+  let vidScrubCommitted = true;
+  const vidSeekPreview = () => {
     const dur = getVidDur();
-    if (!state.vidCtx?.isLive && dur > 0) {
-      seekVideoTo((Number($("vid-seek").value) / 100) * dur);
+    if (dur > 0) $("vid-time").textContent = `${fmtTime((Number(vidSeekEl.value) / 1000) * dur)} / ${fmtTime(dur)}`;
+  };
+  const vidSeekCommit = () => {
+    if (vidScrubCommitted) return;
+    vidScrubCommitted = true;
+    state.vidDragging = false;
+    const dur = getVidDur();
+    if (state.vidCtx?.isLive || dur <= 0) return;
+    const target = (Number(vidSeekEl.value) / 1000) * dur;
+    if (state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac && state.vidCtx.seekSongToVideoSec) {
+      state.vidCtx.seekSongToVideoSec(target);
+      $("vid-toast").textContent = `Seek song to ${fmtTime(Math.max(0, target))} — video re-syncing…`;
+    } else {
+      seekVideoTo(target);
     }
   };
+  vidSeekEl.addEventListener("pointerdown", () => { state.vidDragging = true; vidScrubCommitted = false; vidSeekPreview(); });
+  vidSeekEl.addEventListener("input", () => { state.vidDragging = true; if (vidScrubCommitted) vidScrubCommitted = false; vidSeekPreview(); });
+  vidSeekEl.addEventListener("pointerup", vidSeekCommit);
+  vidSeekEl.addEventListener("pointercancel", () => { vidScrubCommitted = true; state.vidDragging = false; });
+  vidSeekEl.addEventListener("change", vidSeekCommit);
+  vidSeekEl.addEventListener("blur", () => { state.vidDragging = false; });
 
   // Global desktop keyboard shortcuts (Left/Right ±10s, Space Play/Pause, Esc Close Video)
   window.addEventListener("keydown", (e) => {
@@ -3253,13 +3484,14 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (tag === "input" || tag === "textarea") return;
     const modalOpen = $("video-modal")?.classList.contains("open");
     if (e.key === "Escape" && modalOpen) { closeVideoModal(); return; }
+    const musicFlacModal = modalOpen && state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      if (modalOpen) seekVideoTo((vEl.currentTime || 0) - 10, "⏪ -10s");
+      if (modalOpen && !musicFlacModal) seekVideoTo((vEl.currentTime || 0) - 10, "⏪ -10s");
       else seekMusicTo(getMusicCurrentSec() - 10);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      if (modalOpen) seekVideoTo((vEl.currentTime || 0) + 10, "⏩ +10s");
+      if (modalOpen && !musicFlacModal) seekVideoTo((vEl.currentTime || 0) + 10, "⏩ +10s");
       else seekMusicTo(getMusicCurrentSec() + 10);
     } else if (e.key === " ") {
       e.preventDefault();

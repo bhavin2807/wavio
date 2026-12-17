@@ -22,6 +22,8 @@ html, body {
 #app { display: flex; height: 100vh; width: 100vw; }
 .sidebar {
   width: 236px;
+  flex-shrink: 0;
+  overflow-y: auto;
   background: #0f1219;
   border-right: 1px solid var(--border);
   display: flex;
@@ -55,7 +57,7 @@ html, body {
 }
 .nav-btn:hover { background: #171c28; color: #fff; }
 .nav-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
-.main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar {
   height: 58px;
   padding: 0 20px;
@@ -98,7 +100,10 @@ html, body {
 .btn.danger { background: #3b171b; color: #f87171; }
 .content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 18px 22px 96px;
 }
 .section-title { font-size: 15px; font-weight: 800; margin: 14px 0 10px; color: #fff; }
@@ -374,3 +379,27 @@ html, body {
 .istb-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 @media(max-width:1180px){.istb-shell{grid-template-columns:200px 1fr}.istb-detail{grid-column:1/-1;position:static}}
 @media(max-width:760px){.istb-shell{grid-template-columns:1fr}.istb-cats{position:static}.istb-cat-list{flex-direction:row;overflow-x:auto;max-height:none}.istb-cat{white-space:nowrap}.istb-list{max-height:none}}
+
+/* Song seek bar must never be squeezed out by the crowded player bar:
+   art+title+9 buttons+signal+canvas+time+gaps left ~0px for it at 1280px. */
+.player-bar { gap: 10px; }
+.player-bar .btn { flex-shrink: 0; }
+.player-bar > div { flex: 0 1 240px; min-width: 110px; }
+#audio-seek, #vid-seek {
+  flex: 1 1 220px;
+  min-width: 150px;
+  height: 28px;
+  accent-color: #10b981;
+  cursor: pointer;
+  touch-action: none;
+}
+#audio-seek::-webkit-slider-thumb, #vid-seek::-webkit-slider-thumb { cursor: grab; }
+#audio-seek:active::-webkit-slider-thumb, #vid-seek:active::-webkit-slider-thumb { cursor: grabbing; }
+.video-hud-bot { flex-wrap: wrap; }
+@media (max-width: 1560px) {
+  #spec-canvas, #signal-pill { display: none !important; }
+}
+@media (max-width: 1240px) {
+  #audio-dna, #audio-lyrics { display: none !important; }
+  .player-bar { padding: 0 12px; gap: 7px; }
+}

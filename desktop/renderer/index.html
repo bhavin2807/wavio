@@ -91,7 +91,7 @@
     <button id="audio-dna" class="btn secondary" title="SongDNA, Qobuz Liner Notes &amp; X-Ray">🧬 DNA</button>
     <span id="signal-pill" title="Roon Signal Path" style="font-size:10px;font-weight:800;padding:4px 9px;border-radius:999px;background:#1f1530;color:#c084fc;border:1px solid #a855f7;white-space:nowrap;">★ Bit-Perfect</span>
     <canvas id="spec-canvas" width="96" height="32" style="border-radius:6px;background:#0a0d13;border:1px solid #232a3b;flex-shrink:0;"></canvas>
-    <input id="audio-seek" type="range" min="0" max="100" value="0" style="flex:1;accent-color:#10b981;" />
+    <input id="audio-seek" type="range" min="0" max="1000" step="1" value="0" title="Seek in song (drag or click)" aria-label="Seek in song" />
     <span id="audio-time" style="font-size:11px;color:#9ca3af;width:85px;text-align:right;">0:00 / 0:00</span>
     <audio id="audio-el" crossorigin="anonymous"></audio>
   </div>
@@ -129,8 +129,14 @@
         <button id="vid-aspect" class="btn secondary" title="Fit / fill / stretch">Fit</button>
         <button id="vid-ch-prev" class="btn secondary" title="Previous channel">CH−</button>
         <button id="vid-ch-next" class="btn secondary" title="Next channel">CH+</button>
+        <span id="vid-sync-controls" style="display:none;align-items:center;gap:6px;">
+          <button id="vid-sync-minus" class="btn secondary" title="Video 100ms earlier (lip-sync trim)">−100ms</button>
+          <button id="vid-sync-resync" class="btn" title="Re-sync video to FLAC audio now">⟳ Re-sync</button>
+          <button id="vid-sync-plus" class="btn secondary" title="Video 100ms later (lip-sync trim)">+100ms</button>
+          <span id="vid-sync-status" title="Applied video offset and current drift vs FLAC" style="font-size:11px;color:#6ee7b7;font-weight:700;white-space:nowrap;"></span>
+        </span>
       </div>
-      <input id="vid-seek" type="range" min="0" max="100" value="0" style="flex:1;accent-color:#10b981;" />
+      <input id="vid-seek" type="range" min="0" max="1000" step="1" value="0" title="Seek (drag or click)" aria-label="Seek video" />
       <span id="vid-time" style="font-size:12px;color:#e5e7eb;min-width:95px;text-align:right;">LIVE</span>
     </div>
   </div>
