@@ -817,9 +817,11 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       hls = new window.Hls({
         lowLatencyMode: false,
         enableWorker: true,
-        maxBufferLength: isMultiview ? 8 : 30,
-        maxMaxBufferLength: isMultiview ? 18 : 60,
-        backBufferLength: isMultiview ? 10 : 60,
+        maxBufferLength: isMultiview ? 6 : 30,
+        maxMaxBufferLength: isMultiview ? 12 : 60,
+        backBufferLength: isMultiview ? 6 : 60,
+        capLevelToPlayerSize: isMultiview,
+        maxStarvationDelay: isMultiview ? 8 : 4,
         manifestLoadingTimeOut: 10000,
         fragLoadingTimeOut: 12000,
         levelLoadingTimeOut: 10000,
@@ -885,7 +887,7 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       let hasPlayed = false;
       let stuckMs = 0;
       let nudges = 0;
-      const maxStuck = watchdogMs > 0 ? watchdogMs : isMultiview ? 9000 : 8000;
+      const maxStuck = watchdogMs > 0 ? watchdogMs : isMultiview ? 16000 : 8000;
       watchdog = setInterval(() => {
         if (destroyed || failed) return;
         if (videoEl.ended) { stuckMs = 0; return; }
@@ -1104,13 +1106,25 @@ async function openMusicVideoForCurrentTrack() {
       }
       videoSrc = cand.videoUrl; ytAudioSrc = cand.audioUrl || "";
       vEl.muted = audioSource === "flac" || Boolean(ytAudioSrc);
+      vEl.playbackRate = 1.0;
+      if (audioSource === "flac") {
+        const seekToFlac = () => {
+          if (tornDown || seq !== _musicVidSeq) return;
+          const target = getMusicCurrentSec();
+          if (target > 1 && Math.abs(target - (vEl.currentTime || 0)) > 0.6) {
+            try { vEl.currentTime = target; } catch {}
+          }
+        };
+        vEl.addEventListener("loadedmetadata", seekToFlac, { once: true });
+        vEl.addEventListener("canplay", seekToFlac, { once: true });
+      }
       $("vid-toast").textContent = `Trying ${cand.qualityLabel}…`;
       innerDetach = attachStream(vEl, videoSrc, (err) => {
         invalidateYouTubeCache(vid);
         candidateIdx += 1;
         $("vid-toast").textContent = `${err} — trying backup ${candidateIdx + 1}/${candidates.length + 1}…`;
         startCandidate();
-      }, { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 9000 });
+      }, { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 22000 });
       if (audioSource === "yt" && ytAudioSrc && yaEl) {
         try { aEl.pause(); $("audio-play").textContent = "▶"; } catch {}
         yaEl.src = ytAudioSrc; yaEl.play().catch(() => {});
@@ -1123,21 +1137,29 @@ async function openMusicVideoForCurrentTrack() {
     }
 
     // ±60ms PLL drift sync loop locking video directly to Hi-Res FLAC audio clock!
+    let lastHardSeekAt = 0;
     const syncTimer = setInterval(() => {
       if (tornDown) return;
       if (audioSource === "flac") {
         vEl.muted = true;
         if (aEl.paused) {
           if (!vEl.paused) vEl.pause();
+          vEl.playbackRate = 1.0;
           return;
         }
-        if (vEl.paused && vEl.readyState >= 2) vEl.play().catch(() => {});
+        // While the video is buffering/seeking, leave it alone: repeated
+        // seeks were causing the freeze + sync-loss loop on PC.
+        if (vEl.seeking || vEl.readyState < 2) return;
+        if (vEl.paused) vEl.play().catch(() => {});
         const flacSec = getMusicCurrentSec();
         const drift = flacSec - (vEl.currentTime || 0);
-        if (Math.abs(drift) > 1.2) {
+        const now = Date.now();
+        if (Math.abs(drift) > 1.5 && now - lastHardSeekAt > 3000) {
+          lastHardSeekAt = now;
           try { vEl.currentTime = flacSec; vEl.playbackRate = 1.0; } catch {}
-        } else if (Math.abs(drift) > 0.08) {
-          vEl.playbackRate = Math.max(0.93, Math.min(1.07, 1.0 + drift * 0.14));
+          $("vid-toast").textContent = `Re-synced video to FLAC (${drift > 0 ? "+" : ""}${drift.toFixed(1)}s)`;
+        } else if (Math.abs(drift) > 0.15) {
+          vEl.playbackRate = Math.max(0.96, Math.min(1.04, 1.0 + drift * 0.08));
         } else {
           vEl.playbackRate = 1.0;
         }
@@ -1151,7 +1173,7 @@ async function openMusicVideoForCurrentTrack() {
         vEl.muted = false;
         vEl.playbackRate = 1.0;
       }
-    }, 300);
+    }, 500);
 
     detachMainVideo = () => {
       tornDown = true;
@@ -2095,6 +2117,7 @@ async function renderView() {
         ${state.hasVlc ? `<button class="btn" id="mv-vlc-wall" style="background:#7c3aed;color:#fff;">⊞ Hardware VLC Wall (${count}×)</button><button class="btn danger" id="mv-vlc-close">⏹ Close VLC Wall</button>` : ""}
       </div>
       ${savedPresets.length ? `<div class="chips" style="margin-bottom:8px;">${savedPresets.map((p, idx) => `<button class="chip" data-mvload="${idx}">★ ${p.name} (${p.layout})</button>`).join("")}</div>` : ""}
+      <div id="mv-max-bar" style="display:none;margin-bottom:8px;"><button class="btn" id="mv-back-btn" style="background:#10b981;color:#04120c;font-weight:900;">← Back to Multiscreen</button> <span style="color:#9ca3af;font-size:12px;">Double-click a tile to maximise · Esc to go back</span></div>
       <div class="mv-grid l${state.mvLayout === "1+5" ? "6" : state.mvLayout}" id="mv-grid"></div>
     `;
     root.querySelectorAll("[data-l]").forEach((b) => { b.onclick = () => { state.mvLayout = b.dataset.l; renderView(); }; });
@@ -2128,6 +2151,35 @@ async function renderView() {
     const grid = $("mv-grid");
     const tileDetaches = Array(count).fill(null);
     const tileEls = [];
+    let mvMaximised = -1;
+    const setMaximised = (idx) => {
+      mvMaximised = idx;
+      grid.classList.toggle("has-max", idx >= 0);
+      tileEls.forEach(({ tile, vid }, k) => {
+        tile.classList.toggle("maximised", k === idx);
+        if (idx >= 0 && k !== idx) {
+          // Pause hidden tiles so one maximised stream gets the decoder/CPU.
+          try { vid.pause(); } catch {}
+        } else if (idx < 0) {
+          // Back to multiscreen: resume and jump to the live edge.
+          try {
+            if (vid.buffered?.length) {
+              const edge = vid.buffered.end(vid.buffered.length - 1);
+              if (edge - vid.currentTime > 3) vid.currentTime = Math.max(0, edge - 1);
+            }
+            vid.play().catch(() => {});
+          } catch {}
+        }
+      });
+      const bar = $("mv-max-bar");
+      if (bar) bar.style.display = idx >= 0 ? "block" : "none";
+      if (idx >= 0) updateAudioFocusInPlace(idx);
+    };
+    if ($("mv-back-btn")) $("mv-back-btn").onclick = () => setMaximised(-1);
+    grid.onkeydown = null;
+    document.onkeydown = (e) => {
+      if (state.view === "multiview" && e.key === "Escape" && mvMaximised >= 0) setMaximised(-1);
+    };
 
     const updateAudioFocusInPlace = (newIdx) => {
       state.mvAudio = newIdx;
@@ -2214,7 +2266,7 @@ async function renderView() {
       const tile = document.createElement("div");
       tile.className = `mv-tile ${state.mvAudio === i ? "audio-on" : ""}`;
       if (state.mvLayout === "1+5" && i === 0) tile.style.gridColumn = "span 2";
-      tile.innerHTML = `<video autoplay playsinline ${state.mvAudio === i ? "" : "muted"}></video><div class="mv-hud"><span data-lbl="${i}">${i + 1}. ${ch?.name || "Empty"}</span><div style="display:flex;gap:4px;">${i > 0 ? `<button class="btn secondary" style="padding:3px 7px;font-size:10px;background:#f59e0b;color:#000;" data-main="${i}">★Main</button>` : ""}<button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-aud="${i}">${state.mvAudio === i ? "🔊" : "🔇"}</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-nxt="${i}">Next</button></div></div>`;
+      tile.innerHTML = `<video autoplay playsinline ${state.mvAudio === i ? "" : "muted"}></video><div class="mv-hud"><span data-lbl="${i}">${i + 1}. ${ch?.name || "Empty"}</span><div style="display:flex;gap:4px;">${i > 0 ? `<button class="btn secondary" style="padding:3px 7px;font-size:10px;background:#f59e0b;color:#000;" data-main="${i}">★Main</button>` : ""}<button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-aud="${i}">${state.mvAudio === i ? "🔊" : "🔇"}</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-nxt="${i}">Next</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-max="${i}" title="Maximise (double-click tile)">⛶</button></div></div>`;
       grid.appendChild(tile);
       const vid = tile.querySelector("video");
       const audBtn = tile.querySelector(`[data-aud="${i}"]`);
@@ -2222,10 +2274,16 @@ async function renderView() {
       tileEls.push({ tile, vid, audBtn, lblEl });
 
       // Stagger startup by 300ms per tile so GPU decoder & network stack stay butter-smooth even at 9x
-      const timer = setTimeout(() => startTileStream(i, vid, lblEl), i * 300);
+      const timer = setTimeout(() => startTileStream(i, vid, lblEl), i * 450);
       state.mvTimers.push(timer);
 
       tile.onclick = () => updateAudioFocusInPlace(i);
+      tile.ondblclick = (e) => {
+        e.preventDefault();
+        setMaximised(mvMaximised === i ? -1 : i);
+      };
+      const maxBtn = tile.querySelector(`[data-max="${i}"]`);
+      if (maxBtn) maxBtn.onclick = (e) => { e.stopPropagation(); setMaximised(mvMaximised === i ? -1 : i); };
       const mBtn = tile.querySelector(`[data-main="${i}"]`);
       if (mBtn) {
         mBtn.onclick = (e) => {
