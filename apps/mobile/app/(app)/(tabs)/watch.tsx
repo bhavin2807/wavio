@@ -33,6 +33,7 @@ import {
   FlatList,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -93,6 +94,7 @@ import {
   scheduleBhavinDvr,
   searchCinema,
   stopBhavinDvr,
+  wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { pause as pauseMusicPlayer } from "@/services/player";
@@ -183,6 +185,17 @@ export default function BhavinWatchTabScreen() {
   }, [mode]);
 
   const authUsername = useAuth((s) => s.username);
+  const authPassword = useAuth((s) => s.password);
+  const vpnMode = useBhavinSettings((s) => s.vpnMode);
+  const setVpnMode = useBhavinSettings((s) => s.setVpnMode);
+  const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
+  const wrapLiveUrl = useCallback(
+    (u?: string) =>
+      u
+        ? wrapBhavinVpnStreamUrl(u, vpnMode, vpnAllowLan, authUsername, authPassword)
+        : u,
+    [vpnMode, vpnAllowLan, authUsername, authPassword],
+  );
   const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const setPreferredLanguages = useBhavinSettings(
     (s) => s.setPreferredLanguages,
@@ -1004,6 +1017,21 @@ export default function BhavinWatchTabScreen() {
           const ld = scoreLang(b) - scoreLang(a);
           if (ld !== 0) return ld;
         }
+        if (Platform.OS === "ios") {
+          // AVPlayer cannot play MKV/DTS; prefer MP4/HLS <=1080p on iOS.
+          const iosScore = (st: BhavinCinemaStream) => {
+            const hay = `${st.url} ${st.filename} ${st.name}`.toLowerCase();
+            let sc = 0;
+            if (/\.mkv|matroska|\bdts\b|truehd|atmos/.test(hay)) sc -= 100;
+            if (/\.mp4|\.m4v|\.mov|\.m3u8/.test(hay)) sc += 60;
+            if (/1080p|720p/.test(hay)) sc += 25;
+            if (/2160p|4k|uhd/.test(hay)) sc -= 20;
+            if (/x264|h\.?264|avc/.test(hay)) sc += 15;
+            return sc;
+          };
+          const id = iosScore(b) - iosScore(a);
+          if (id !== 0) return id;
+        }
         const cd = (b.cached ? 1 : 0) - (a.cached ? 1 : 0);
         if (cd !== 0) return cd;
         const rd = (b.resRank ?? 1) - (a.resRank ?? 1);
@@ -1028,7 +1056,7 @@ export default function BhavinWatchTabScreen() {
       setResolvedStreams([]);
       setResolvedSubtitles([]);
       try {
-        const [streams, subs] = await Promise.all([
+        const [streamsRes, subsRes] = await Promise.allSettled([
           fetchCinemaStreams(
             mtype,
             targetId,
@@ -1037,6 +1065,9 @@ export default function BhavinWatchTabScreen() {
           ),
           fetchCinemaSubtitles(mtype, targetId),
         ]);
+        const streams =
+          streamsRes.status === "fulfilled" ? streamsRes.value : [];
+        const subs = subsRes.status === "fulfilled" ? subsRes.value : [];
         const ranked = rankCinemaStreams(streams);
         setResolvedStreams(ranked);
         setResolvedSubtitles(subs);
@@ -1069,7 +1100,9 @@ export default function BhavinWatchTabScreen() {
           }));
           const cw = continueWatching[autoPlayCtx.card.id];
           const resumeMs = cw && cw.streamId === targetId ? cw.positionMs : 0;
-          setPlayerState({
+          // iOS cannot present player modal over detail modal: close detail first.
+          setDetailCard(null);
+          const presentPlayer = () => setPlayerState({
             visible: true,
             title: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
             subtitle: autoPlayCtx.ep
@@ -1091,7 +1124,11 @@ export default function BhavinWatchTabScreen() {
               episodeTitle: autoPlayCtx.ep?.title,
             },
           });
+          if (Platform.OS === "ios") setTimeout(presentPlayer, 400);
+          else presentPlayer();
         }
+      } catch {
+        // Stream fetch failed: detail screen shows empty state, no crash.
       } finally {
         setStreamsLoading(false);
       }
@@ -1175,7 +1212,8 @@ export default function BhavinWatchTabScreen() {
       const resumeMs =
         cw && cw.streamId === targetStreamId ? cw.positionMs : 0;
 
-      setPlayerState({
+      setDetailCard(null);
+      const presentPlayer = () => setPlayerState({
         visible: true,
         title: detailMeta?.name || detailCard.name,
         subtitle: selectedEpisode
@@ -1197,6 +1235,8 @@ export default function BhavinWatchTabScreen() {
           episodeTitle: selectedEpisode?.title,
         },
       });
+      if (Platform.OS === "ios") setTimeout(presentPlayer, 400);
+      else presentPlayer();
     },
     [
       detailCard,
@@ -1305,7 +1345,7 @@ export default function BhavinWatchTabScreen() {
   const renderMultiviewPane = (slotIdx: number, compact = false) => {
     const ch = multiSlots[slotIdx];
     const sIdx = multiStreamIdxs[slotIdx] ?? 0;
-    const streamUrl = ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url;
+    const streamUrl = wrapLiveUrl(ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url);
     const audioOn = multiAudioSlot === slotIdx;
 
     return (
@@ -1811,10 +1851,10 @@ export default function BhavinWatchTabScreen() {
             >
               <BhavinPlayerView
                 style={{ flex: 1, width: "100%", height: "100%" }}
-                url={
+                url={wrapLiveUrl(
                   previewChannel.streams[previewStreamIdx]?.url ??
-                  previewChannel.streams[0]?.url
-                }
+                    previewChannel.streams[0]?.url,
+                )}
                 isLive
                 aspectMode="fit"
                 pinchZoomEnabled={false}
@@ -1909,6 +1949,22 @@ export default function BhavinWatchTabScreen() {
               </View>
               <Pressable onPress={() => setSelectedGroup("FAVORITES")} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#1b2130" }}><Text style={{ color: "#f59e0b", fontWeight: "900", fontSize: 11 }}>★ Favourites</Text></Pressable>
               <Pressable onPress={() => setSelectedGroup("RECENT")} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#1b2130" }}><Text style={{ color: "#6ee7b7", fontWeight: "900", fontSize: 11 }}>Recent</Text></Pressable>
+              <Pressable
+                onPress={() =>
+                  setVpnMode(
+                    vpnMode === "off"
+                      ? "http_only"
+                      : vpnMode === "http_only"
+                        ? "all_streams"
+                        : "off",
+                  )
+                }
+                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: vpnMode === "off" ? "#3a1d1d" : "#12352c", borderWidth: 1, borderColor: vpnMode === "off" ? "#7f1d1d" : "#10b981" }}
+              >
+                <Text style={{ color: vpnMode === "off" ? "#fca5a5" : "#6ee7b7", fontWeight: "900", fontSize: 11 }}>
+                  {vpnMode === "off" ? "🛡 VPN: OFF" : vpnMode === "http_only" ? "🛡 VPN: HTTP" : "🛡 VPN: ALL"}
+                </Text>
+              </Pressable>
             </View>
             <View
               style={{

@@ -566,12 +566,13 @@ export default function BhavinNativePlayerModal({
     [sendCmd],
   );
 
-  // Live buffering stall watchdog (9s): auto-switches backup/channel if a portal hangs silently
+  // Buffering stall watchdog: live 9s, movies 14s (AVPlayer hangs on MKV
+  // without an error event, so VOD needs this to fail over to next source).
   useEffect(() => {
-    if (!visible || !isLive || !isBuffering || !activeSource?.url) return;
+    if (!visible || !isBuffering || !activeSource?.url) return;
     const timer = setTimeout(() => {
       triggerAutoFailover("Stream timeout");
-    }, 9000);
+    }, isLive ? 9000 : 14000);
     return () => clearTimeout(timer);
   }, [visible, isLive, isBuffering, activeSource?.url, sourceIdx, triggerAutoFailover]);
 

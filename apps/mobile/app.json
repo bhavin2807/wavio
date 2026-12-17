@@ -19,7 +19,8 @@
           "NSAllowsArbitraryLoads": true
         },
         "NSLocalNetworkUsageDescription": "Allow $(PRODUCT_NAME) to reach music servers and network shares on your local network.",
-        "NSSpeechRecognitionUsageDescription": "Allow $(PRODUCT_NAME) to transcribe your voice for instant global search."
+        "NSSpeechRecognitionUsageDescription": "Allow $(PRODUCT_NAME) to transcribe your voice for instant global search.",
+        "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to use the microphone for voice search and song identification."
       },
       "icon": {
         "dark": "./assets/images/ios-dark.png",

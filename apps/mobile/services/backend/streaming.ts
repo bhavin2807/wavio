@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { isBhavinMaSubsonicUrl } from "@/config/bhavinServers";
 import { resolveServerBase } from "@/modules/ssl-trust";
 import {
@@ -127,6 +128,7 @@ export const streamUrl = (
       ? `&timeOffset=${Math.floor(opts.timeOffset)}`
       : "";
   const hiresParam =
+    Platform.OS !== "ios" &&
     isBhavinMaSubsonicUrl(url) &&
     !params &&
     useBhavinSettingsBase.getState().audioOutputMode === "pcm_32_192"

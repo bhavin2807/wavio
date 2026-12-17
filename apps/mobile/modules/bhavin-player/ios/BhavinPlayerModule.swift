@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import ExpoModulesCore
+import Speech
 import UIKit
 
 final class BhavinIosMediaPlayerView: ExpoView {
@@ -173,7 +174,12 @@ final class BhavinIosMediaPlayerView: ExpoView {
   }
 
   private func loadCurrent() {
-    guard let urlStr = currentUrl, !urlStr.isEmpty, let uri = URL(string: urlStr) else { return }
+    guard let urlStr = currentUrl, !urlStr.isEmpty else { return }
+    let encoded = urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? urlStr
+    guard let uri = URL(string: encoded) ?? URL(string: urlStr) else {
+      emitJson(["type": "error", "code": "BAD_URL", "message": "Invalid stream URL"])
+      return
+    }
     tearDown()
     configureAudioSession()
 
@@ -239,6 +245,16 @@ final class BhavinIosMediaPlayerView: ExpoView {
           break
         }
       }
+    }
+
+    NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
+    NotificationCenter.default.removeObserver(self, name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
+    NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+      self?.emitJson(["type": "state", "state": "ended"])
+    }
+    NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] note in
+      let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+      self?.emitJson(["type": "error", "code": "FAILED_TO_END", "message": err?.localizedDescription ?? "Playback failed"])
     }
 
     let interval = CMTime(seconds: 0.35, preferredTimescale: 600)
@@ -415,7 +431,7 @@ final class BhavinIosMediaPlayerView: ExpoView {
     DispatchQueue.main.async {
       if pip.isPictureInPictureActive {
         pip.stopPictureInPicture()
-      } else {
+      } else if pip.isPictureInPicturePossible {
         pip.startPictureInPicture()
       }
     }
@@ -519,7 +535,96 @@ final class BhavinIosMediaPlayerView: ExpoView {
   }
 
   deinit {
-    tearDown()
+    NotificationCenter.default.removeObserver(self)
+    if Thread.isMainThread {
+      tearDown()
+    } else {
+      DispatchQueue.main.async { [player, audioPlayer, playerLayer] in
+        audioPlayer?.pause()
+        player?.pause()
+        playerLayer.player = nil
+      }
+    }
+  }
+}
+
+final class BhavinVoiceSearch {
+  static let shared = BhavinVoiceSearch()
+  private var engine: AVAudioEngine?
+  private var task: SFSpeechRecognitionTask?
+  private var request: SFSpeechAudioBufferRecognitionRequest?
+  private var finish: ((String) -> Void)?
+  private var timeout: DispatchWorkItem?
+  private var best = ""
+
+  func start(prompt: String?, completion: @escaping (String) -> Void) {
+    stop(result: "")
+    finish = completion
+    best = ""
+    SFSpeechRecognizer.requestAuthorization { [weak self] status in
+      guard let self = self else { completion(""); return }
+      guard status == .authorized else { self.complete(""); return }
+      AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        guard granted else { self.complete(""); return }
+        DispatchQueue.main.async { self.begin() }
+      }
+    }
+  }
+
+  private func begin() {
+    guard let recognizer = SFSpeechRecognizer(locale: Locale.current), recognizer.isAvailable else {
+      complete(""); return
+    }
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+      try session.setActive(true, options: .notifyOthersOnDeactivation)
+    } catch { complete(""); return }
+
+    let req = SFSpeechAudioBufferRecognitionRequest()
+    req.shouldReportPartialResults = true
+    request = req
+    let eng = AVAudioEngine()
+    engine = eng
+    let input = eng.inputNode
+    let format = input.outputFormat(forBus: 0)
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+      self?.request?.append(buffer)
+    }
+    eng.prepare()
+    do { try eng.start() } catch { complete(""); return }
+
+    task = recognizer.recognitionTask(with: req) { [weak self] result, error in
+      guard let self = self else { return }
+      if let result = result {
+        self.best = result.bestTranscription.formattedString
+        if result.isFinal { self.complete(self.best); return }
+      }
+      if error != nil { self.complete(self.best) }
+    }
+    let work = DispatchWorkItem { [weak self] in self?.complete(self?.best ?? "") }
+    timeout = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+  }
+
+  private func complete(_ result: String) {
+    let cb = finish
+    finish = nil
+    stop(result: nil)
+    DispatchQueue.main.async { cb?(result) }
+  }
+
+  private func stop(result: String?) {
+    timeout?.cancel(); timeout = nil
+    engine?.inputNode.removeTap(onBus: 0)
+    engine?.stop(); engine = nil
+    request?.endAudio(); request = nil
+    task?.cancel(); task = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    if let result = result, let cb = finish {
+      finish = nil
+      DispatchQueue.main.async { cb(result) }
+    }
   }
 }
 
@@ -533,8 +638,10 @@ public class BhavinPlayerModule: Module {
       return self.activeView?.enterPip() ?? false
     }
 
-    AsyncFunction("startVoiceSearchAsync") { (_ prompt: String?) -> String in
-      return ""
+    AsyncFunction("startVoiceSearchAsync") { (prompt: String?, promise: Promise) in
+      BhavinVoiceSearch.shared.start(prompt: prompt) { text in
+        promise.resolve(text)
+      }
     }
 
     Function("startRecording") { (_ url: String, _ headersJson: String?, _ fileName: String) -> Bool in
