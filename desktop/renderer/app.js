@@ -2458,6 +2458,111 @@ async function renderView() {
     void loadSportsView();
   }
 
+  else if (state.view === "ai-playlist") {
+    const mixes = state.aiData?.mixes || [];
+    root.innerHTML = `
+      <div class="panel-box" style="border-color:#a855f7;">
+        <div style="color:#c084fc;font-size:11px;font-weight:900;">✨ AI PLAYLIST GENERATOR</div>
+        <h2 style="margin:4px 0 6px;">Describe it. AI builds it from your Hi-Res library.</h2>
+        <p style="color:#9ca3af;font-size:12.5px;margin:0 0 12px;">Try a mood, artist, era, language or occasion — then play it, shuffle it, or save it as a real playlist.</p>
+        <div class="chips">
+          ${["Rainy drive Arijit Singh","90s Kumar Sanu romance","Gujarati Garba party","Bollywood workout hits","Sufi late night chill","Old Hindi Kishore Kumar","Punjabi party bangers","Romantic Hindi duets"].map((t) => `<button class="chip" data-aipreset="${t}">${t}</button>`).join("")}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="aip-prompt" class="field" style="flex:1;min-width:260px;" placeholder="e.g. 30 upbeat Gujarati + Hindi songs for a road trip..." />
+          <select id="aip-count" class="field" style="max-width:110px;">
+            <option value="20">20 tracks</option><option value="30" selected>30 tracks</option><option value="50">50 tracks</option>
+          </select>
+          <button id="aip-mic" class="btn secondary" title="Speak your prompt">🎙</button>
+          <button id="aip-gen" class="btn" style="background:#a855f7;color:#fff;font-weight:900;">✨ Generate Playlist</button>
+        </div>
+        <div id="aip-msg" style="color:#d8b4fe;font-size:12.5px;min-height:18px;margin-top:10px;"></div>
+        <div id="aip-actions" style="display:none;gap:8px;flex-wrap:wrap;margin-top:6px;">
+          <button id="aip-play" class="btn">▶ Play Playlist</button>
+          <button id="aip-shuffle" class="btn secondary">🔀 Shuffle Play</button>
+          <button id="aip-save" class="btn secondary">💾 Save as Playlist</button>
+          <button id="aip-regen" class="btn secondary">↻ Regenerate</button>
+        </div>
+      </div>
+      <div id="aip-tracks" class="channel-list" style="margin-top:10px;"></div>
+      ${mixes.length ? `<h2 class="section-title" style="margin-top:16px;">🤖 Ready-made AI Mixes For You</h2><div class="channel-list">${mixes.map((m, i) => `<div class="channel-row" data-aipmix="${i}"><div class="info"><div style="font-weight:800;font-size:14px;">${esc(m.title || "AI Mix")}</div><div style="font-size:11.5px;color:#9ca3af;">${esc(m.subtitle || "")} (${m.tracks?.length || 0} Hi-Res tracks)</div></div><button class="btn">▶ Play</button></div>`).join("")}</div>` : ""}`;
+    let generated = null;
+    const showGenerated = (mix) => {
+      generated = mix;
+      const tracks = mix?.tracks || [];
+      $("aip-actions").style.display = tracks.length ? "flex" : "none";
+      $("aip-tracks").innerHTML = tracks.length
+        ? `<div style="font-weight:900;font-size:15px;margin:4px 0 8px;">${esc(mix.title || "AI Playlist")} <span style="color:#9ca3af;font-size:12px;">· ${tracks.length} tracks</span></div>` +
+          tracks.map((t, i) => `<div class="channel-row" data-aiptrack="${i}"><div class="info"><div style="font-weight:700;font-size:13.5px;">${i + 1}. ${esc(t.title || t.name || "Track")}</div><div style="font-size:11.5px;color:#9ca3af;">${esc(t.artist || "")}${t.album ? ` · ${esc(t.album)}` : ""}</div></div><button class="btn secondary">▶</button></div>`).join("")
+        : "";
+      $("aip-tracks").querySelectorAll("[data-aiptrack]").forEach((el) => {
+        el.onclick = () => playTrackList(tracks, Number(el.dataset.aiptrack));
+      });
+    };
+    const generate = async () => {
+      const prompt = $("aip-prompt").value.trim();
+      if (!prompt) { $("aip-msg").textContent = "Type or tap a prompt first — e.g. “90s Bollywood romance”. "; return; }
+      const btn = $("aip-gen");
+      btn.disabled = true; btn.textContent = "✨ Generating…";
+      $("aip-msg").textContent = `AI is curating “${prompt}” from your library…`;
+      try {
+        const res = await bhavinApi("/bhavin/ai-playlists", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, langs: getPreferredLangs(), mode: "playlist", count: Number($("aip-count").value || 30) }),
+        });
+        const mix = res?.mix || (res?.tracks?.length ? res : null);
+        if (mix?.tracks?.length) {
+          showGenerated(mix);
+          $("aip-msg").textContent = `✅ Generated ${mix.tracks.length} tracks. Press Play, or Save as Playlist to keep it.`;
+        } else {
+          $("aip-msg").textContent = "⚠️ AI returned no tracks for that prompt. Try adding an artist, language or mood.";
+        }
+      } catch (e) {
+        $("aip-msg").textContent = `⚠️ Generator failed: ${e?.message || "server unreachable"}. Check you are signed in, then retry.`;
+      } finally {
+        btn.disabled = false; btn.textContent = "✨ Generate Playlist";
+      }
+    };
+    $("aip-gen").onclick = generate;
+    $("aip-regen").onclick = generate;
+    $("aip-prompt").onkeydown = (e) => { if (e.key === "Enter") void generate(); };
+    root.querySelectorAll("[data-aipreset]").forEach((b) => {
+      b.onclick = () => { $("aip-prompt").value = b.dataset.aipreset; void generate(); };
+    });
+    bindVoiceButton($("aip-mic"), $("aip-prompt"), () => { void generate(); });
+    $("aip-play").onclick = () => { if (generated?.tracks?.length) playTrackList(generated.tracks, 0); };
+    $("aip-shuffle").onclick = () => {
+      if (!generated?.tracks?.length) return;
+      playTrackList([...generated.tracks].sort(() => Math.random() - 0.5), 0);
+    };
+    $("aip-save").onclick = async () => {
+      const tracks = generated?.tracks || [];
+      if (!tracks.length) return;
+      const name = generated.title || $("aip-prompt").value.trim() || "AI Playlist";
+      $("aip-msg").textContent = `Saving “${name}”…`;
+      try {
+        const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
+        const qs = new URLSearchParams({ name });
+        tracks.forEach((t) => { if (t.id) qs.append("songId", t.id); });
+        const r = await fetch(`${base}/rest/createPlaylist?${subsonicParams()}&${qs.toString()}`);
+        const j = await r.json();
+        const resp = j["subsonic-response"];
+        if (resp?.status === "ok") {
+          $("aip-msg").textContent = `✅ Saved “${name}” (${tracks.length} tracks) — find it under 🎶 Playlists.`;
+        } else {
+          $("aip-msg").textContent = `⚠️ Save failed: ${resp?.error?.message || "server rejected it"}. The generated list above still plays.`;
+        }
+      } catch (e) {
+        $("aip-msg").textContent = `⚠️ Save failed: ${e?.message || "server unreachable"}.`;
+      }
+    };
+    root.querySelectorAll("[data-aipmix]").forEach((el) => {
+      el.onclick = () => playTrackList(mixes[Number(el.dataset.aipmix)]?.tracks || [], 0);
+    });
+  }
+
+
   else if (state.view === "ai") {
     const mixes = state.aiData?.mixes || [];
     root.innerHTML = `
