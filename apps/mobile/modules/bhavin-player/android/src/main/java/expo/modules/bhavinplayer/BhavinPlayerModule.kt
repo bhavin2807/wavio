@@ -37,6 +37,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -308,7 +309,7 @@ class BhavinNativeMediaPlayerView(
         .build()
     } else {
       DefaultLoadControl.Builder()
-        .setBufferDurationsMs(2500, 35000, 700, 1500)
+        .setBufferDurationsMs(10000, 50000, 1000, 2000)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     }
@@ -348,6 +349,10 @@ class BhavinNativeMediaPlayerView(
       .setAudioAttributes(audioAttrs, !isMuted && !isLiteMode && !isUltraLiteMode)
       .setHandleAudioBecomingNoisy(!isMuted && !isLiteMode && !isUltraLiteMode)
       .build()
+
+    if (!isLiveMode) {
+      exo.setSeekParameters(SeekParameters.EXACT)
+    }
 
     // TiviMate Auto Frame Rate (AFR) seamless display matching (24/50/60Hz)
     exo.videoChangeFrameRateStrategy = if (afrEnabled && !isLiteMode && !isUltraLiteMode) {
@@ -861,15 +866,19 @@ class BhavinNativeMediaPlayerView(
           val absDiff = kotlin.math.abs(diff)
           lastSyncDriftMs = diff
           val now = System.currentTimeMillis()
-          if (forceSeek || (absDiff > 360L && (now - lastSyncHardSeekAt) > 1100L)) {
+          if (forceSeek || (absDiff > 1500L && (now - lastSyncHardSeekAt) > 5000L)) {
             if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
               lastSyncRate = 1.0f
               exo.playbackParameters = PlaybackParameters(1.0f)
             }
             lastSyncHardSeekAt = now
-            exo.seekTo((clamped + 50L).coerceAtLeast(0L))
-          } else if (absDiff > 50L) {
-            val step = if (absDiff > 180L) 0.055f else 0.025f
+            exo.seekTo((clamped + 40L).coerceAtLeast(0L))
+          } else if (absDiff > 35L) {
+            val step = when {
+              absDiff > 600L -> 0.08f
+              absDiff > 220L -> 0.05f
+              else -> 0.025f
+            }
             val nextRate = if (diff > 0L) (1.0f + step) else (1.0f - step)
             if (kotlin.math.abs(lastSyncRate - nextRate) > 0.008f) {
               lastSyncRate = nextRate

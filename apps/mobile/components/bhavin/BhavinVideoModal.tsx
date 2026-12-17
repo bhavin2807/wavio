@@ -97,6 +97,7 @@ export default function BhavinVideoModal({
 
   const cmdSeqRef = useRef(0);
   const nativeSeqRef = useRef(0);
+  const didInitialReadySyncRef = useRef<string>("");
   const lastLoadedTrackKeyRef = useRef<string>("");
   const lastSampleRef = useRef<{ pos: number; ts: number }>({ pos: 0, ts: 0 });
   const ytCurRef = useRef<number>(0);
@@ -532,8 +533,17 @@ export default function BhavinVideoModal({
         } else if (msg.type === "state") {
           if (msg.state === "ready") {
             setNativeBuffering(false);
-            if (audioModeRef.current === "flac") {
-              forceResyncNow();
+            const readyKey = `${activeVideoId}:${engineRef.current}`;
+            if (
+              audioModeRef.current === "flac" &&
+              didInitialReadySyncRef.current !== readyKey
+            ) {
+              didInitialReadySyncRef.current = readyKey;
+              const { pos } = computeInterpolatedAudioPos();
+              const target = Math.max(0, pos + effectiveAutoOffset);
+              if (Math.abs(target - ytCurRef.current) > 0.9) {
+                forceResyncNow();
+              }
             }
           } else if (msg.state === "buffering") {
             setNativeBuffering(true);
@@ -551,7 +561,12 @@ export default function BhavinVideoModal({
         // ignore
       }
     },
-    [forceResyncNow],
+    [
+      forceResyncNow,
+      activeVideoId,
+      computeInterpolatedAudioPos,
+      effectiveAutoOffset,
+    ],
   );
 
   // Keep fallback WebView alive across rotations
@@ -737,7 +752,9 @@ export default function BhavinVideoModal({
               <BhavinPlayerView
                 style={{ flex: 1, width: "100%", height: "100%" }}
                 url={nativeUrl}
-                audioTrackUrl={nativeAudioUrl || undefined}
+                audioTrackUrl={
+                  audioMode === "yt" ? nativeAudioUrl || undefined : undefined
+                }
                 headersJson={nativeHeadersJson}
                 muted={audioMode === "flac"}
                 startPositionMs={initialStartPosMs}

@@ -1,7 +1,6 @@
-/* Bhavin Desktop & iOS PWA Super-App v6.2 — Windows (.exe), MacBook (.dmg) & iPhone/iPad (PWA)
- * Direct 210ms YouTube 4K/1080p Engine, Zero-Freeze IPTV & 9x Multiview,
- * Instant 0.15s ERDB Cinema Detail + Smooth Playback + VLC Launcher,
- * Universal Voxtral-Mini Mic Voice Search, Central Audio Focus & GPT-4o / DeepSeek AI!
+/* Bhavin Desktop & iOS PWA Super-App v6.3 — Windows (.exe + Bundled VLC), MacBook (.dmg) & iPhone/iPad (PWA)
+ * Bundled Hardware VLC Engine, Auto-Scrolling Synced Lyrics, Instant -10s/+10s Music & Video Seek,
+ * Direct 210ms YouTube 4K/1080p Engine, Zero-Freeze IPTV & 9x Multiview, Instant ERDB Cinema & Voxtral Mic STT!
  */
 const MA_BASE = "https://ma.bhavin.lat/subsonic";
 const NUVIO_API = "https://api.nuvio.tv";
@@ -44,6 +43,16 @@ const state = {
   aiData: null,
   queue: [],
   qIdx: 0,
+  audioOffsetSec: 0,
+  audioDurationSec: 0,
+  audioIsDirect: false,
+  audioDragging: false,
+  lyricsTrackId: "",
+  lyricsLines: [],
+  lyricsSynced: false,
+  activeLyricIdx: -1,
+  hasVlc: false,
+  useVlcDefault: localStorage.getItem("bhavin_vlc_default") === "1",
   mvLayout: "6",
   mvSlots: Array(9).fill(null),
   mvAudio: 0,
@@ -192,9 +201,11 @@ function coverUrl(id) {
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
   return `${base}/rest/getCoverArt?${subsonicParams({ id, size: "300" })}`;
 }
-function streamUrl(id) {
+function streamUrl(id, seekSec = 0) {
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
-  return `${base}/rest/stream?${subsonicParams({ id, format: "raw", maxBitRate: "0" })}`;
+  const extra = { id, format: "raw", maxBitRate: "0" };
+  if (seekSec > 0.5) extra.timeOffset = String(Math.floor(seekSec));
+  return `${base}/rest/stream?${subsonicParams(extra)}`;
 }
 function wrapVpnStreamUrl(rawUrl) {
   const clean = (rawUrl || "").trim();
@@ -373,22 +384,166 @@ function stopAllMedia(except = "") {
   }
 }
 
-// ---- Music Playback Engine ----
+// ---- Music Playback Engine (with Instant -10s/+10s Server-Seek & Auto-Scrolling Synced Lyrics) ----
+function getMusicCurrentSec() {
+  const el = $("audio-el");
+  return Math.max(0, (state.audioOffsetSec || 0) + Number(el?.currentTime || 0));
+}
+
+function getMusicDurationSec() {
+  const el = $("audio-el");
+  const nativeDur = Number(el?.duration || 0);
+  if (state.audioIsDirect && Number.isFinite(nativeDur) && nativeDur > 1) return nativeDur;
+  if (state.audioDurationSec > 0) return state.audioDurationSec;
+  if (Number.isFinite(nativeDur) && nativeDur > 1) return (state.audioOffsetSec || 0) + nativeDur;
+  return 0;
+}
+
+function seekMusicTo(targetSec) {
+  const el = $("audio-el");
+  if (!el) return;
+  const dur = getMusicDurationSec();
+  const clamped = Math.max(0, dur > 2 ? Math.min(targetSec, dur - 1) : targetSec);
+  const tr = state.queue[state.qIdx];
+
+  if (state.audioIsDirect || !tr?.id) {
+    try {
+      el.currentTime = clamped;
+      if (el.paused) {
+        el.play().catch(() => {});
+        $("audio-play").textContent = "⏸";
+      }
+    } catch {}
+    return;
+  }
+
+  // Chunked Hi-Res FLAC stream from MA: seek natively on VPS 1 via OpenSubsonic timeOffset!
+  state.audioOffsetSec = clamped;
+  ensureWebAudioDsp();
+  if (audioCtx?.state === "suspended") audioCtx.resume();
+  el.src = streamUrl(tr.id, clamped);
+  el.play().catch(() => {});
+  $("audio-play").textContent = "⏸";
+  if (dur > 0) {
+    $("audio-seek").value = String(Math.min(100, Math.round((clamped / dur) * 100)));
+    $("audio-time").textContent = `${fmtTime(clamped)} / ${fmtTime(dur)}`;
+  }
+  syncScrollingLyrics(clamped, dur);
+}
+
+async function loadLyricsForTrack(tr) {
+  if (!tr?.id) return;
+  if (state.lyricsTrackId === tr.id && state.lyricsLines.length) return;
+  state.lyricsTrackId = tr.id;
+  state.lyricsLines = [];
+  state.lyricsSynced = false;
+  state.activeLyricIdx = -1;
+  if (state.view === "lyrics") renderLyricsStage();
+  try {
+    const res = await subsonicGet("getLyricsBySongId", { id: tr.id });
+    if (state.lyricsTrackId !== tr.id) return;
+    const list = res?.lyricsList?.structuredLyrics || [];
+    const best = list.find((l) => l.synced && l.line?.length) || list.find((l) => l.line?.length);
+    if (best?.line?.length) {
+      state.lyricsSynced = Boolean(best.synced);
+      state.lyricsLines = best.line
+        .map((ln) => ({
+          startSec: typeof ln.start === "number" ? ln.start / 1000 : null,
+          text: String(ln.value || "").trim(),
+        }))
+        .filter((x) => x.text.length > 0);
+    }
+  } catch {}
+  if (state.view === "lyrics") renderLyricsStage();
+}
+
+function renderLyricsStage() {
+  const stage = $("lyrics-stage");
+  if (!stage) return;
+  const tr = state.queue[state.qIdx];
+  if (!tr) {
+    stage.innerHTML = `<div class="panel-box" style="text-align:center;color:#9ca3af;">Play any song to view live auto-scrolling synced lyrics.</div>`;
+    return;
+  }
+  if (!state.lyricsLines.length) {
+    stage.innerHTML = `<div class="panel-box" style="text-align:center;color:#9ca3af;">Loading synced lyrics for <b>${tr.title}</b>...</div>`;
+    return;
+  }
+  stage.innerHTML = `
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;padding:12px 16px;background:#131722;border:1px solid #232a3b;border-radius:14px;">
+      <img src="${coverUrl(tr.coverArt || tr.id)}" style="width:56px;height:56px;border-radius:10px;object-fit:cover;" />
+      <div style="min-width:0;flex:1;">
+        <div style="font-size:16px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${tr.title}</div>
+        <div style="font-size:12px;color:#10b981;font-weight:700;">${tr.artist || ""} · ${state.lyricsSynced ? "Synced Time-Locked Lyrics (click any line to jump)" : "Auto-Scrolling Lyrics"}</div>
+      </div>
+    </div>
+    ${state.lyricsLines.map((ln, idx) => `<div class="lyric-line" data-lidx="${idx}">${ln.text}</div>`).join("")}
+  `;
+  stage.querySelectorAll("[data-lidx]").forEach((el) => {
+    el.onclick = () => {
+      const idx = Number(el.dataset.lidx);
+      const ln = state.lyricsLines[idx];
+      if (!ln) return;
+      if (typeof ln.startSec === "number") {
+        seekMusicTo(ln.startSec);
+      } else {
+        const dur = getMusicDurationSec();
+        if (dur > 0) seekMusicTo((idx / Math.max(1, state.lyricsLines.length)) * dur);
+      }
+    };
+  });
+  state.activeLyricIdx = -1;
+  syncScrollingLyrics(getMusicCurrentSec(), getMusicDurationSec());
+}
+
+function syncScrollingLyrics(curSec, durSec) {
+  if (state.view !== "lyrics" || !state.lyricsLines.length) return;
+  let active = -1;
+  if (state.lyricsSynced) {
+    for (let i = 0; i < state.lyricsLines.length; i++) {
+      const st = state.lyricsLines[i].startSec;
+      if (typeof st === "number" && curSec >= st - 0.15) active = i;
+    }
+  } else if (durSec > 0) {
+    // Proportional auto-scroll even for plain lyrics!
+    const frac = Math.min(0.999, Math.max(0, curSec / durSec));
+    active = Math.floor(frac * state.lyricsLines.length);
+  }
+  if (active === state.activeLyricIdx) return;
+  state.activeLyricIdx = active;
+  const stage = $("lyrics-stage");
+  if (!stage) return;
+  const nodes = stage.querySelectorAll("[data-lidx]");
+  nodes.forEach((n, idx) => {
+    n.classList.toggle("active", idx === active);
+    n.classList.toggle("past", idx < active);
+  });
+  if (active >= 0 && nodes[active]) {
+    try { nodes[active].scrollIntoView({ behavior: "smooth", block: "center" }); } catch {}
+  }
+}
+
 function playTrackList(tracks, idx = 0) {
   if (!tracks.length) return;
   stopAllMedia("music");
   state.queue = tracks;
   state.qIdx = idx;
   const tr = tracks[idx];
+  state.audioOffsetSec = 0;
+  state.audioDurationSec = Number(tr.duration || 0);
+  state.audioIsDirect = false;
   const el = $("audio-el");
   ensureWebAudioDsp();
   if (audioCtx?.state === "suspended") audioCtx.resume();
-  el.src = streamUrl(tr.id);
+  el.src = streamUrl(tr.id, 0);
   el.play().catch(() => {});
   $("audio-title").textContent = tr.title || "Track";
   $("audio-artist").textContent = `${tr.artist || ""} ${tr.suffix ? `· ${tr.suffix.toUpperCase()}` : ""} ${tr.bitRate ? `${tr.bitRate}k` : ""}`;
   $("audio-art").src = coverUrl(tr.coverArt || tr.id);
   $("audio-play").textContent = "⏸";
+  $("audio-seek").value = "0";
+  $("audio-time").textContent = `0:00 / ${fmtTime(state.audioDurationSec)}`;
+  void loadLyricsForTrack(tr);
 }
 
 // ---- Zero-Freeze Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + Direct-First/VPN Fallback) ----
@@ -552,10 +707,14 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
   };
 }
 
-// ---- Fullscreen Video Modal + Instant 401/Error Auto-Failover + IntroDB Auto-Skip ----
-async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season, episode, channelIdx }) {
+// ---- Fullscreen Video Modal + Instant 401/Error Auto-Failover + IntroDB Auto-Skip + Bundled VLC ----
+async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season, episode, channelIdx, forceInApp = false }) {
   stopAllMedia("video");
   stopMainVideoOnly();
+  if (!forceInApp && state.hasVlc && state.useVlcDefault && sources?.[0]?.url) {
+    openStreamExternal(sources[0].url, title);
+    return;
+  }
   state.vidCtx = { title, subtitle, isLive, sources, idx: 0, failCount: 0, imdbId, season, episode, channelIdx };
   state.skipSegs = null;
   $("skip-intro-btn").style.display = "none";
@@ -969,6 +1128,13 @@ async function renderView() {
     } catch { $("music-grid").textContent = "Could not load library."; }
   }
 
+  else if (state.view === "lyrics") {
+    root.innerHTML = `<div id="lyrics-stage" class="lyrics-stage"></div>`;
+    const tr = state.queue[state.qIdx];
+    if (tr) void loadLyricsForTrack(tr);
+    renderLyricsStage();
+  }
+
   else if (state.view === "search") {
     const q = $("global-search").value.trim();
     if (!q) {
@@ -1030,6 +1196,9 @@ async function renderView() {
         const eps = detail?.data?.getPodcastSeries?.episodes || [];
         if (eps[0]?.audioUrl) {
           stopAllMedia("music");
+          state.audioIsDirect = true;
+          state.audioOffsetSec = 0;
+          state.audioDurationSec = Number(eps[0].duration || 0);
           const aEl = $("audio-el");
           ensureWebAudioDsp();
           if (audioCtx?.state === "suspended") audioCtx.resume();
@@ -1058,6 +1227,9 @@ async function renderView() {
         const f0 = det?.book?.files?.[0];
         if (f0?.streamUrl) {
           stopAllMedia("music");
+          state.audioIsDirect = true;
+          state.audioOffsetSec = 0;
+          state.audioDurationSec = Number(f0.duration || 0);
           const aEl = $("audio-el");
           ensureWebAudioDsp();
           if (audioCtx?.state === "suspended") audioCtx.resume();
@@ -1612,10 +1784,10 @@ const _cinemaMetaCache = new Map();
 const _cinemaStreamCache = new Map();
 let cinemaRenderSeq = 0;
 
-function openStreamExternal(url) {
+function openStreamExternal(url, title = "") {
   if (!url) return;
   if (window.bhavinDesktop?.openInVlc) {
-    window.bhavinDesktop.openInVlc(url);
+    window.bhavinDesktop.openInVlc(url, { title });
   } else if (window.bhavinDesktop?.openExternal) {
     window.bhavinDesktop.openExternal(url);
   } else {
@@ -1713,7 +1885,7 @@ async function playCinemaCard(card) {
       btn.onclick = (e) => {
         e.stopPropagation();
         stopAllMedia("");
-        openStreamExternal(streams[Number(btn.dataset.cvlc)]?.url);
+        openStreamExternal(streams[Number(btn.dataset.cvlc)]?.url, m.name || card.name);
       };
     });
     root.querySelectorAll("[data-cidx]").forEach((el) => {
@@ -1808,7 +1980,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v6.2 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v6.3 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 
@@ -1820,7 +1992,27 @@ window.addEventListener("DOMContentLoaded", async () => {
     } else if (window.BHAVIN_PWA_CONFIG) {
       state.buildCfg = window.BHAVIN_PWA_CONFIG;
     }
+    if (window.bhavinDesktop?.hasVlc) {
+      state.hasVlc = Boolean(await window.bhavinDesktop.hasVlc());
+    }
   } catch {}
+
+  const updateVlcBtn = () => {
+    const vb = $("vlc-default-btn");
+    if (!vb) return;
+    if (!state.hasVlc) { vb.style.display = "none"; return; }
+    vb.style.display = "inline-block";
+    vb.textContent = state.useVlcDefault ? "🎬 Player: Bundled VLC ✓" : "🎬 Player: Built-in";
+    vb.className = state.useVlcDefault ? "btn" : "btn secondary";
+  };
+  updateVlcBtn();
+  if ($("vlc-default-btn")) {
+    $("vlc-default-btn").onclick = () => {
+      state.useVlcDefault = !state.useVlcDefault;
+      try { localStorage.setItem("bhavin_vlc_default", state.useVlcDefault ? "1" : "0"); } catch {}
+      updateVlcBtn();
+    };
+  }
   document.querySelectorAll(".nav-btn").forEach((b) => {
     b.onclick = () => { state.view = b.dataset.view; renderView(); };
   });
@@ -1955,7 +2147,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     $("login-overlay").style.display = "flex";
   };
 
-  // Audio bar controls
+  // Audio bar controls (+ instant -10s / +10s / scrub seek & auto-scrolling lyrics)
   const aEl = $("audio-el");
   $("audio-play").onclick = () => {
     if (aEl.paused) {
@@ -1967,6 +2159,14 @@ window.addEventListener("DOMContentLoaded", async () => {
       $("audio-play").textContent = "▶";
     }
   };
+  if ($("audio-rew")) $("audio-rew").onclick = () => seekMusicTo(getMusicCurrentSec() - 10);
+  if ($("audio-fwd")) $("audio-fwd").onclick = () => seekMusicTo(getMusicCurrentSec() + 10);
+  if ($("audio-lyrics")) {
+    $("audio-lyrics").onclick = () => {
+      state.view = state.view === "lyrics" ? "music" : "lyrics";
+      renderView();
+    };
+  }
   $("audio-prev").onclick = () => { if (state.queue.length) playTrackList(state.queue, (state.qIdx - 1 + state.queue.length) % state.queue.length); };
   $("audio-next").onclick = () => { if (state.queue.length) playTrackList(state.queue, (state.qIdx + 1) % state.queue.length); };
   if ($("audio-dna")) {
@@ -1991,26 +2191,68 @@ window.addEventListener("DOMContentLoaded", async () => {
     };
   }
   aEl.ontimeupdate = () => {
-    if (aEl.duration) {
-      $("audio-seek").value = String(Math.round((aEl.currentTime / aEl.duration) * 100));
-      $("audio-time").textContent = `${fmtTime(aEl.currentTime)} / ${fmtTime(aEl.duration)}`;
+    const cur = getMusicCurrentSec();
+    const dur = getMusicDurationSec();
+    if (!state.audioDragging && dur > 0) {
+      $("audio-seek").value = String(Math.min(100, Math.round((cur / dur) * 100)));
+      $("audio-time").textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
+    } else if (!state.audioDragging) {
+      $("audio-time").textContent = fmtTime(cur);
+    }
+    syncScrollingLyrics(cur, dur);
+  };
+  $("audio-seek").oninput = () => {
+    state.audioDragging = true;
+    const dur = getMusicDurationSec();
+    if (dur > 0) {
+      const preview = (Number($("audio-seek").value) / 100) * dur;
+      $("audio-time").textContent = `${fmtTime(preview)} / ${fmtTime(dur)}`;
     }
   };
-  $("audio-seek").oninput = () => { if (aEl.duration) aEl.currentTime = (Number($("audio-seek").value) / 100) * aEl.duration; };
+  $("audio-seek").onchange = () => {
+    state.audioDragging = false;
+    const dur = getMusicDurationSec();
+    if (dur > 0) {
+      seekMusicTo((Number($("audio-seek").value) / 100) * dur);
+    }
+  };
   aEl.onended = () => { if (state.qIdx + 1 < state.queue.length) playTrackList(state.queue, state.qIdx + 1); };
 
-  // Video modal controls + IntroDB Auto-Skip check
+  // Video modal controls + reliable ±10s/scrub seek + IntroDB Auto-Skip + keyboard shortcuts
   const vEl = $("video-el");
   const yaEl = $("yt-audio-el");
+  const getVidDur = () => {
+    if (Number.isFinite(vEl.duration) && vEl.duration > 1) return vEl.duration;
+    try {
+      if (vEl.seekable && vEl.seekable.length) return vEl.seekable.end(vEl.seekable.length - 1);
+    } catch {}
+    return 0;
+  };
+  const seekVideoTo = (targetSec, label = "") => {
+    const dur = getVidDur();
+    const minT = (vEl.seekable && vEl.seekable.length) ? vEl.seekable.start(0) : 0;
+    const clamped = Math.max(minT, dur > 1 ? Math.min(targetSec, dur - 0.5) : targetSec);
+    try {
+      vEl.currentTime = clamped;
+      if (yaEl?.src) yaEl.currentTime = clamped;
+      if (vEl.paused) {
+        vEl.play().catch(() => {});
+        if (yaEl?.src) yaEl.play().catch(() => {});
+        $("vid-toggle").textContent = "Pause";
+      }
+      if (label) $("vid-toast").textContent = `${label} (${fmtTime(clamped)})`;
+    } catch {}
+  };
   $("vid-close").onclick = () => {
     closeVideoModal();
   };
   if ($("vid-ext")) {
     $("vid-ext").onclick = () => {
       const curSrc = state.vidCtx?.sources?.[state.vidCtx.idx]?.url;
+      const curTitle = state.vidCtx?.title || "";
       if (curSrc) {
         closeVideoModal();
-        openStreamExternal(curSrc);
+        openStreamExternal(curSrc, curTitle);
       }
     };
   }
@@ -2025,39 +2267,55 @@ window.addEventListener("DOMContentLoaded", async () => {
       $("vid-toggle").textContent = "Play";
     }
   };
-  $("vid-rew").onclick = () => {
-    vEl.currentTime = Math.max(0, vEl.currentTime - 10);
-    if (yaEl?.src) { try { yaEl.currentTime = vEl.currentTime; } catch {} }
-  };
-  $("vid-fwd").onclick = () => {
-    vEl.currentTime = vEl.currentTime + 10;
-    if (yaEl?.src) { try { yaEl.currentTime = vEl.currentTime; } catch {} }
-  };
-  $("vid-live").onclick = () => { if (vEl.seekable.length) vEl.currentTime = vEl.seekable.end(vEl.seekable.length - 1); };
+  $("vid-rew").onclick = () => seekVideoTo((vEl.currentTime || 0) - 10, "⏪ -10s");
+  $("vid-fwd").onclick = () => seekVideoTo((vEl.currentTime || 0) + 10, "⏩ +10s");
+  $("vid-live").onclick = () => { if (vEl.seekable.length) seekVideoTo(vEl.seekable.end(vEl.seekable.length - 1), "● LIVE"); };
   $("vid-next-src").onclick = () => { if (state.vidCtx) startMainSource((state.vidCtx.idx + 1) % state.vidCtx.sources.length, "Switched backup"); };
   $("vid-pip").onclick = () => { try { vEl.requestPictureInPicture(); } catch {} };
   $("vid-fs").onclick = () => { try { $("video-modal").requestFullscreen(); } catch {} };
   vEl.ontimeupdate = () => {
-    if (!state.vidCtx?.isLive && vEl.duration) {
-      $("vid-seek").value = String(Math.round((vEl.currentTime / vEl.duration) * 100));
-      $("vid-time").textContent = `${fmtTime(vEl.currentTime)} / ${fmtTime(vEl.duration)}`;
+    const dur = getVidDur();
+    if (!state.vidCtx?.isLive && dur > 0) {
+      $("vid-seek").value = String(Math.min(100, Math.round((vEl.currentTime / dur) * 100)));
+      $("vid-time").textContent = `${fmtTime(vEl.currentTime)} / ${fmtTime(dur)}`;
       const ms = vEl.currentTime * 1000;
       const seg = state.skipSegs?.intro || state.skipSegs?.recap || state.skipSegs?.outro;
       const btn = $("skip-intro-btn");
       if (seg && ms >= (seg.start_ms || 0) && ms < (seg.end_ms || 0) - 1000) {
         btn.style.display = "block";
-        btn.onclick = () => { vEl.currentTime = (seg.end_ms || 0) / 1000; btn.style.display = "none"; };
+        btn.onclick = () => { seekVideoTo((seg.end_ms || 0) / 1000, "⏭ Skipped Intro"); btn.style.display = "none"; };
       } else {
         btn.style.display = "none";
       }
     }
   };
   $("vid-seek").oninput = () => {
-    if (!state.vidCtx?.isLive && vEl.duration) {
-      vEl.currentTime = (Number($("vid-seek").value) / 100) * vEl.duration;
-      if (yaEl?.src) { try { yaEl.currentTime = vEl.currentTime; } catch {} }
+    const dur = getVidDur();
+    if (!state.vidCtx?.isLive && dur > 0) {
+      seekVideoTo((Number($("vid-seek").value) / 100) * dur);
     }
   };
+
+  // Global desktop keyboard shortcuts (Left/Right ±10s, Space Play/Pause, Esc Close Video)
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") return;
+    const modalOpen = $("video-modal")?.classList.contains("open");
+    if (e.key === "Escape" && modalOpen) { closeVideoModal(); return; }
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (modalOpen) seekVideoTo((vEl.currentTime || 0) - 10, "⏪ -10s");
+      else seekMusicTo(getMusicCurrentSec() - 10);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (modalOpen) seekVideoTo((vEl.currentTime || 0) + 10, "⏩ +10s");
+      else seekMusicTo(getMusicCurrentSec() + 10);
+    } else if (e.key === " ") {
+      e.preventDefault();
+      if (modalOpen) $("vid-toggle").click();
+      else $("audio-play").click();
+    }
+  });
 
   // Login submit
   $("login-btn").onclick = async () => {

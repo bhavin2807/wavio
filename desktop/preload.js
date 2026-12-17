@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld("bhavinDesktop", {
   getBuildConfig: () => ipcRenderer.invoke("bhavin:getBuildConfig"),
   setUserAgent: (ua) => ipcRenderer.invoke("bhavin:setUserAgent", ua),
   openExternal: (url) => ipcRenderer.invoke("bhavin:openExternal", url),
-  openInVlc: (url) => ipcRenderer.invoke("bhavin:openInVlc", url),
+  hasVlc: () => ipcRenderer.invoke("bhavin:hasVlc"),
+  openInVlc: (url, opts) => ipcRenderer.invoke("bhavin:openInVlc", url, opts),
   platform: process.platform,
 });

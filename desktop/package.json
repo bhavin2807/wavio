@@ -1,7 +1,7 @@
 {
   "name": "bhavin-desktop",
   "productName": "Bhavin",
-  "version": "6.2.0",
+  "version": "6.3.0",
   "description": "Bhavin Super-App for Windows & macOS — Hi-Res Music, 4K Cinema, Live IPTV 9x Multiview, Cable EPG, 36 AutoEQ DSP & Nuvio Cloud Sync",
   "main": "main.js",
   "private": true,
@@ -38,6 +38,13 @@
         {
           "target": "nsis",
           "arch": ["x64"]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "vlc",
+          "to": "vlc",
+          "filter": ["**/*"]
         }
       ],
       "icon": "assets/icon.png",

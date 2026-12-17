@@ -272,6 +272,36 @@ html, body {
 .field:focus { border-color: var(--accent); }
 .panel-box { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
 
+/* Spotify / Karaoke Auto-Scrolling Synced Lyrics View */
+.lyrics-stage {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 24px 18px 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lyric-line {
+  font-size: 20px;
+  font-weight: 700;
+  color: #6b7280;
+  line-height: 1.45;
+  padding: 6px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: color 0.2s, transform 0.2s, background 0.2s;
+  transform-origin: left center;
+}
+.lyric-line:hover { color: #e5e7eb; background: rgba(255,255,255,0.04); }
+.lyric-line.past { color: #9ca3af; }
+.lyric-line.active {
+  color: #10b981;
+  font-size: 26px;
+  font-weight: 900;
+  background: rgba(16,185,129,0.12);
+  transform: scale(1.02);
+}
+
 /* Responsive iPhone & iPad PWA Layout */
 @media (max-width: 820px) {
   #app { flex-direction: column; }

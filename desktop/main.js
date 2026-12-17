@@ -112,24 +112,59 @@ ipcMain.handle("bhavin:openExternal", (_ev, url) => {
     shell.openExternal(url);
   }
 });
-ipcMain.handle("bhavin:openInVlc", (_ev, url) => {
-  if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
-  const candidates =
-    process.platform === "win32"
-      ? [
-          "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe",
-          "C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe",
-        ]
-      : process.platform === "darwin"
-        ? ["/Applications/VLC.app/Contents/MacOS/VLC"]
-        : ["/usr/bin/vlc", "/usr/bin/mpv"];
+function findVlcBinary() {
+  const candidates = [];
+  if (process.resourcesPath) {
+    candidates.push(path.join(process.resourcesPath, "vlc", "vlc.exe"));
+    candidates.push(path.join(process.resourcesPath, "vlc", "vlc"));
+  }
+  candidates.push(path.join(__dirname, "vlc", "vlc.exe"));
+  if (process.platform === "win32") {
+    candidates.push(
+      "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe",
+      "C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe",
+    );
+  } else if (process.platform === "darwin") {
+    candidates.push("/Applications/VLC.app/Contents/MacOS/VLC");
+  } else {
+    candidates.push("/usr/bin/vlc", "/usr/bin/mpv");
+  }
   for (const bin of candidates) {
     try {
-      if (fs.existsSync(bin)) {
-        const child = spawn(bin, [url], { detached: true, stdio: "ignore" });
-        child.unref();
-        return true;
+      if (fs.existsSync(bin)) return bin;
+    } catch {}
+  }
+  return null;
+}
+
+ipcMain.handle("bhavin:hasVlc", () => Boolean(findVlcBinary()));
+
+ipcMain.handle("bhavin:openInVlc", (_ev, url, opts = {}) => {
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
+  const bin = findVlcBinary();
+  if (bin) {
+    try {
+      const args = [
+        "--avcodec-hw=any",
+        "--network-caching=1200",
+        "--file-caching=1000",
+        "--http-reconnect",
+        "--no-video-title-show",
+      ];
+      if (opts && typeof opts.title === "string" && opts.title.trim()) {
+        args.push(`--meta-title=${opts.title.trim()}`);
       }
+      if (url.startsWith("http://") && !url.includes("bhavin.lat")) {
+        args.push(`--http-user-agent=${customUserAgent}`);
+      }
+      args.push(url);
+      const child = spawn(bin, args, {
+        detached: true,
+        stdio: "ignore",
+        cwd: path.dirname(bin),
+      });
+      child.unref();
+      return true;
     } catch {}
   }
   shell.openExternal(url);

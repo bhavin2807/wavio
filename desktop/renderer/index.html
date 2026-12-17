@@ -34,10 +34,11 @@
         <img src="../assets/icon.png" />
         <div>
           <h1>Bhavin</h1>
-          <small id="edition-badge">v6.2 Super-App</small>
+          <small id="edition-badge">v6.3 Super-App</small>
         </div>
       </div>
       <button class="nav-btn active" data-view="music">🎵 Indian Music &amp; Hi-Res</button>
+      <button class="nav-btn" data-view="lyrics">🎤 Synced Lyrics</button>
       <button class="nav-btn" data-view="search">🔎 Global Search</button>
       <button class="nav-btn" data-view="livetv">📺 Live TV (576+ ch)</button>
       <button class="nav-btn" data-view="epg">📅 Cable EPG Grid</button>
@@ -62,6 +63,7 @@
         <button id="voice-search-btn" class="btn secondary" title="Speak to Search">🎙</button>
         <button id="global-search-btn" class="btn">Search All</button>
         <button id="lang-cycle-btn" class="btn secondary" title="Switch Language Profile">🌐 GU+HI</button>
+        <button id="vlc-default-btn" class="btn secondary" style="display:none;" title="Toggle Bundled Hardware VLC as Default Video Player">🎬 Player: Built-in</button>
         <button id="quick-sync-btn" class="btn secondary">☁️ Nuvio Sync</button>
       </header>
       <main id="content" class="content"></main>
@@ -75,9 +77,12 @@
       <div id="audio-title" style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Ready to play Hi-Res FLAC</div>
       <div id="audio-artist" style="font-size:11px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">32-bit / 192 kHz · 10-Band WebAudio DSP</div>
     </div>
-    <button id="audio-prev" class="btn secondary">⏮</button>
-    <button id="audio-play" class="btn">▶</button>
-    <button id="audio-next" class="btn secondary">⏭</button>
+    <button id="audio-prev" class="btn secondary" title="Previous Track">⏮</button>
+    <button id="audio-rew" class="btn secondary" title="Back 10 seconds">-10s</button>
+    <button id="audio-play" class="btn" title="Play / Pause">▶</button>
+    <button id="audio-fwd" class="btn secondary" title="Forward 10 seconds">+10s</button>
+    <button id="audio-next" class="btn secondary" title="Next Track">⏭</button>
+    <button id="audio-lyrics" class="btn secondary" title="Auto-Scrolling Synced Lyrics">🎤 Lyrics</button>
     <button id="audio-dna" class="btn secondary" title="SongDNA, Qobuz Liner Notes &amp; X-Ray">🧬 DNA</button>
     <span id="signal-pill" title="Roon Signal Path" style="font-size:10px;font-weight:800;padding:4px 9px;border-radius:999px;background:#1f1530;color:#c084fc;border:1px solid #a855f7;white-space:nowrap;">★ Bit-Perfect</span>
     <canvas id="spec-canvas" width="96" height="32" style="border-radius:6px;background:#0a0d13;border:1px solid #232a3b;flex-shrink:0;"></canvas>

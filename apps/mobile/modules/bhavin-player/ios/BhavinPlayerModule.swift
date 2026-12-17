@@ -379,13 +379,13 @@ final class BhavinIosMediaPlayerView: ExpoView {
         }
 
         let now = Date().timeIntervalSince1970
-        if force || (abs(drift) > 320 && (now - self.lastSyncHardSeekAt) > 1.2) {
+        if force || (abs(drift) > 1500 && (now - self.lastSyncHardSeekAt) > 5.0) {
           self.lastSyncHardSeekAt = now
           let t = CMTime(seconds: max(0, targetMs / 1000.0), preferredTimescale: 600)
           av.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
           av.rate = 1.0
-        } else if abs(drift) > 22 {
-          let nudge = Float(max(-0.06, min(0.06, drift / 1800.0)))
+        } else if abs(drift) > 35 {
+          let nudge = Float(max(-0.08, min(0.08, drift / 2200.0)))
           av.rate = 1.0 + nudge
         } else {
           av.rate = 1.0
