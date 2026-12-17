@@ -117,11 +117,11 @@ jobs:
               p.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Build arm64-v8a Release APK (${{ matrix.edition }})
+      - name: Build Universal arm64-v8a + armeabi-v7a Release APK (${{ matrix.edition }})
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=3
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon --max-workers=3
 
       - name: Package ${{ matrix.apk_filename }}
         run: |
@@ -138,10 +138,11 @@ jobs:
           path: dist/${{ matrix.apk_filename }}
           retention-days: 30
 
-      - name: Publish clean Friends APK to GitHub Release v6.3.0
+      - name: Publish clean Friends & Android TV / Firestick APKs to GitHub Release v6.3.0
         if: matrix.edition == 'friends'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/Bhavin-Friends.apk dist/Bhavin.apk
-          gh release upload v6.3.0 dist/Bhavin-Friends.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"
+          cp dist/Bhavin-Friends.apk dist/Bhavin-AndroidTV-Firestick.apk
+          gh release upload v6.3.0 dist/Bhavin-Friends.apk dist/Bhavin-AndroidTV-Firestick.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"

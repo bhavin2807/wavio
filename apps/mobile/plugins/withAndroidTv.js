@@ -126,6 +126,11 @@ const withAndroidTv = (config) => {
     };
     ensureFeature("android.software.leanback");
     ensureFeature("android.hardware.touchscreen");
+    ensureFeature("android.hardware.microphone");
+    ensureFeature("android.hardware.camera");
+    ensureFeature("android.hardware.location.gps");
+    ensureFeature("android.hardware.telephony");
+    ensureFeature("android.hardware.bluetooth");
 
     const app = manifest.application?.[0];
     if (app) {
