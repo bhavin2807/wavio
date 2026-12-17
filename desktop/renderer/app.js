@@ -37,6 +37,7 @@ const state = {
   channels: [],
   groups: [],
   selectedGroup: "ALL",
+  selectedChannelId: "",
   tvSearch: "",
   cinemaRows: [],
   cinemaProfile: "p1_india",
@@ -73,6 +74,34 @@ const state = {
 const $ = (id) => document.getElementById(id);
 function savePrefs() {
   localStorage.setItem("bhavin_prefs", JSON.stringify(state.prefs));
+}
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function channelKey(ch) { return String(ch?.id || ch?.name || ""); }
+function isChannelFavourite(ch) { return (state.prefs.iptvFavoriteIds || []).map(String).includes(channelKey(ch)); }
+function toggleChannelFavourite(ch) {
+  const key = channelKey(ch); if (!key) return;
+  const cur = (state.prefs.iptvFavoriteIds || []).map(String);
+  state.prefs.iptvFavoriteIds = cur.includes(key) ? cur.filter((x) => x !== key) : [key, ...cur].slice(0, 500);
+  savePrefs();
+}
+function rememberChannel(ch) {
+  const key = channelKey(ch); if (!key) return;
+  state.prefs.iptvLastChannelId = key;
+  state.prefs.iptvRecentIds = [key, ...(state.prefs.iptvRecentIds || []).map(String).filter((x) => x !== key)].slice(0, 80);
+  savePrefs();
+}
+function epgProgress(slot) {
+  const start = Number(slot?.start || 0), stop = Number(slot?.stop || 0), now = Date.now() / 1000;
+  if (!start || !stop || stop <= start) return 0;
+  return Math.max(0, Math.min(100, ((now - start) / (stop - start)) * 100));
+}
+function openChannel(ch) {
+  if (!ch) return;
+  rememberChannel(ch);
+  state.selectedChannelId = channelKey(ch);
+  openVideoModal({ title: ch.name, subtitle: ch.now?.title || ch.group, isLive: true, sources: ch.streams, channelIdx: state.channels.indexOf(ch) });
 }
 function isAdmin() {
   return state.buildCfg.edition === "personal" && (state.auth?.username || "").toLowerCase() === "bhavin2807";
@@ -718,7 +747,7 @@ function playTrackList(tracks, idx = 0) {
 
 // ---- Zero-Freeze Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + Direct-First/VPN Fallback) ----
 function attachStream(videoEl, rawUrl, onError, opts = {}) {
-  const { isLive = false, isMultiview = false, directFirst = false } = opts;
+  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0 } = opts;
   const isElectron = Boolean(window.bhavinDesktop);
   const canTryDirect =
     isElectron &&
@@ -779,10 +808,10 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
 
     videoEl.preload = "auto";
 
-    if (isM3u8 && videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+    if (isM3u8 && !isElectron && !(window.Hls && window.Hls.isSupported()) && videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       // Native Apple iOS/iPadOS/macOS Safari HLS engine (AirPlay & iOS PiP)
       videoEl.src = url;
-      videoEl.play().catch(() => {});
+      videoEl.play().catch((e) => { if (e?.name !== "AbortError") failOnce("Playback blocked"); });
       videoEl.onerror = () => failOnce("Safari HLS error");
     } else if (isM3u8 && window.Hls && window.Hls.isSupported()) {
       hls = new window.Hls({
@@ -794,6 +823,11 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
         manifestLoadingTimeOut: 10000,
         fragLoadingTimeOut: 12000,
         levelLoadingTimeOut: 10000,
+        xhrSetup: (xhr, reqUrl) => {
+          try {
+            if (String(reqUrl).includes("bhavin.lat") && state.auth?.maToken) xhr.setRequestHeader("Authorization", `Bearer ${state.auth.maToken}`);
+          } catch {}
+        },
       });
       hls.loadSource(url);
       hls.attachMedia(videoEl);
@@ -841,24 +875,24 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       ts.on(window.mpegts.Events.ERROR, (t, d) => failOnce(d || t || "TS error"));
     } else {
       videoEl.src = url;
-      videoEl.play().catch(() => {});
+      videoEl.play().catch((e) => { if (e?.name !== "AbortError") failOnce("Playback blocked"); });
       videoEl.onerror = () => failOnce("Video stream error");
     }
 
-    // Stall watchdog for live IPTV & Multiview: soft buffer-edge nudge FIRST, then clean backup failover
-    if (isLive || isMultiview) {
+    // Stall watchdog: live/multiview nudges first; VOD/YouTube fails over to the next candidate.
+    if (isLive || isMultiview || watchdogMs > 0) {
       let lastTime = -1;
+      let hasPlayed = false;
       let stuckMs = 0;
       let nudges = 0;
-      const maxStuck = isMultiview ? 9000 : 8000;
+      const maxStuck = watchdogMs > 0 ? watchdogMs : isMultiview ? 9000 : 8000;
       watchdog = setInterval(() => {
         if (destroyed || failed) return;
-        if (videoEl.paused || videoEl.ended) {
-          stuckMs = 0;
-          return;
-        }
+        if (videoEl.ended) { stuckMs = 0; return; }
+        if (videoEl.paused && (isLive || hasPlayed)) { stuckMs = 0; return; }
         const cur = Number(videoEl.currentTime || 0);
         if (cur > 0 && Math.abs(cur - lastTime) > 0.04) {
+          hasPlayed = true;
           lastTime = cur;
           stuckMs = 0;
           nudges = 0;
@@ -1029,35 +1063,61 @@ async function openMusicVideoForCurrentTrack() {
     stopMainVideoOnly();
     const direct = await resolveDirectYouTubeDesktop(vid);
     if (seq !== _musicVidSeq) return;
-    const videoSrc = direct?.videoUrl || `${MA_BASE}/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`;
-    const ytAudioSrc = direct?.audioUrl || "";
+    const candidates = [
+      ...(direct?.candidates || []),
+      { kind: "vps-hls", videoUrl: authenticatedBhavinUrl(`/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`), audioUrl: "", qualityLabel: "Server HLS" },
+    ];
+    let candidateIdx = 0;
+    let videoSrc = candidates[0].videoUrl;
+    let ytAudioSrc = candidates[0].audioUrl || "";
 
     state.vidCtx = {
       title: tr.title,
       subtitle: `${tr.artist || ""} · ${audioSource === "flac" ? "Bit-Perfect Hi-Res FLAC Audio" : "YouTube Audio"}`,
       isLive: false,
       isMusicVideo: true,
-      sources: [{ url: videoSrc, label: direct?.qualityLabel || "1080p HD" }],
+      sources: candidates.map((c) => ({ url: c.videoUrl, label: c.qualityLabel })),
       idx: 0,
       ytId: vid,
     };
     $("vid-sub").textContent = state.vidCtx.subtitle;
-    $("vid-toast").textContent = `${direct?.qualityLabel || "HD"} · Locked to Hi-Res FLAC`;
+    $("vid-toast").textContent = direct?.error ? `${direct.error} — trying server HLS…` : `${candidates[0].qualityLabel} · Locked to Hi-Res FLAC`;
 
     let tornDown = false;
-    vEl.muted = audioSource === "flac" || Boolean(ytAudioSrc);
     let innerDetach = null;
-    if (videoSrc.includes(".m3u8")) {
-      innerDetach = attachStream(vEl, videoSrc, () => {}, { isLive: false, isMultiview: false, directFirst: false });
-    } else {
-      vEl.src = videoSrc;
-      vEl.play().catch(() => {});
-    }
-    if (audioSource === "yt" && ytAudioSrc && yaEl) {
-      try { aEl.pause(); $("audio-play").textContent = "▶"; } catch {}
-      yaEl.src = ytAudioSrc;
-      yaEl.play().catch(() => {});
-    } else {
+    const startCandidate = () => {
+      if (tornDown || seq !== _musicVidSeq) return;
+      const cand = candidates[candidateIdx];
+      if (!cand) {
+        // Last resort: official embed (YouTube audio, not FLAC-synced) instead of a black player.
+        stopMainVideoOnly();
+        const frame = $("st-iframe") || document.createElement("iframe");
+        frame.id = "st-iframe";
+        frame.style.cssText = "width:100%;height:100%;border:0;background:#000;";
+        frame.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture";
+        frame.allowFullscreen = true;
+        if (!frame.parentNode) vEl.parentNode.insertBefore(frame, vEl.nextSibling);
+        vEl.style.display = "none"; frame.style.display = "block"; frame.src = youtubeEmbedUrl(vid);
+        $("vid-toast").textContent = "Official YouTube player fallback";
+        detachMainVideo = () => { tornDown = true; clearInterval(syncTimer); try { frame.src = "about:blank"; frame.style.display = "none"; } catch {} vEl.style.display = "block"; };
+        return;
+      }
+      videoSrc = cand.videoUrl; ytAudioSrc = cand.audioUrl || "";
+      vEl.muted = audioSource === "flac" || Boolean(ytAudioSrc);
+      $("vid-toast").textContent = `Trying ${cand.qualityLabel}…`;
+      innerDetach = attachStream(vEl, videoSrc, (err) => {
+        invalidateYouTubeCache(vid);
+        candidateIdx += 1;
+        $("vid-toast").textContent = `${err} — trying backup ${candidateIdx + 1}/${candidates.length + 1}…`;
+        startCandidate();
+      }, { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 9000 });
+      if (audioSource === "yt" && ytAudioSrc && yaEl) {
+        try { aEl.pause(); $("audio-play").textContent = "▶"; } catch {}
+        yaEl.src = ytAudioSrc; yaEl.play().catch(() => {});
+      }
+    };
+    startCandidate();
+    if (audioSource === "flac") {
       stopYtAudio();
       if (aEl.paused) { aEl.play().catch(() => {}); $("audio-play").textContent = "⏸"; }
     }
@@ -1155,84 +1215,77 @@ async function resolveDirectYouTubeDesktop(videoId) {
   const safeId = String(videoId || "").replace(/[^A-Za-z0-9_-]/g, "");
   if (safeId.length < 8) return null;
   const cached = _ytDirectCache.get(safeId);
-  if (cached && Date.now() - cached.ts < 75 * 60 * 1000) return cached.data;
-  if (!window.bhavinDesktop) return null; // Browser PWA uses VPS HLS / SmartTube iframe
+  if (cached && Date.now() - cached.ts < 45 * 60 * 1000) return cached.data;
+  if (!window.bhavinDesktop) return null;
 
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 6500);
-    const r = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
-      method: "POST",
-      signal: ctrl.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        videoId: safeId,
-        context: {
-          client: {
-            clientName: "IOS",
-            clientVersion: "20.10.4",
-            deviceMake: "Apple",
-            deviceModel: "iPhone16,2",
-            osName: "iPhone",
-            osVersion: "18.3.2.22D82",
-            hl: "en",
-            gl: "GB",
-          },
-        },
-        contentCheckOk: true,
-        racyCheckOk: true,
-      }),
-    });
-    clearTimeout(t);
-    if (!r.ok) return null;
-    const d = await r.json();
-    if (d?.playabilityStatus?.status !== "OK" || !d?.streamingData) return null;
-
-    const sd = d.streamingData;
-    const afmts = (sd.adaptiveFormats || []).filter((f) => Boolean(f.url));
-    const muxed = (sd.formats || []).filter((f) => Boolean(f.url));
-    const videos = afmts.filter((f) => String(f.mimeType || "").startsWith("video/"));
-    const audios = afmts.filter((f) => String(f.mimeType || "").startsWith("audio/"));
-
-    // Pick best Chromium-smooth video (prefer H.264/MP4 up to 1080p60 or VP9 1440p/2160p)
-    const h264 = videos
-      .filter((f) => /video\/mp4.*avc1/i.test(f.mimeType || ""))
-      .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0));
-    const vp9 = videos
-      .filter((f) => /vp0?9/i.test(f.mimeType || ""))
-      .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0));
-    const bestVid = h264.find((f) => (f.height || 0) >= 720) || vp9[0] || h264[0] || videos[0];
-
-    // Pick 128k AAC MP4 audio (itag=140)
-    const aac = audios
-      .filter((f) => /audio\/mp4/i.test(f.mimeType || ""))
-      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-    const bestAud = aac.find((f) => f.itag === 140) || aac[0] || audios[0];
-
-    let data = null;
-    if (bestVid?.url && bestAud?.url) {
-      data = {
-        videoUrl: bestVid.url,
-        audioUrl: bestAud.url,
-        qualityLabel: bestVid.qualityLabel || `${bestVid.height || 1080}p`,
-        hlsUrl: sd.hlsManifestUrl || "",
-      };
-    } else if (muxed.length) {
-      const topM = [...muxed].sort((a, b) => (b.height || 0) - (a.height || 0))[0];
-      data = {
-        videoUrl: topM.url,
-        audioUrl: "",
-        qualityLabel: topM.qualityLabel || `${topM.height || 720}p`,
-        hlsUrl: sd.hlsManifestUrl || "",
-      };
-    } else if (sd.hlsManifestUrl) {
-      data = { videoUrl: sd.hlsManifestUrl, audioUrl: "", qualityLabel: "HLS HD", hlsUrl: sd.hlsManifestUrl };
+  const clients = [
+    { clientName: "IOS", clientVersion: "20.10.4", deviceMake: "Apple", deviceModel: "iPhone16,2", osName: "iPhone", osVersion: "18.3.2.22D82", hl: "en", gl: "GB" },
+    { clientName: "ANDROID", clientVersion: "20.10.38", androidSdkVersion: 35, osName: "Android", osVersion: "15", hl: "en", gl: "GB" },
+    { clientName: "TVHTML5", clientVersion: "7.20250205.16.00", hl: "en", gl: "GB" },
+  ];
+  const probe = document.createElement("video");
+  const playable = (f) => {
+    const mime = String(f.mimeType || "").split(";")[0];
+    if (!mime) return true;
+    try { return probe.canPlayType(mime) !== ""; } catch { return true; }
+  };
+  let lastError = "";
+  for (const client of clients) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 6500);
+      const r = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId: safeId, context: { client }, contentCheckOk: true, racyCheckOk: true }),
+      });
+      clearTimeout(t);
+      if (!r.ok) { lastError = `HTTP ${r.status}`; continue; }
+      const d = await r.json();
+      if (d?.playabilityStatus?.status !== "OK" || !d?.streamingData) {
+        lastError = d?.playabilityStatus?.reason || d?.playabilityStatus?.status || "Not playable";
+        continue;
+      }
+      const sd = d.streamingData;
+      const afmts = (sd.adaptiveFormats || []).filter((f) => f.url && playable(f));
+      const muxed = (sd.formats || []).filter((f) => f.url && playable(f))
+        .sort((a, b) => Math.abs((a.height || 0) - 720) - Math.abs((b.height || 0) - 720));
+      const videos = afmts.filter((f) => String(f.mimeType || "").startsWith("video/") && (f.height || 0) <= 1080)
+        .sort((a, b) => {
+          const score = (f) => (/avc1/i.test(f.mimeType || "") ? 1000 : 0) + Math.min(f.height || 0, 1080) - Math.max(0, (f.fps || 30) - 30) * 4 - (f.bitrate || 0) / 100000;
+          return score(b) - score(a);
+        });
+      const audios = afmts.filter((f) => String(f.mimeType || "").startsWith("audio/"))
+        .sort((a, b) => (/audio\/mp4/i.test(b.mimeType || "") ? 1 : 0) - (/audio\/mp4/i.test(a.mimeType || "") ? 1 : 0) || (b.bitrate || 0) - (a.bitrate || 0));
+      const bestAud = audios.find((f) => f.itag === 140) || audios[0];
+      const candidates = [];
+      for (const v of videos.slice(0, 3)) {
+        if (bestAud?.url) candidates.push({ kind: "adaptive", videoUrl: v.url, audioUrl: bestAud.url, qualityLabel: v.qualityLabel || `${v.height || 720}p` });
+      }
+      for (const m of muxed.slice(0, 2)) candidates.push({ kind: "muxed", videoUrl: m.url, audioUrl: "", qualityLabel: m.qualityLabel || `${m.height || 720}p` });
+      if (sd.hlsManifestUrl) candidates.push({ kind: "hls", videoUrl: sd.hlsManifestUrl, audioUrl: "", qualityLabel: "HLS HD" });
+      if (!candidates.length) { lastError = "No playable formats"; continue; }
+      const data = { ...candidates[0], candidates, hlsUrl: sd.hlsManifestUrl || "", client: client.clientName };
+      _ytDirectCache.set(safeId, { ts: Date.now(), data });
+      return data;
+    } catch (e) {
+      lastError = e?.name === "AbortError" ? "Resolver timed out" : "Resolver failed";
     }
-    if (data) _ytDirectCache.set(safeId, { ts: Date.now(), data });
-    return data;
-  } catch {
-    return null;
   }
+  return { candidates: [], error: lastError || "YouTube resolver failed" };
+}
+function invalidateYouTubeCache(videoId) { _ytDirectCache.delete(String(videoId || "")); }
+function youtubeEmbedUrl(videoId) {
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0&playsinline=1`;
+}
+function authenticatedBhavinUrl(path) {
+  const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
+  const sep = path.includes("?") ? "&" : "?";
+  const auth = state.auth?.maToken
+    ? `${sep}token=${encodeURIComponent(state.auth.maToken)}`
+    : state.auth?.username ? `${sep}u=${encodeURIComponent(state.auth.username)}&p=${encodeURIComponent(state.auth.password || "")}` : "";
+  return `${base}${path}${auth}`;
 }
 
 let smartTubeSeq = 0;
@@ -1269,8 +1322,8 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
     stopMainVideoOnly();
     vEl.style.display = "none";
     frame.style.display = "block";
-    $("vid-toast").textContent = "SmartTube Embed Fallback";
-    frame.src = `${MA_BASE}/bhavin/smarttube/player?v=${encodeURIComponent(vid)}&q=highres`;
+    $("vid-toast").textContent = "Official YouTube player fallback";
+    frame.src = youtubeEmbedUrl(vid);
     detachMainVideo = () => {
       try { frame.src = "about:blank"; frame.style.display = "none"; } catch {}
       vEl.style.display = "block";
@@ -1283,7 +1336,7 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
     frame.style.display = "none";
     vEl.style.display = "block";
     $("vid-toast").textContent = "VPS HLS 4K/HD";
-    const hlsUrl = `${MA_BASE}/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`;
+    const hlsUrl = authenticatedBhavinUrl(`/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`);
     detachMainVideo = attachStream(
       vEl,
       hlsUrl,
@@ -1338,10 +1391,18 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
           }
         }, 400);
 
+        let lastProgressAt = Date.now(); let lastPos = -1;
+        const stallTimer = setInterval(() => {
+          if (tornDown) return;
+          const pos = Number(vEl.currentTime || 0);
+          if (!vEl.paused && pos > lastPos + 0.05) { lastPos = pos; lastProgressAt = Date.now(); }
+          else if (Date.now() - lastProgressAt > 9000) onErr();
+        }, 1500);
         const onErr = () => {
           if (tornDown) return;
           tornDown = true;
-          clearInterval(driftTimer);
+          clearInterval(driftTimer); clearInterval(stallTimer);
+          invalidateYouTubeCache(vid);
           startVpsHlsFallback(vid);
         };
         vEl.onerror = onErr;
@@ -1352,7 +1413,7 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
 
         detachMainVideo = () => {
           tornDown = true;
-          clearInterval(driftTimer);
+          clearInterval(driftTimer); clearInterval(stallTimer);
           stopYtAudio();
           try {
             vEl.onplay = null;
@@ -1373,8 +1434,8 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
       detachMainVideo = attachStream(
         vEl,
         direct.videoUrl,
-        () => startVpsHlsFallback(vid),
-        { isLive: false, isMultiview: false, directFirst: false },
+        () => { invalidateYouTubeCache(vid); startVpsHlsFallback(vid); },
+        { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 9000 },
       );
       return;
     }
@@ -1414,9 +1475,18 @@ async function loadAllData() {
       const aceRes = await bhavinApi(`/bhavin/iptv/parse-m3u?url=${encodeURIComponent(ACE_M3U)}`);
       if (aceRes?.channels?.length) merged = [...merged, ...aceRes.channels];
     } catch {}
+    for (const prof of state.prefs.iptvProfiles || []) {
+      if (!prof?.url) continue;
+      try {
+        const pr = await bhavinApi(`/bhavin/iptv/parse-m3u?url=${encodeURIComponent(prof.url)}`);
+        if (pr?.channels?.length) merged = [...merged, ...pr.channels.map((c) => ({ ...c, group: c.group || prof.name || "My Playlist", profile: prof.name || "My Playlist" }))];
+      } catch {}
+    }
     const hidden = new Set(state.prefs.iptvHiddenChannelNames || []);
     state.channels = merged.filter((c) => !hidden.has(c.name));
-    state.groups = chRes?.groups || [];
+    const groupNames = [...new Set(state.channels.map((c) => c.group).filter(Boolean))];
+    state.groups = groupNames.map((name) => ({ name }));
+    if (!state.selectedChannelId) state.selectedChannelId = state.prefs.iptvLastChannelId || channelKey(state.channels[0]);
     for (let i = 0; i < 9; i++) {
       if (!state.mvSlots[i] && state.channels[i]) state.mvSlots[i] = state.channels[i];
     }
@@ -1538,7 +1608,9 @@ async function renderView() {
       try {
         const chRes = await bhavinApi("/bhavin/iptv/channels");
         state.channels = chRes?.channels || [];
-        state.groups = chRes?.groups || [];
+        const groupNames = [...new Set(state.channels.map((c) => c.group).filter(Boolean))];
+    state.groups = groupNames.map((name) => ({ name }));
+    if (!state.selectedChannelId) state.selectedChannelId = state.prefs.iptvLastChannelId || channelKey(state.channels[0]);
       } catch {}
     }
     const [mRes, cRes, abRes, podRes] = await Promise.all([
@@ -1700,24 +1772,74 @@ async function renderView() {
   }
 
   else if (state.view === "livetv") {
-    const groups = ["ALL", ...state.groups.map((g) => g.name)];
+    const favIds = new Set((state.prefs.iptvFavoriteIds || []).map(String));
+    const recentIds = (state.prefs.iptvRecentIds || []).map(String);
+    const groups = ["ALL", "★ Favourites", "Recent", ...state.groups.map((g) => g.name).filter((g) => g && g !== "ALL")];
     const q = (state.tvSearch || "").trim();
-    const list = state.channels.filter((c) => {
-      if (q) {
-        return fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, q);
-      }
+    let list = state.channels.filter((c) => {
+      if (q) return fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, q);
+      if (state.selectedGroup === "★ Favourites") return favIds.has(channelKey(c));
+      if (state.selectedGroup === "Recent") return recentIds.includes(channelKey(c));
       if (state.selectedGroup !== "ALL" && c.group !== state.selectedGroup) return false;
       return true;
-    }).slice(0, 220);
+    });
+    if (state.selectedGroup === "Recent" && !q) list.sort((a, b) => recentIds.indexOf(channelKey(a)) - recentIds.indexOf(channelKey(b)));
+    const total = list.length;
+    list = list.slice(0, 500);
+    const selected = state.channels.find((c) => channelKey(c) === state.selectedChannelId) || list[0] || state.channels[0];
+    if (selected) state.selectedChannelId = channelKey(selected);
+    const lastCh = state.channels.find((c) => channelKey(c) === state.prefs.iptvLastChannelId);
+    const profiles = state.prefs.iptvProfiles || [];
     root.innerHTML = `
-      <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">
-        <input id="tv-filter" class="field" style="max-width:380px;" placeholder="Filter ${state.channels.length} channels or shows (typos ok)..." value="${state.tvSearch}" />
-        <button id="tv-filter-mic" class="btn secondary" title="Voice search Live TV">🎙</button>
-        <span id="tv-dvr-msg" style="font-size:11.5px;color:#6ee7b7;font-weight:700;"></span>
-      </div>
-      <div class="chips" id="tv-chips">${groups.slice(0, 22).map((g) => `<button class="chip ${g === state.selectedGroup ? "active" : ""}" data-g="${g}">${g}</button>`).join("")}</div>
-      <div class="channel-list" id="tv-list"></div>
-    `;
+      <div class="istb-shell">
+        <aside class="istb-cats">
+          <div class="istb-profile">
+            <div class="istb-kicker">PROFILE</div>
+            <div class="istb-profile-name">${esc(state.auth?.username || "Bhavin")}</div>
+            <div class="istb-muted">${state.channels.length} channels · ${profiles.length + 1} playlist${profiles.length ? "s" : ""}</div>
+            ${lastCh ? `<button id="tv-last" class="btn secondary istb-wide">↩ Last: ${esc(lastCh.name)}</button>` : ""}
+          </div>
+          <div class="istb-cat-list">${groups.map((g) => `<button class="istb-cat ${g === state.selectedGroup ? "active" : ""}" data-g="${esc(g)}"><span>${esc(g === "ALL" ? "All Channels" : g)}</span><span>${g === "ALL" ? state.channels.length : g === "★ Favourites" ? favIds.size : g === "Recent" ? recentIds.length : state.channels.filter((c) => c.group === g).length}</span></button>`).join("")}</div>
+          <div class="istb-add-profile">
+            <div class="istb-kicker">ADD M3U PROFILE</div>
+            <input id="tv-profile-name" class="field" placeholder="Profile name" />
+            <input id="tv-profile-url" class="field" placeholder="https://…/playlist.m3u" />
+            <button id="tv-profile-add" class="btn istb-wide">＋ Add profile</button>
+            ${profiles.map((pr, i) => `<div class="istb-profile-row"><span>${esc(pr.name || "Playlist")}</span><button class="btn secondary" data-del-profile="${i}">Delete</button></div>`).join("")}
+          </div>
+        </aside>
+        <section class="istb-channels">
+          <div class="istb-toolbar">
+            <input id="tv-filter" class="field" placeholder="Search ${state.channels.length} channels or shows…" value="${esc(state.tvSearch)}" />
+            <button id="tv-filter-mic" class="btn secondary" title="Voice search Live TV">🎙</button>
+            <button id="tv-refresh" class="btn secondary" title="Refresh channels and EPG">↻</button>
+          </div>
+          <div class="istb-muted" style="margin:6px 2px;">${esc(state.selectedGroup)} · showing ${list.length} of ${total} <span id="tv-dvr-msg" style="color:#6ee7b7;font-weight:700;"></span></div>
+          <div class="channel-list istb-list" id="tv-list"></div>
+        </section>
+        <aside class="istb-detail">
+          ${selected ? `
+            <img class="istb-detail-logo" src="${esc(selected.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
+            <h2>${esc(selected.name)}</h2>
+            <div class="istb-muted">${esc(selected.group || "Live TV")} · ${esc(selected.quality || "HD")}${selected.backupCount ? ` · +${selected.backupCount} backups` : ""}</div>
+            <div class="istb-now">
+              <div class="istb-kicker">● NOW ${selected.now ? `${fmtClock(selected.now.start)}–${fmtClock(selected.now.stop)}` : ""}</div>
+              <div class="istb-programme">${esc(selected.now?.title || "Live programme")}</div>
+              <div class="istb-progress"><span style="width:${epgProgress(selected.now)}%"></span></div>
+              <div class="istb-kicker" style="margin-top:14px;">NEXT ${selected.next ? fmtClock(selected.next.start) : ""}</div>
+              <div>${esc(selected.next?.title || "—")}</div>
+              ${selected.now?.desc ? `<p class="istb-muted">${esc(selected.now.desc)}</p>` : ""}
+            </div>
+            <div class="istb-actions">
+              <button id="tv-watch" class="btn">▶ Watch</button>
+              <button id="tv-fav" class="btn secondary">${isChannelFavourite(selected) ? "★ Favourite" : "☆ Favourite"}</button>
+              <button id="tv-rec" class="btn secondary" style="color:#f87171;">⏺ Record</button>
+              <button id="tv-multi" class="btn secondary">⊞ Multiview</button>
+              <button id="tv-epg" class="btn secondary">📅 EPG</button>
+              <button id="tv-hide" class="btn secondary">Hide channel</button>
+            </div>` : `<div class="istb-muted">No channels loaded yet. Check the server connection, then refresh.</div>`}
+        </aside>
+      </div>`;
     $("tv-filter").oninput = (e) => {
       const pos = e.target.selectionStart ?? e.target.value.length;
       state.tvSearch = e.target.value;
@@ -1726,32 +1848,67 @@ async function renderView() {
       if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {} }
     };
     bindVoiceButton($("tv-filter-mic"), $("tv-filter"), (txt) => { state.tvSearch = txt; renderView(); });
-    $("tv-chips").querySelectorAll("[data-g]").forEach((b) => { b.onclick = () => { state.selectedGroup = b.dataset.g; renderView(); }; });
+    $("tv-refresh").onclick = () => void loadAllData();
+    if ($("tv-last")) $("tv-last").onclick = () => openChannel(lastCh);
+    root.querySelectorAll("[data-g]").forEach((b) => { b.onclick = () => { state.selectedGroup = b.dataset.g; renderView(); }; });
+    $("tv-profile-add").onclick = () => {
+      const name = $("tv-profile-name").value.trim() || "My Playlist";
+      const url = $("tv-profile-url").value.trim();
+      if (!/^https?:\/\//i.test(url)) { $("tv-dvr-msg").textContent = "Enter a valid M3U URL"; return; }
+      state.prefs.iptvProfiles = [...(state.prefs.iptvProfiles || []), { name, url }].slice(0, 20);
+      savePrefs(); void loadAllData();
+    };
+    root.querySelectorAll("[data-del-profile]").forEach((b) => { b.onclick = () => {
+      state.prefs.iptvProfiles = (state.prefs.iptvProfiles || []).filter((_, i) => i !== Number(b.dataset.delProfile));
+      savePrefs(); void loadAllData();
+    }; });
+    if (selected) {
+      $("tv-watch").onclick = () => openChannel(selected);
+      $("tv-fav").onclick = () => { toggleChannelFavourite(selected); renderView(); };
+      $("tv-rec").onclick = async () => {
+        const r = await scheduleCloudDvrDesktop(selected, selected.now?.title || selected.name, selected.now?.start, selected.now?.stop, false);
+        $("tv-dvr-msg").textContent = r?.ok ? "⏺ Recording scheduled" : "DVR failed";
+      };
+      $("tv-multi").onclick = () => {
+        const empty = state.mvSlots.findIndex((x) => !x);
+        state.mvSlots[empty >= 0 ? empty : 0] = selected;
+        state.view = "multiview"; renderView();
+      };
+      $("tv-epg").onclick = () => { state.epgSearch = selected.name; state.view = "epg"; renderView(); };
+      $("tv-hide").onclick = () => {
+        state.prefs.iptvHiddenChannelNames = [...new Set([...(state.prefs.iptvHiddenChannelNames || []), selected.name])];
+        savePrefs(); state.channels = state.channels.filter((c) => c !== selected); renderView();
+      };
+    }
     $("tv-list").innerHTML = list.map((ch, idx) => `
-      <div class="channel-row" data-idx="${idx}">
-        <img src="${ch.logo || "../assets/icon.png"}" />
+      <div class="channel-row istb-row ${channelKey(ch) === state.selectedChannelId ? "selected" : ""}" data-idx="${idx}">
+        <div class="istb-number">${idx + 1}</div>
+        <img src="${esc(ch.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
         <div class="info">
-          <div style="font-weight:800;font-size:13px;">${ch.name} <span class="badge">${ch.quality || "HD"}</span>${ch.backupCount ? `<span class="badge">+${ch.backupCount} bkp</span>` : ""}</div>
-          <div style="font-size:11px;color:#10b981;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ch.now?.title || ch.group}</div>
+          <div style="font-weight:800;font-size:13px;">${esc(ch.name)} <span class="badge">${esc(ch.quality || "HD")}</span>${ch.backupCount ? `<span class="badge">+${ch.backupCount} bkp</span>` : ""}</div>
+          <div style="font-size:11px;color:#10b981;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ch.now?.title || ch.group || "")}</div>
+          <div style="font-size:10.5px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Next: ${esc(ch.next?.title || "—")}</div>
+          <div class="istb-progress small"><span style="width:${epgProgress(ch.now)}%"></span></div>
         </div>
         <div style="display:flex;gap:6px;">
-          <button class="btn secondary" data-tvrec="${idx}" title="Record on Server Cloud DVR" style="color:#f87171;">⏺ Rec</button>
-          <button class="btn">▶</button>
+          <button class="btn secondary" data-tvfav="${idx}" title="Favourite">${isChannelFavourite(ch) ? "★" : "☆"}</button>
+          <button class="btn secondary" data-tvrec="${idx}" title="Record on Server Cloud DVR" style="color:#f87171;">⏺</button>
+          <button class="btn" data-tvwatch="${idx}">▶</button>
         </div>
-      </div>`).join("");
+      </div>`).join("") || `<div class="istb-muted" style="padding:16px;">No channels in this category yet.</div>`;
+    $("tv-list").querySelectorAll("[data-tvfav]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); toggleChannelFavourite(list[Number(btn.dataset.tvfav)]); renderView(); }; });
     $("tv-list").querySelectorAll("[data-tvrec]").forEach((btn) => {
       btn.onclick = async (e) => {
         e.stopPropagation();
         const ch = list[Number(btn.dataset.tvrec)];
         const r = await scheduleCloudDvrDesktop(ch, ch.now?.title || ch.name, ch.now?.start, ch.now?.stop, false);
-        $("tv-dvr-msg").textContent = r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}" — open ⏺ Cloud DVR tab!` : "DVR failed";
+        $("tv-dvr-msg").textContent = r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}"` : "DVR failed";
       };
     });
+    $("tv-list").querySelectorAll("[data-tvwatch]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); openChannel(list[Number(btn.dataset.tvwatch)]); }; });
     $("tv-list").querySelectorAll("[data-idx]").forEach((el) => {
-      el.onclick = () => {
-        const ch = list[Number(el.dataset.idx)];
-        openVideoModal({ title: ch.name, subtitle: ch.now?.title || ch.group, isLive: true, sources: ch.streams, channelIdx: state.channels.indexOf(ch) });
-      };
+      el.onclick = () => { state.selectedChannelId = channelKey(list[Number(el.dataset.idx)]); renderView(); };
+      el.ondblclick = () => openChannel(list[Number(el.dataset.idx)]);
     });
   }
 
@@ -2862,6 +3019,13 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("vid-live").onclick = () => { if (vEl.seekable.length) seekVideoTo(vEl.seekable.end(vEl.seekable.length - 1), "● LIVE"); };
   $("vid-next-src").onclick = () => { if (state.vidCtx) startMainSource((state.vidCtx.idx + 1) % state.vidCtx.sources.length, "Switched backup"); };
   $("vid-pip").onclick = () => { try { vEl.requestPictureInPicture(); } catch {} };
+  if ($("vid-volume")) $("vid-volume").oninput = (e) => { const v = Number(e.target.value) / 100; vEl.volume = v; if (yaEl) yaEl.volume = v; vEl.muted = v === 0; };
+  if ($("vid-mute")) $("vid-mute").onclick = () => { vEl.muted = !vEl.muted; if (yaEl) yaEl.muted = vEl.muted; $("vid-mute").textContent = vEl.muted ? "🔇" : "🔊"; };
+  if ($("vid-speed")) $("vid-speed").onclick = () => { const speeds = [1, 1.25, 1.5, 2, 0.75]; const next = speeds[(speeds.indexOf(vEl.playbackRate) + 1) % speeds.length] || 1; vEl.playbackRate = next; if (yaEl) yaEl.playbackRate = next; $("vid-speed").textContent = `${next}×`; };
+  if ($("vid-aspect")) $("vid-aspect").onclick = () => { const modes = [["contain", "Fit"], ["cover", "Fill"], ["fill", "Stretch"]]; const cur = modes.findIndex((m) => m[0] === vEl.style.objectFit); const next = modes[(cur + 1) % modes.length]; vEl.style.objectFit = next[0]; $("vid-aspect").textContent = next[1]; };
+  const zapChannel = (dir) => { const idx = state.vidCtx?.channelIdx; if (typeof idx !== "number" || !state.channels.length) return; const next = (idx + dir + state.channels.length) % state.channels.length; openChannel(state.channels[next]); };
+  if ($("vid-ch-prev")) $("vid-ch-prev").onclick = () => zapChannel(-1);
+  if ($("vid-ch-next")) $("vid-ch-next").onclick = () => zapChannel(1);
   $("vid-fs").onclick = () => { try { $("video-modal").requestFullscreen(); } catch {} };
   // Auto-hide Video Modal HUD after 5s of mouse inactivity
   let _vidHudTimer = null;
