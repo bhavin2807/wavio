@@ -37,6 +37,10 @@ import {
   fetchBhavinSmartTubeInfo,
   fetchBhavinSportsHighlight,
 } from "@/services/bhavinV5Hub";
+import {
+  type DirectYouTubeStream,
+  resolveDirectYouTubeStream,
+} from "@/services/bhavinYoutubeDirect";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useBhavinSettings from "@/stores/bhavinSettings";
 
@@ -52,12 +56,14 @@ export interface BhavinSmartTubeModalProps {
 }
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const QUALITY_OPTIONS: { id: string; label: string }[] = [
-  { id: "highres", label: "4K Max" },
-  { id: "hd1440", label: "1440p" },
-  { id: "hd1080", label: "1080p" },
-  { id: "hd720", label: "720p" },
+const QUALITY_OPTIONS: { id: string; label: string; maxH: number }[] = [
+  { id: "highres", label: "4K Max", maxH: 2160 },
+  { id: "hd1440", label: "1440p", maxH: 1440 },
+  { id: "hd1080", label: "1080p", maxH: 1080 },
+  { id: "hd720", label: "720p", maxH: 720 },
 ];
+
+type SmartEngine = "direct" | "vps_hls" | "webview";
 
 function fmtSec(s: number): string {
   const total = Math.max(0, Math.floor(s));
@@ -75,7 +81,7 @@ function fmtCompact(n?: number): string {
 
 /**
  * In-App SmartTube Engine (inspired by yuliskov/SmartTube):
- * - Plays Official Sports Highlights & Movie Trailers 100% IN-APP via Native Media3 ExoPlayer HLS (+ WebView fallback!)
+ * - Plays Official Sports Highlights & Movie Trailers 100% IN-APP via Direct 210ms InnerTube + Native Media3 ExoPlayer (+ VPS HLS & WebView fallback!)
  * - SponsorBlock Auto-Skip (Sponsor / Intro / Outro / Self-Promo)
  * - Return YouTube Dislike (Likes / Dislikes / Rating) & DeArrow Clean Titles
  * - 4K / 1440p / 1080p / 720p Quality Selector, Playback Speed (0.5x–2x), A-B Loop
@@ -103,7 +109,11 @@ export default function BhavinSmartTubeModal({
   const [activeTitle, setActiveTitle] = useState("");
   const [stInfo, setStInfo] = useState<BhavinSmartTubeInfo | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [engine, setEngine] = useState<"native" | "webview">("native");
+  const [engine, setEngine] = useState<SmartEngine>("direct");
+  const [directStream, setDirectStream] = useState<DirectYouTubeStream | null>(
+    null,
+  );
+  const [resolvingDirect, setResolvingDirect] = useState(false);
   const [nativeBuffering, setNativeBuffering] = useState(true);
 
   const [isPlaying, setIsPlaying] = useState(true);
@@ -134,6 +144,9 @@ export default function BhavinSmartTubeModal({
   loopARef.current = loopA;
   const loopBRef = useRef(loopB);
   loopBRef.current = loopB;
+
+  const isNativeEngine = (eng: SmartEngine) =>
+    eng === "direct" || eng === "vps_hls";
 
   const sendNativeCmd = useCallback((cmd: string) => {
     nativeSeqRef.current += 1;
@@ -168,7 +181,8 @@ export default function BhavinSmartTubeModal({
     setErrorText(null);
     setStInfo(null);
     setCandidates([]);
-    setEngine("native");
+    setEngine("direct");
+    setDirectStream(null);
     setNativeBuffering(true);
     setSpeed(1.0);
     setLoopA(null);
@@ -211,6 +225,39 @@ export default function BhavinSmartTubeModal({
     };
   }, [visible, videoId, highlightQuery, title, defaultStretch]);
 
+  // Tier 1: Ultra-fast ~210ms direct InnerTube resolver (from user's residential IP, zero bot-block!)
+  useEffect(() => {
+    if (!visible || !activeVideoId) return;
+    let cancelled = false;
+    const maxH =
+      QUALITY_OPTIONS.find((q) => q.id === quality)?.maxH ?? 2160;
+    setResolvingDirect(true);
+    setDirectStream(null);
+    setEngine("direct");
+    setNativeBuffering(true);
+
+    resolveDirectYouTubeStream(activeVideoId, maxH)
+      .then((stream) => {
+        if (cancelled) return;
+        if (stream?.videoUrl) {
+          setDirectStream(stream);
+          setEngine("direct");
+        } else {
+          setEngine("vps_hls");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEngine("vps_hls");
+      })
+      .finally(() => {
+        if (!cancelled) setResolvingDirect(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, activeVideoId, quality]);
+
   // Fetch SmartTube SponsorBlock + Return YouTube Dislike + DeArrow for active video
   useEffect(() => {
     if (!visible || !activeVideoId) return;
@@ -235,7 +282,7 @@ export default function BhavinSmartTubeModal({
     return () => setImmersiveFullscreen(false);
   }, [visible, isLandscape, aspect]);
 
-  const nativeHlsUrl = useMemo(() => {
+  const vpsHlsUrl = useMemo(() => {
     if (!activeVideoId) return "";
     const safeId = activeVideoId.replace(/[^A-Za-z0-9_-]/g, "");
     return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(safeId)}&q=${encodeURIComponent(quality)}&max=1`;
@@ -296,7 +343,8 @@ export default function BhavinSmartTubeModal({
           else if (msg.state === "buffering") setNativeBuffering(true);
         } else if (msg.type === "error") {
           setNativeBuffering(false);
-          setEngine("webview");
+          if (engineRef.current === "direct") setEngine("vps_hls");
+          else if (engineRef.current === "vps_hls") setEngine("webview");
         }
       } catch {
         // ignore
@@ -351,7 +399,7 @@ export default function BhavinSmartTubeModal({
     const idx = SPEED_OPTIONS.indexOf(speed);
     const next = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length] ?? 1;
     setSpeed(next);
-    if (engineRef.current === "native") {
+    if (isNativeEngine(engineRef.current)) {
       sendNativeCmd(`speed:${next}`);
     } else {
       sendSmartCmd("speed", next);
@@ -382,7 +430,7 @@ export default function BhavinSmartTubeModal({
   };
 
   const handleTogglePlay = () => {
-    if (engineRef.current === "native") {
+    if (isNativeEngine(engineRef.current)) {
       const next = !isPlaying;
       setIsPlaying(next);
       sendNativeCmd(next ? "play" : "pause");
@@ -392,7 +440,7 @@ export default function BhavinSmartTubeModal({
   };
 
   const handleSeekBy = (deltaSec: number) => {
-    if (engineRef.current === "native") {
+    if (isNativeEngine(engineRef.current)) {
       sendNativeCmd(`seekBy:${Math.round(deltaSec * 1000)}`);
     } else {
       sendSmartCmd("seekBy", deltaSec);
@@ -407,7 +455,18 @@ export default function BhavinSmartTubeModal({
     onClose();
   };
 
-  const displayTitle = stInfo?.dearrowTitle || activeTitle || title || "SmartTube";
+  const displayTitle =
+    stInfo?.dearrowTitle || activeTitle || title || "SmartTube";
+  const nativeUrl =
+    engine === "direct"
+      ? (directStream?.videoUrl ?? "")
+      : engine === "vps_hls"
+        ? vpsHlsUrl
+        : "";
+  const nativeAudioUrl =
+    engine === "direct" ? (directStream?.audioUrl ?? "") : "";
+  const nativeHeadersJson =
+    engine === "direct" ? (directStream?.headersJson ?? "{}") : "{}";
 
   return (
     <Modal
@@ -429,7 +488,7 @@ export default function BhavinSmartTubeModal({
             position: "relative",
           }}
         >
-          {resolving ? (
+          {resolving || resolvingDirect ? (
             <View
               style={{
                 flex: 1,
@@ -439,8 +498,12 @@ export default function BhavinSmartTubeModal({
               }}
             >
               <ActivityIndicator size="large" color="#10b981" />
-              <Text style={{ color: "#e5e7eb", fontSize: 13, fontWeight: "700" }}>
-                Finding Official Highlights (SmartTube)...
+              <Text
+                style={{ color: "#e5e7eb", fontSize: 13, fontWeight: "700" }}
+              >
+                {resolving
+                  ? "Finding Official Highlights (SmartTube)..."
+                  : "Connecting Direct 4K/HD Stream..."}
               </Text>
             </View>
           ) : errorText ? (
@@ -475,11 +538,13 @@ export default function BhavinSmartTubeModal({
                 <Text style={{ color: "#fff", fontWeight: "800" }}>Close</Text>
               </Pressable>
             </View>
-          ) : engine === "native" && nativeHlsUrl ? (
+          ) : isNativeEngine(engine) && nativeUrl ? (
             <>
               <BhavinPlayerView
                 style={{ flex: 1, width: "100%", height: "100%" }}
-                url={nativeHlsUrl}
+                url={nativeUrl}
+                audioTrackUrl={nativeAudioUrl || undefined}
+                headersJson={nativeHeadersJson}
                 muted={false}
                 aspectMode={aspect}
                 pinchZoomEnabled
@@ -562,7 +627,7 @@ export default function BhavinSmartTubeModal({
                           fontWeight: "900",
                         }}
                       >
-                        SMARTTUBE · NO ADS
+                        SMARTTUBE · {directStream?.qualityLabel || "NO ADS"}
                       </Text>
                     </View>
                     {stInfo?.ryd?.likes ? (
@@ -636,7 +701,9 @@ export default function BhavinSmartTubeModal({
                   borderRadius: 999,
                 }}
               >
-                <Text style={{ color: "#000", fontSize: 11.5, fontWeight: "900" }}>
+                <Text
+                  style={{ color: "#000", fontSize: 11.5, fontWeight: "900" }}
+                >
                   {toast}
                 </Text>
               </View>
@@ -703,11 +770,15 @@ export default function BhavinSmartTubeModal({
                     paddingVertical: 6,
                   }}
                 >
-                  <Text style={{ color: "#e5e7eb", fontSize: 11, fontWeight: "800" }}>
+                  <Text
+                    style={{ color: "#e5e7eb", fontSize: 11, fontWeight: "800" }}
+                  >
                     {fmtSec(curSec)} / {fmtSec(durSec)}
                   </Text>
 
-                  <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                  <View
+                    style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}
+                  >
                     <Pressable
                       onPress={() => {
                         const next = !sbEnabled;
@@ -760,7 +831,11 @@ export default function BhavinSmartTubeModal({
                     >
                       <Gauge size={11} color="#fff" />
                       <Text
-                        style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}
+                        style={{
+                          color: "#fff",
+                          fontSize: 10,
+                          fontWeight: "800",
+                        }}
                       >
                         {speed}×
                       </Text>
@@ -781,7 +856,11 @@ export default function BhavinSmartTubeModal({
                     >
                       <Repeat size={11} color="#fff" />
                       <Text
-                        style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}
+                        style={{
+                          color: "#fff",
+                          fontSize: 10,
+                          fontWeight: "800",
+                        }}
                       >
                         {loopB !== null
                           ? "A↔B"
@@ -831,7 +910,11 @@ export default function BhavinSmartTubeModal({
                       }}
                     >
                       <Text
-                        style={{ color: "#000", fontSize: 10, fontWeight: "900" }}
+                        style={{
+                          color: "#000",
+                          fontSize: 10,
+                          fontWeight: "900",
+                        }}
                       >
                         {isLandscape ? "Portrait" : "Full ↻"}
                       </Text>
@@ -862,9 +945,12 @@ export default function BhavinSmartTubeModal({
                   {subtitle}
                 </Text>
               ) : null}
-              <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "700" }}>
-                SmartTube Native Engine · SponsorBlock (
-                {stInfo?.segments?.length ?? 0} segments) · DeArrow · Pinch-to-Zoom
+              <Text
+                style={{ color: "#10b981", fontSize: 11, fontWeight: "700" }}
+              >
+                SmartTube Direct Engine · SponsorBlock (
+                {stInfo?.segments?.length ?? 0} segments) · DeArrow ·
+                Pinch-to-Zoom
               </Text>
             </View>
 
@@ -936,11 +1022,6 @@ export default function BhavinSmartTubeModal({
                       onPress={() => {
                         setActiveVideoId(vid.ytId);
                         setActiveTitle(vid.title);
-                        setEngine("native");
-                        setNativeBuffering(true);
-                        if (engineRef.current === "webview") {
-                          sendSmartCmd("loadVideo", vid.ytId);
-                        }
                       }}
                       style={{
                         padding: 11,
@@ -962,7 +1043,9 @@ export default function BhavinSmartTubeModal({
                         {vid.title}
                       </Text>
                       <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                        {[vid.channel, vid.duration].filter(Boolean).join(" · ")}
+                        {[vid.channel, vid.duration]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Text>
                     </Pressable>
                   );

@@ -38,6 +38,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -71,6 +72,7 @@ class BhavinNativeMediaPlayerView(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var player: ExoPlayer? = null
   private var currentUrl: String? = null
+  private var currentAudioTrackUrl: String? = null
   private var currentHeadersJson: String = "{}"
   private var currentSubUrl: String? = null
   private var currentSubLang: String = "en"
@@ -93,6 +95,22 @@ class BhavinNativeMediaPlayerView(
   private var lastSyncHardSeekAt: Long = 0L
   private var lastSyncRate: Float = 1.0f
   private var lastSyncDriftMs: Long = 0L
+  private var pendingNeedsRebuild: Boolean = false
+
+  private val pendingLoadRunnable = Runnable {
+    if (currentUrl.isNullOrBlank()) return@Runnable
+    if (pendingNeedsRebuild || player == null) {
+      pendingNeedsRebuild = false
+      buildOrRebuildPlayer()
+    }
+    loadCurrentMedia()
+  }
+
+  private fun scheduleLoad(rebuild: Boolean = false) {
+    if (rebuild) pendingNeedsRebuild = true
+    mainHandler.removeCallbacks(pendingLoadRunnable)
+    mainHandler.post(pendingLoadRunnable)
+  }
 
   private val measureAndLayout = Runnable {
     if (width > 0 && height > 0) {
@@ -240,6 +258,8 @@ class BhavinNativeMediaPlayerView(
     return map
   }
 
+  private var lastMediaSourceFactory: DefaultMediaSourceFactory? = null
+
   private fun buildOrRebuildPlayer() {
     releasePlayerOnly()
 
@@ -320,6 +340,7 @@ class BhavinNativeMediaPlayerView(
 
     val mediaSourceFactory = DefaultMediaSourceFactory(dsFactory)
       .setLoadErrorHandlingPolicy(loadErrorPolicy)
+    lastMediaSourceFactory = mediaSourceFactory
 
     val exo = ExoPlayer.Builder(context, renderersFactory)
       .setMediaSourceFactory(mediaSourceFactory)
@@ -551,7 +572,24 @@ class BhavinNativeMediaPlayerView(
     }
 
     userPaused = false
-    exo.setMediaItem(itemBuilder.build(), if (!isLiveMode && startPositionMs > 0) startPositionMs else C.TIME_UNSET)
+    val startPos = if (!isLiveMode && startPositionMs > 0) startPositionMs else C.TIME_UNSET
+    val videoItem = itemBuilder.build()
+    val audUrl = currentAudioTrackUrl
+    val msf = lastMediaSourceFactory
+    if (!audUrl.isNullOrBlank() && msf != null) {
+      val videoSrc = msf.createMediaSource(videoItem)
+      val audioSrc = msf.createMediaSource(MediaItem.fromUri(Uri.parse(audUrl)))
+      val merged = MergingMediaSource(videoSrc, audioSrc)
+      if (startPos != C.TIME_UNSET) {
+        exo.setMediaSource(merged, startPos)
+      } else {
+        exo.setMediaSource(merged)
+      }
+    } else if (startPos != C.TIME_UNSET) {
+      exo.setMediaItem(videoItem, startPos)
+    } else {
+      exo.setMediaItem(videoItem)
+    }
     exo.prepare()
     exo.playWhenReady = true
   }
@@ -559,7 +597,16 @@ class BhavinNativeMediaPlayerView(
   fun setSourceUrl(url: String?) {
     if (url.isNullOrBlank() || url == currentUrl) return
     currentUrl = url
-    loadCurrentMedia()
+    scheduleLoad(rebuild = false)
+  }
+
+  fun setAudioTrackUrl(url: String?) {
+    val next = if (url.isNullOrBlank()) null else url
+    if (next == currentAudioTrackUrl) return
+    currentAudioTrackUrl = next
+    if (!currentUrl.isNullOrBlank()) {
+      scheduleLoad(rebuild = false)
+    }
   }
 
   fun setHeadersJson(json: String?) {
@@ -567,8 +614,7 @@ class BhavinNativeMediaPlayerView(
     if (next == currentHeadersJson) return
     currentHeadersJson = next
     if (!currentUrl.isNullOrBlank()) {
-      buildOrRebuildPlayer()
-      loadCurrentMedia()
+      scheduleLoad(rebuild = true)
     }
   }
 
@@ -576,8 +622,7 @@ class BhavinNativeMediaPlayerView(
     if (live == isLiveMode) return
     isLiveMode = live
     if (!currentUrl.isNullOrBlank()) {
-      buildOrRebuildPlayer()
-      loadCurrentMedia()
+      scheduleLoad(rebuild = true)
     }
   }
 
@@ -585,8 +630,7 @@ class BhavinNativeMediaPlayerView(
     if (lite == isLiteMode) return
     isLiteMode = lite
     if (!currentUrl.isNullOrBlank()) {
-      buildOrRebuildPlayer()
-      loadCurrentMedia()
+      scheduleLoad(rebuild = true)
     }
   }
 
@@ -594,8 +638,7 @@ class BhavinNativeMediaPlayerView(
     if (ultra == isUltraLiteMode) return
     isUltraLiteMode = ultra
     if (!currentUrl.isNullOrBlank()) {
-      buildOrRebuildPlayer()
-      loadCurrentMedia()
+      scheduleLoad(rebuild = true)
     }
   }
 
@@ -985,6 +1028,7 @@ class BhavinNativeMediaPlayerView(
   }
 
   private fun releasePlayerOnly() {
+    mainHandler.removeCallbacks(pendingLoadRunnable)
     mainHandler.removeCallbacks(progressTicker)
     try {
       playerView.player = null
@@ -1180,6 +1224,10 @@ class BhavinPlayerModule : Module() {
 
       Prop("url") { view: BhavinNativeMediaPlayerView, url: String? ->
         view.setSourceUrl(url)
+      }
+
+      Prop("audioTrackUrl") { view: BhavinNativeMediaPlayerView, url: String? ->
+        view.setAudioTrackUrl(url)
       }
 
       Prop("headersJson") { view: BhavinNativeMediaPlayerView, json: String? ->

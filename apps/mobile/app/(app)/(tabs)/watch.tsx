@@ -78,6 +78,7 @@ import {
   searchCinema,
 } from "@/services/bhavinMediaHub";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
+import { pause as pauseMusicPlayer } from "@/services/player";
 import useAuth from "@/stores/auth";
 import useBhavinSettings, {
   BHAVIN_LANGUAGE_OPTIONS,
@@ -144,6 +145,17 @@ export default function BhavinWatchTabScreen() {
   const isWide = width > height;
 
   const [mode, setMode] = useState<WatchMode>("livetv");
+
+  // Auto-pause background music when entering Multiview so two audio sources never overlap!
+  useEffect(() => {
+    if (mode === "multiview") {
+      try {
+        pauseMusicPlayer();
+      } catch {
+        // ignore
+      }
+    }
+  }, [mode]);
 
   const authUsername = useAuth((s) => s.username);
   const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);

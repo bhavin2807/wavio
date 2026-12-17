@@ -34,7 +34,7 @@
         <img src="../assets/icon.png" />
         <div>
           <h1>Bhavin</h1>
-          <small id="edition-badge">v6.1 Super-App</small>
+          <small id="edition-badge">v6.2 Super-App</small>
         </div>
       </div>
       <button class="nav-btn active" data-view="music">🎵 Indian Music &amp; Hi-Res</button>
@@ -96,12 +96,14 @@
       <div style="display:flex;gap:8px;align-items:center;">
         <span id="vid-toast" style="font-size:11px;color:#6ee7b7;font-weight:700;"></span>
         <button id="vid-next-src" class="btn secondary">Switch Backup</button>
+        <button id="vid-ext" class="btn secondary" title="Open stream in VLC / External Player">↗ VLC</button>
         <button id="vid-pip" class="btn secondary">PiP</button>
         <button id="vid-fs" class="btn secondary">Fullscreen</button>
         <button id="vid-close" class="btn danger">✕ Close</button>
       </div>
     </div>
     <video id="video-el" autoplay playsinline></video>
+    <audio id="yt-audio-el" style="display:none;"></audio>
     <button id="skip-intro-btn" class="skip-pill">Skip Intro ⏭</button>
     <div class="video-hud-bot">
       <div style="display:flex;gap:8px;align-items:center;">

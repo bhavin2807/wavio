@@ -23,6 +23,7 @@ export type BhavinPlayerEvent = {
 
 export type BhavinPlayerViewProps = ViewProps & {
   url?: string;
+  audioTrackUrl?: string;
   headersJson?: string;
   isLive?: boolean;
   liteMode?: boolean;

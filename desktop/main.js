@@ -1,9 +1,24 @@
 const { app, BrowserWindow, session, shell, ipcMain } = require("electron");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
+// Enable hardware HEVC/H.264/VP9 GPU decoding, zero-copy video, and background playback
+app.commandLine.appendSwitch(
+  "enable-features",
+  "PlatformHEVCDecoderSupport,VaapiVideoDecoder,HardwareMediaKeyHandling",
+);
+app.commandLine.appendSwitch("ignore-gpu-blocklist");
+app.commandLine.appendSwitch("enable-gpu-rasterization");
+app.commandLine.appendSwitch("enable-zero-copy");
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
+
 let customUserAgent =
   "IPTVSmartersPro/3.1.5.1 (Linux;Android 14) ExoPlayerLib/2.19.1";
+
+const IOS_YT_UA =
+  "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
 function loadBuildConfig() {
   try {
@@ -35,19 +50,44 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: false,
+      backgroundThrottling: false,
     },
   });
 
-  // Inject IPTV-compatible headers cleanly for live TV portals & media streams
+  // Grant microphone, audio capture & fullscreen permissions cleanly for Voice Search
+  const allowedPerms = new Set([
+    "media",
+    "audioCapture",
+    "microphone",
+    "fullscreen",
+    "pointerLock",
+    "clipboard-read",
+    "clipboard-sanitized-write",
+  ]);
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+    cb(allowedPerms.has(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    return allowedPerms.has(permission);
+  });
+
+  // Inject YouTube iOS UA for direct 4K InnerTube/googlevideo & IPTV UA for raw HTTP live portals
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ["http://*/*", "https://*/*"] },
     (details, callback) => {
       const url = details.url || "";
-      const isApi =
-        url.includes("ma.bhavin.lat") ||
-        url.includes("api.nuvio.tv") ||
-        url.includes("api.introdb.app");
-      if (!isApi && !details.requestHeaders["User-Agent"]) {
+      if (url.includes("youtube.com/youtubei") || url.includes("googlevideo.com")) {
+        details.requestHeaders["User-Agent"] = IOS_YT_UA;
+        if (url.includes("googlevideo.com")) {
+          delete details.requestHeaders["Origin"];
+          delete details.requestHeaders["Referer"];
+        }
+      } else if (
+        url.startsWith("http://") &&
+        !url.includes("bhavin.lat") &&
+        !url.includes("127.0.0.1") &&
+        !url.includes("localhost")
+      ) {
         details.requestHeaders["User-Agent"] = customUserAgent;
       }
       callback({ requestHeaders: details.requestHeaders });
@@ -71,6 +111,29 @@ ipcMain.handle("bhavin:openExternal", (_ev, url) => {
   if (typeof url === "string" && /^https?:\/\//i.test(url)) {
     shell.openExternal(url);
   }
+});
+ipcMain.handle("bhavin:openInVlc", (_ev, url) => {
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe",
+          "C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe",
+        ]
+      : process.platform === "darwin"
+        ? ["/Applications/VLC.app/Contents/MacOS/VLC"]
+        : ["/usr/bin/vlc", "/usr/bin/mpv"];
+  for (const bin of candidates) {
+    try {
+      if (fs.existsSync(bin)) {
+        const child = spawn(bin, [url], { detached: true, stdio: "ignore" });
+        child.unref();
+        return true;
+      }
+    } catch {}
+  }
+  shell.openExternal(url);
+  return false;
 });
 
 app.whenReady().then(() => {

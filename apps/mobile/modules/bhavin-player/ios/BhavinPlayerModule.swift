@@ -257,6 +257,7 @@ public class BhavinPlayerModule: Module {
         self.activeView = view
         view.setSourceUrl(url)
       }
+      Prop("audioTrackUrl") { (_ view: BhavinIosMediaPlayerView, _ url: String?) in }
       Prop("headersJson") { (view: BhavinIosMediaPlayerView, json: String?) in
         view.setHeadersJson(json)
       }

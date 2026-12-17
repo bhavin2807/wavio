@@ -47,12 +47,12 @@ jobs:
           name: Bhavin-Desktop-win-personal
           path: desktop/out-personal/*.exe
           retention-days: 30
-      - name: Publish clean Windows installer to GitHub Release v6.1.0
+      - name: Publish clean Windows installer to GitHub Release v6.2.0
         working-directory: desktop/out-friends
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v6.1.0 Bhavin-*.exe --clobber -R "${{ github.repository }}"
+        run: gh release upload v6.2.0 Bhavin-*.exe --clobber -R "${{ github.repository }}"
 
   build-mac:
     runs-on: macos-15
@@ -90,9 +90,9 @@ jobs:
           name: Bhavin-Desktop-mac-personal
           path: desktop/out-personal/*.dmg
           retention-days: 30
-      - name: Publish clean MacBook DMGs to GitHub Release v6.1.0
+      - name: Publish clean MacBook DMGs to GitHub Release v6.2.0
         working-directory: desktop/out-friends
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v6.1.0 Bhavin-*.dmg --clobber -R "${{ github.repository }}"
+        run: gh release upload v6.2.0 Bhavin-*.dmg --clobber -R "${{ github.repository }}"
