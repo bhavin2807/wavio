@@ -26,6 +26,7 @@ import {
   Linking,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -105,6 +106,11 @@ function formatMs(ms: number): string {
   const ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
+
+// Nuvio-style violet accent on iPhone/iPad; Android keeps emerald.
+const PLAYER_ACCENT = Platform.OS === "ios" ? "#8b7bff" : "#10b981";
+const PLAYER_ACCENT_SOFT = Platform.OS === "ios" ? "#262052" : "#12352c";
+const PLAYER_ACCENT_TEXT = Platform.OS === "ios" ? "#c4b5fd" : "#6ee7b7";
 
 export default function BhavinNativePlayerModal({
   visible,
@@ -837,7 +843,7 @@ export default function BhavinNativePlayerModal({
                 justifyContent: "center",
               }}
             >
-              <ActivityIndicator size="large" color="#10b981" />
+              <ActivityIndicator size="large" color={PLAYER_ACCENT} />
             </View>
           )}
 
@@ -854,13 +860,13 @@ export default function BhavinNativePlayerModal({
                 paddingHorizontal: 12,
                 paddingVertical: 8,
                 borderWidth: 1,
-                borderColor: "#10b981",
+                borderColor: PLAYER_ACCENT,
                 gap: 2,
               }}
             >
               <Text
                 style={{
-                  color: "#10b981",
+                  color: PLAYER_ACCENT,
                   fontSize: 9.5,
                   fontWeight: "900",
                 }}
@@ -885,7 +891,10 @@ export default function BhavinNativePlayerModal({
                 position: "absolute",
                 top: 66,
                 alignSelf: "center",
-                backgroundColor: "rgba(16, 185, 129, 0.92)",
+                backgroundColor:
+                  Platform.OS === "ios"
+                    ? "rgba(139, 123, 255, 0.94)"
+                    : "rgba(16, 185, 129, 0.92)",
                 paddingHorizontal: 14,
                 paddingVertical: 7,
                 borderRadius: 999,
@@ -918,21 +927,21 @@ export default function BhavinNativePlayerModal({
                   width: 68,
                   height: 68,
                   borderRadius: 34,
-                  backgroundColor: "#12352c",
+                  backgroundColor: PLAYER_ACCENT_SOFT,
                   borderWidth: 2,
-                  borderColor: "#10b981",
+                  borderColor: PLAYER_ACCENT,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <BookHeadphones size={30} color="#10b981" />
+                <BookHeadphones size={30} color={PLAYER_ACCENT} />
               </View>
               <Text style={{ color: "#fff", fontSize: 18, fontWeight: "900" }}>
                 {title}
               </Text>
               <Text
                 style={{
-                  color: "#6ee7b7",
+                  color: PLAYER_ACCENT_TEXT,
                   fontSize: 12,
                   fontWeight: "700",
                   textAlign: "center",
@@ -948,7 +957,7 @@ export default function BhavinNativePlayerModal({
                   paddingHorizontal: 18,
                   paddingVertical: 10,
                   borderRadius: 999,
-                  backgroundColor: "#10b981",
+                  backgroundColor: PLAYER_ACCENT,
                 }}
               >
                 <Text
@@ -972,13 +981,13 @@ export default function BhavinNativePlayerModal({
                 borderRadius: 16,
                 padding: 14,
                 borderWidth: 1.5,
-                borderColor: "#10b981",
+                borderColor: PLAYER_ACCENT,
                 gap: 8,
               }}
             >
               <Text
                 style={{
-                  color: "#10b981",
+                  color: PLAYER_ACCENT,
                   fontSize: 10,
                   fontWeight: "900",
                   letterSpacing: 0.7,
@@ -1008,7 +1017,7 @@ export default function BhavinNativePlayerModal({
                     gap: 5,
                     paddingVertical: 8,
                     borderRadius: 10,
-                    backgroundColor: "#10b981",
+                    backgroundColor: PLAYER_ACCENT,
                   }}
                 >
                   <Play size={13} color="#000" fill="#000" />
@@ -1058,7 +1067,10 @@ export default function BhavinNativePlayerModal({
                 paddingHorizontal: 16,
                 paddingVertical: 10,
                 borderRadius: 999,
-                backgroundColor: "rgba(16, 185, 129, 0.95)",
+                backgroundColor:
+                  Platform.OS === "ios"
+                    ? "rgba(139, 123, 255, 0.96)"
+                    : "rgba(16, 185, 129, 0.95)",
                 borderWidth: 1,
                 borderColor: "#ecfdf5",
               }}
@@ -1144,7 +1156,7 @@ export default function BhavinNativePlayerModal({
                   {videoInfo ? (
                     <View
                       style={{
-                        backgroundColor: "#12352c",
+                        backgroundColor: PLAYER_ACCENT_SOFT,
                         paddingHorizontal: 7,
                         paddingVertical: 2,
                         borderRadius: 5,
@@ -1152,7 +1164,7 @@ export default function BhavinNativePlayerModal({
                     >
                       <Text
                         style={{
-                          color: "#10b981",
+                          color: PLAYER_ACCENT,
                           fontSize: 10,
                           fontWeight: "800",
                         }}
@@ -1170,7 +1182,17 @@ export default function BhavinNativePlayerModal({
                 </Text>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 8 }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flexShrink: 1 }}
+                contentContainerStyle={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingRight: 2,
+                }}
+              >
                 <Pressable
                   onPress={cycleAspect}
                   style={{
@@ -1181,7 +1203,7 @@ export default function BhavinNativePlayerModal({
                     paddingVertical: 7,
                     borderRadius: 999,
                     backgroundColor:
-                      aspectMode !== "fit" ? "#10b981" : "#374151",
+                      aspectMode !== "fit" ? PLAYER_ACCENT : "#374151",
                   }}
                 >
                   <Maximize2
@@ -1216,7 +1238,7 @@ export default function BhavinNativePlayerModal({
                     borderRadius: 999,
                     backgroundColor:
                       drawer === "sources"
-                        ? "#10b981"
+                        ? PLAYER_ACCENT
                         : "rgba(255,255,255,0.18)",
                   }}
                 >
@@ -1249,7 +1271,9 @@ export default function BhavinNativePlayerModal({
                     paddingVertical: 7,
                     borderRadius: 999,
                     backgroundColor:
-                      drawer === "audio" ? "#10b981" : "rgba(255,255,255,0.18)",
+                      drawer === "audio"
+                        ? PLAYER_ACCENT
+                        : "rgba(255,255,255,0.18)",
                   }}
                 >
                   <AudioLines
@@ -1280,7 +1304,7 @@ export default function BhavinNativePlayerModal({
                     borderRadius: 999,
                     backgroundColor:
                       drawer === "subtitles"
-                        ? "#10b981"
+                        ? PLAYER_ACCENT
                         : "rgba(255,255,255,0.18)",
                   }}
                 >
@@ -1311,7 +1335,7 @@ export default function BhavinNativePlayerModal({
                       paddingVertical: 7,
                       borderRadius: 999,
                       backgroundColor: audioOnly
-                        ? "#10b981"
+                        ? PLAYER_ACCENT
                         : "rgba(255,255,255,0.18)",
                     }}
                   >
@@ -1376,16 +1400,19 @@ export default function BhavinNativePlayerModal({
                         paddingHorizontal: 9,
                         paddingVertical: 7,
                         borderRadius: 999,
-                        backgroundColor: "rgba(16,185,129,0.28)",
+                        backgroundColor:
+                          Platform.OS === "ios"
+                            ? "rgba(139,123,255,0.30)"
+                            : "rgba(16,185,129,0.28)",
                         borderWidth: 1,
-                        borderColor: "#10b981",
+                        borderColor: PLAYER_ACCENT,
                       }}
                     >
-                      <RotateCcw size={12} color="#6ee7b7" />
+                      <RotateCcw size={12} color={PLAYER_ACCENT_TEXT} />
                       <Text
                         numberOfLines={1}
                         style={{
-                          color: "#6ee7b7",
+                          color: PLAYER_ACCENT_TEXT,
                           fontSize: 10,
                           fontWeight: "900",
                           maxWidth: 80,
@@ -1434,7 +1461,9 @@ export default function BhavinNativePlayerModal({
                     paddingVertical: 7,
                     borderRadius: 999,
                     backgroundColor:
-                      sleepMinLeft > 0 ? "#10b981" : "rgba(255,255,255,0.18)",
+                      sleepMinLeft > 0
+                        ? PLAYER_ACCENT
+                        : "rgba(255,255,255,0.18)",
                   }}
                 >
                   <Timer size={13} color={sleepMinLeft > 0 ? "#000" : "#fff"} />
@@ -1492,7 +1521,7 @@ export default function BhavinNativePlayerModal({
                 >
                   <X size={17} color="#fff" />
                 </Pressable>
-              </View>
+              </ScrollView>
             </View>
           ) : (
             <View />
@@ -1521,7 +1550,7 @@ export default function BhavinNativePlayerModal({
                   >
                     <Text
                       style={{
-                        color: scrubMs !== null ? "#10b981" : "#fff",
+                        color: scrubMs !== null ? PLAYER_ACCENT : "#fff",
                         fontSize: 12,
                         fontWeight: "900",
                       }}
@@ -1563,7 +1592,7 @@ export default function BhavinNativePlayerModal({
                         style={{
                           width: `${(progressRatio * 100).toFixed(2)}%`,
                           height: "100%",
-                          backgroundColor: "#10b981",
+                          backgroundColor: PLAYER_ACCENT,
                         }}
                       />
                     </View>
@@ -1576,7 +1605,7 @@ export default function BhavinNativePlayerModal({
                         width: scrubMs !== null ? 22 : 16,
                         height: scrubMs !== null ? 22 : 16,
                         borderRadius: 11,
-                        backgroundColor: "#10b981",
+                        backgroundColor: PLAYER_ACCENT,
                         borderWidth: 2.5,
                         borderColor: "#fff",
                       }}
@@ -1602,7 +1631,7 @@ export default function BhavinNativePlayerModal({
                         borderRadius: 999,
                         backgroundColor:
                           rc.name === title
-                            ? "#10b981"
+                            ? PLAYER_ACCENT
                             : "rgba(255,255,255,0.14)",
                       }}
                     >
@@ -1675,7 +1704,7 @@ export default function BhavinNativePlayerModal({
                       paddingHorizontal: 16,
                       paddingVertical: 9,
                       borderRadius: 999,
-                      backgroundColor: "#10b981",
+                      backgroundColor: PLAYER_ACCENT,
                     }}
                   >
                     {isPlaying ? (
@@ -1876,7 +1905,7 @@ export default function BhavinNativePlayerModal({
                     <View style={{ gap: 6, marginBottom: 6 }}>
                       <Text
                         style={{
-                          color: "#10b981",
+                          color: PLAYER_ACCENT,
                           fontSize: 11,
                           fontWeight: "800",
                         }}
@@ -1917,10 +1946,12 @@ export default function BhavinNativePlayerModal({
                             padding: 10,
                             borderRadius: 10,
                             backgroundColor: vt.selected
-                              ? "#12352c"
+                              ? PLAYER_ACCENT_SOFT
                               : "#1b2130",
                             borderWidth: 1,
-                            borderColor: vt.selected ? "#10b981" : "#262d3d",
+                            borderColor: vt.selected
+                              ? PLAYER_ACCENT
+                              : "#262d3d",
                           }}
                         >
                           <Text
@@ -1946,16 +1977,18 @@ export default function BhavinNativePlayerModal({
                         style={{
                           padding: 10,
                           borderRadius: 10,
-                          backgroundColor: active ? "#12352c" : "#1b2130",
+                          backgroundColor: active
+                            ? PLAYER_ACCENT_SOFT
+                            : "#1b2130",
                           borderWidth: 1,
-                          borderColor: active ? "#10b981" : "#262d3d",
+                          borderColor: active ? PLAYER_ACCENT : "#262d3d",
                           gap: 2,
                         }}
                       >
                         <Text
                           numberOfLines={1}
                           style={{
-                            color: active ? "#10b981" : "#fff",
+                            color: active ? PLAYER_ACCENT : "#fff",
                             fontSize: 12,
                             fontWeight: "800",
                           }}
@@ -1995,14 +2028,16 @@ export default function BhavinNativePlayerModal({
                         style={{
                           padding: 11,
                           borderRadius: 10,
-                          backgroundColor: at.selected ? "#12352c" : "#1b2130",
+                          backgroundColor: at.selected
+                            ? PLAYER_ACCENT_SOFT
+                            : "#1b2130",
                           borderWidth: 1,
-                          borderColor: at.selected ? "#10b981" : "#262d3d",
+                          borderColor: at.selected ? PLAYER_ACCENT : "#262d3d",
                         }}
                       >
                         <Text
                           style={{
-                            color: at.selected ? "#10b981" : "#fff",
+                            color: at.selected ? PLAYER_ACCENT : "#fff",
                             fontSize: 13,
                             fontWeight: "700",
                           }}
@@ -2030,7 +2065,7 @@ export default function BhavinNativePlayerModal({
                   >
                     <Text
                       style={{
-                        color: "#10b981",
+                        color: PLAYER_ACCENT,
                         fontSize: 10,
                         fontWeight: "800",
                       }}
@@ -2049,7 +2084,7 @@ export default function BhavinNativePlayerModal({
                               borderRadius: 7,
                               alignItems: "center",
                               backgroundColor:
-                                subtitleSize === sz ? "#10b981" : "#1f2735",
+                                subtitleSize === sz ? PLAYER_ACCENT : "#1f2735",
                             }}
                           >
                             <Text
@@ -2076,7 +2111,7 @@ export default function BhavinNativePlayerModal({
                             borderRadius: 7,
                             alignItems: "center",
                             backgroundColor:
-                              subtitleColor === col ? "#10b981" : "#1f2735",
+                              subtitleColor === col ? PLAYER_ACCENT : "#1f2735",
                           }}
                         >
                           <Text
@@ -2100,7 +2135,9 @@ export default function BhavinNativePlayerModal({
                             borderRadius: 7,
                             alignItems: "center",
                             backgroundColor:
-                              subtitleBgOpacity === op ? "#10b981" : "#1f2735",
+                              subtitleBgOpacity === op
+                                ? PLAYER_ACCENT
+                                : "#1f2735",
                           }}
                         >
                           <Text
@@ -2147,14 +2184,16 @@ export default function BhavinNativePlayerModal({
                       style={{
                         padding: 10,
                         borderRadius: 10,
-                        backgroundColor: st.selected ? "#12352c" : "#1b2130",
+                        backgroundColor: st.selected
+                          ? PLAYER_ACCENT_SOFT
+                          : "#1b2130",
                         borderWidth: 1,
-                        borderColor: st.selected ? "#10b981" : "#262d3d",
+                        borderColor: st.selected ? PLAYER_ACCENT : "#262d3d",
                       }}
                     >
                       <Text
                         style={{
-                          color: st.selected ? "#10b981" : "#fff",
+                          color: st.selected ? PLAYER_ACCENT : "#fff",
                           fontSize: 12,
                           fontWeight: "700",
                         }}
@@ -2174,16 +2213,20 @@ export default function BhavinNativePlayerModal({
                         padding: 10,
                         borderRadius: 10,
                         backgroundColor:
-                          activeExtSubUrl === es.url ? "#12352c" : "#1b2130",
+                          activeExtSubUrl === es.url
+                            ? PLAYER_ACCENT_SOFT
+                            : "#1b2130",
                         borderWidth: 1,
                         borderColor:
-                          activeExtSubUrl === es.url ? "#10b981" : "#262d3d",
+                          activeExtSubUrl === es.url
+                            ? PLAYER_ACCENT
+                            : "#262d3d",
                       }}
                     >
                       <Text
                         style={{
                           color:
-                            activeExtSubUrl === es.url ? "#10b981" : "#fff",
+                            activeExtSubUrl === es.url ? PLAYER_ACCENT : "#fff",
                           fontSize: 12,
                           fontWeight: "700",
                         }}
@@ -2207,14 +2250,15 @@ export default function BhavinNativePlayerModal({
                     style={{
                       padding: 10,
                       borderRadius: 10,
-                      backgroundColor: speed === sp ? "#12352c" : "#1b2130",
+                      backgroundColor:
+                        speed === sp ? PLAYER_ACCENT_SOFT : "#1b2130",
                       borderWidth: 1,
-                      borderColor: speed === sp ? "#10b981" : "#262d3d",
+                      borderColor: speed === sp ? PLAYER_ACCENT : "#262d3d",
                     }}
                   >
                     <Text
                       style={{
-                        color: speed === sp ? "#10b981" : "#fff",
+                        color: speed === sp ? PLAYER_ACCENT : "#fff",
                         fontSize: 13,
                         fontWeight: "800",
                       }}
@@ -2240,7 +2284,7 @@ export default function BhavinNativePlayerModal({
                       backgroundColor:
                         (mins === 0 && !sleepEndAt) ||
                         (mins > 0 && sleepMinLeft === mins)
-                          ? "#12352c"
+                          ? PLAYER_ACCENT_SOFT
                           : "#1b2130",
                       borderWidth: 1,
                       borderColor: "#262d3d",
