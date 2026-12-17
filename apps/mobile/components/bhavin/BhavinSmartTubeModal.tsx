@@ -229,8 +229,7 @@ export default function BhavinSmartTubeModal({
   useEffect(() => {
     if (!visible || !activeVideoId) return;
     let cancelled = false;
-    const maxH =
-      QUALITY_OPTIONS.find((q) => q.id === quality)?.maxH ?? 2160;
+    const maxH = QUALITY_OPTIONS.find((q) => q.id === quality)?.maxH ?? 2160;
     setResolvingDirect(true);
     setDirectStream(null);
     setEngine("direct");
@@ -335,7 +334,13 @@ export default function BhavinSmartTubeModal({
           // Native A-B Loop!
           const la = loopARef.current;
           const lb = loopBRef.current;
-          if (la !== null && lb !== null && lb > la && cur >= lb && msg.isPlaying) {
+          if (
+            la !== null &&
+            lb !== null &&
+            lb > la &&
+            cur >= lb &&
+            msg.isPlaying
+          ) {
             sendNativeCmd(`seek:${Math.round(la * 1000)}`);
           }
         } else if (msg.type === "state") {
@@ -771,7 +776,11 @@ export default function BhavinSmartTubeModal({
                   }}
                 >
                   <Text
-                    style={{ color: "#e5e7eb", fontSize: 11, fontWeight: "800" }}
+                    style={{
+                      color: "#e5e7eb",
+                      fontSize: 11,
+                      fontWeight: "800",
+                    }}
                   >
                     {fmtSec(curSec)} / {fmtSec(durSec)}
                   </Text>
@@ -850,8 +859,7 @@ export default function BhavinSmartTubeModal({
                         paddingHorizontal: 8,
                         paddingVertical: 4,
                         borderRadius: 7,
-                        backgroundColor:
-                          loopA !== null ? "#7c3aed" : "#1f2937",
+                        backgroundColor: loopA !== null ? "#7c3aed" : "#1f2937",
                       }}
                     >
                       <Repeat size={11} color="#fff" />

@@ -27,10 +27,10 @@ import {
   fetchBhavinJam,
   fetchBhavinSongDna,
 } from "@/services/bhavinV5Hub";
-import { childToTrack } from "@/utils/childToTrack";
 import { playTracks } from "@/services/player";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueTrack } from "@/stores/queue";
+import { childToTrack } from "@/utils/childToTrack";
 
 interface BhavinSongDnaModalProps {
   visible: boolean;
@@ -250,7 +250,10 @@ export default function BhavinSongDnaModal({
               >
                 {track?.title || "Now Playing"}
               </Text>
-              <Text numberOfLines={1} style={{ color: "#9ca3af", fontSize: 12 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: "#9ca3af", fontSize: 12 }}
+              >
                 {track?.artist || "Select a track to explore SongDNA"}
               </Text>
             </View>
@@ -284,7 +287,9 @@ export default function BhavinSongDnaModal({
                 { id: "liner", label: "Liner Notes & X-Ray", Icon: Info },
                 {
                   id: "jam",
-                  label: activeJamCode ? `Jam (${activeJamCode})` : "Host a Jam",
+                  label: activeJamCode
+                    ? `Jam (${activeJamCode})`
+                    : "Host a Jam",
                   Icon: RadioIcon,
                 },
               ] as const
@@ -332,7 +337,9 @@ export default function BhavinSongDnaModal({
                 borderColor: "#10b981",
               }}
             >
-              <Text style={{ color: "#6ee7b7", fontSize: 11.5, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#6ee7b7", fontSize: 11.5, fontWeight: "700" }}
+              >
                 {statusMsg}
               </Text>
             </View>
@@ -385,7 +392,9 @@ export default function BhavinSongDnaModal({
                         paddingHorizontal: 12,
                         paddingVertical: 11,
                         borderRadius: 12,
-                        backgroundColor: isTrackExcluded ? "#3b171b" : "#1a202e",
+                        backgroundColor: isTrackExcluded
+                          ? "#3b171b"
+                          : "#1a202e",
                         borderWidth: 1,
                         borderColor: isTrackExcluded ? "#ef4444" : "#2b3347",
                       }}
@@ -429,7 +438,13 @@ export default function BhavinSongDnaModal({
                       borderColor: "#232a3b",
                     }}
                   >
-                    <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+                    <Text
+                      style={{
+                        color: "#d1d5db",
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
                       Spotify Taste Profile · {track.artist}
                     </Text>
                     <Text
@@ -439,13 +454,21 @@ export default function BhavinSongDnaModal({
                         fontWeight: "800",
                       }}
                     >
-                      {isArtistExcluded ? "Excluded (Tap to undo)" : "Included ✓"}
+                      {isArtistExcluded
+                        ? "Excluded (Tap to undo)"
+                        : "Included ✓"}
                     </Text>
                   </Pressable>
                 )}
 
                 {loading ? (
-                  <View style={{ paddingVertical: 24, alignItems: "center", gap: 8 }}>
+                  <View
+                    style={{
+                      paddingVertical: 24,
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
                     <ActivityIndicator size="large" color="#10b981" />
                     <Text style={{ color: "#9ca3af", fontSize: 12 }}>
                       Loading SongDNA credits & studio metadata...
@@ -455,7 +478,10 @@ export default function BhavinSongDnaModal({
                   <View style={{ gap: 10 }}>
                     {[
                       { label: "Performers", list: dna.performers },
-                      { label: "Songwriters & Composers", list: dna.songwriters },
+                      {
+                        label: "Songwriters & Composers",
+                        list: dna.songwriters,
+                      },
                       { label: "Producers & Studio", list: dna.producers },
                     ].map((sec) =>
                       sec.list.length > 0 ? (
@@ -481,7 +507,11 @@ export default function BhavinSongDnaModal({
                             {sec.label}
                           </Text>
                           <View
-                            style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+                            style={{
+                              flexDirection: "row",
+                              flexWrap: "wrap",
+                              gap: 6,
+                            }}
                           >
                             {sec.list.map((name) => (
                               <View
@@ -636,9 +666,17 @@ export default function BhavinSongDnaModal({
                   {(dna?.xrayFacts ?? []).map((fact) => (
                     <View
                       key={fact}
-                      style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}
+                      style={{
+                        flexDirection: "row",
+                        gap: 8,
+                        alignItems: "flex-start",
+                      }}
                     >
-                      <Check size={13} color="#38bdf8" style={{ marginTop: 2 }} />
+                      <Check
+                        size={13}
+                        color="#38bdf8"
+                        style={{ marginTop: 2 }}
+                      />
                       <Text
                         style={{
                           color: "#e5e7eb",
@@ -674,7 +712,11 @@ export default function BhavinSongDnaModal({
                       ABOUT {String(track?.artist || "ARTIST").toUpperCase()}
                     </Text>
                     <Text
-                      style={{ color: "#d1d5db", fontSize: 12.5, lineHeight: 19 }}
+                      style={{
+                        color: "#d1d5db",
+                        fontSize: 12.5,
+                        lineHeight: 19,
+                      }}
                     >
                       {dna.artistBio}
                     </Text>
@@ -712,7 +754,8 @@ export default function BhavinSongDnaModal({
                             fontWeight: "900",
                           }}
                         >
-                          LIVE JAM ACTIVE · {activeJamIsHost ? "HOSTING" : "LISTENING"}
+                          LIVE JAM ACTIVE ·{" "}
+                          {activeJamIsHost ? "HOSTING" : "LISTENING"}
                         </Text>
                         <Text
                           style={{
@@ -753,12 +796,19 @@ export default function BhavinSongDnaModal({
                     </View>
 
                     <Text style={{ color: "#d1d5db", fontSize: 12 }}>
-                      Share code {activeJamCode} with friends using Bhavin-Friends,
-                      Desktop, or iPhone/iPad — playback syncs live!
+                      Share code {activeJamCode} with friends using
+                      Bhavin-Friends, Desktop, or iPhone/iPad — playback syncs
+                      live!
                     </Text>
 
                     {jamRoom?.listeners?.length ? (
-                      <Text style={{ color: "#6ee7b7", fontSize: 11.5, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: "#6ee7b7",
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                        }}
+                      >
                         Listeners ({jamRoom.listeners.length}):{" "}
                         {jamRoom.listeners.join(", ")}
                       </Text>
@@ -874,7 +924,11 @@ export default function BhavinSongDnaModal({
                       }}
                     >
                       <Text
-                        style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}
+                        style={{
+                          color: "#fff",
+                          fontSize: 13,
+                          fontWeight: "800",
+                        }}
                       >
                         Join a Friend's Jam
                       </Text>

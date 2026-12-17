@@ -39,9 +39,9 @@ import {
   PATH_MOOD_PCT_STEP,
   type PathEndpoint,
 } from "@/services/audioMuse/path";
-import useAudioMuse, { selectLyricsPathAvailable } from "@/stores/audioMuse";
 import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
 import type { Child } from "@/services/openSubsonic/types";
+import useAudioMuse, { selectLyricsPathAvailable } from "@/stores/audioMuse";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
 import { goBackOrHome } from "@/utils/navigation";

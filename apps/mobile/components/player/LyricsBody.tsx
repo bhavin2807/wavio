@@ -151,7 +151,9 @@ export default function LyricsBody({
                   onPress={
                     effectiveStart != null
                       ? () =>
-                          seekTo(Math.max(0, (effectiveStart - offsetMs) / 1000))
+                          seekTo(
+                            Math.max(0, (effectiveStart - offsetMs) / 1000),
+                          )
                       : undefined
                   }
                 />

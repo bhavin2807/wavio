@@ -48,6 +48,12 @@ jest.mock("@/stores/app", () => ({
   useAppBase: { getState: () => appState },
 }));
 
+jest.mock("@/stores/bhavinSettings", () => ({
+  useBhavinSettingsBase: {
+    getState: () => ({ audioOutputMode: "hires_flac" }),
+  },
+}));
+
 import { streamUrl } from "@/services/backend/streaming";
 
 function resetState() {

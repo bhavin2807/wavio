@@ -46,9 +46,9 @@ import {
   fetchIptvChannels,
   searchCinema,
 } from "@/services/bhavinMediaHub";
+import type { AlbumID3, ArtistID3, Child } from "@/services/openSubsonic/types";
 import { search as searchPodcastsApi } from "@/services/taddyPodcasts/podcasts";
 import type { PodcastSeries } from "@/services/taddyPodcasts/types";
-import type { AlbumID3, ArtistID3, Child } from "@/services/openSubsonic/types";
 import useAudioMuse from "@/stores/audioMuse";
 import useRecentSearches from "@/stores/recentSearches";
 import { loadingData } from "@/utils/loadingData";
@@ -135,10 +135,7 @@ export default function SearchResultsScreen() {
       void searchCinema(q)
         .then((res) => {
           if (!cancelled) {
-            setCinemaResults([
-              ...(res?.movies ?? []),
-              ...(res?.series ?? []),
-            ]);
+            setCinemaResults([...(res?.movies ?? []), ...(res?.series ?? [])]);
           }
         })
         .finally(() => {

@@ -185,8 +185,8 @@ export const usePodcastsBase = create<PodcastsStore>()(
       },
       clearTaddyPodcastsConfig: () => {
         set({
-          taddyPodcastsApiKey: DEFAULT_TADDY_API_KEY,
-          taddyPodcastsUserId: DEFAULT_TADDY_USER_ID,
+          taddyPodcastsApiKey: "",
+          taddyPodcastsUserId: "",
           taddyPodcastsLanguage: DEFAULT_TADDY_LANGUAGE,
           taddyPodcastsCountry: DEFAULT_TADDY_COUNTRY,
         });

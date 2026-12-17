@@ -105,7 +105,15 @@ export function useLyricsLineIndex(
     };
     update();
     return subscribePlaybackProgress(update);
-  }, [lines, offsetMs, synced, clockOn, scrollLeadMs, virtualStarts, plainDuration]);
+  }, [
+    lines,
+    offsetMs,
+    synced,
+    clockOn,
+    scrollLeadMs,
+    virtualStarts,
+    plainDuration,
+  ]);
 
   useAnimatedReaction(
     () =>

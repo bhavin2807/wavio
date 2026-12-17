@@ -113,7 +113,9 @@ export function BhavinCategoryBuilderModal({
               justifyContent: "space-between",
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
+            >
               <FolderPlus size={18} color="#10b981" />
               <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
                 Create Category & Add Channels
@@ -154,7 +156,11 @@ export function BhavinCategoryBuilderModal({
                     }}
                   >
                     <Text
-                      style={{ color: "#e5e7eb", fontSize: 11, fontWeight: "800" }}
+                      style={{
+                        color: "#e5e7eb",
+                        fontSize: 11,
+                        fontWeight: "800",
+                      }}
                     >
                       📁 {fname} ({fids.length})
                     </Text>
@@ -285,7 +291,8 @@ export function BhavinCategoryBuilderModal({
                 fontWeight: "900",
               }}
             >
-              Save Category "{folderName.trim() || "..."}" ({selectedIds.length})
+              Save Category "{folderName.trim() || "..."}" ({selectedIds.length}
+              )
             </Text>
           </Pressable>
         </View>
@@ -371,7 +378,9 @@ export function BhavinMultiHideModal({
               justifyContent: "space-between",
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
+            >
               <EyeOff size={18} color="#f59e0b" />
               <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
                 Multi-Hide Categories & Channels
@@ -562,7 +571,9 @@ export function BhavinMultiHideModal({
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: "#f87171", fontSize: 12.5, fontWeight: "800" }}>
+              <Text
+                style={{ color: "#f87171", fontSize: 12.5, fontWeight: "800" }}
+              >
                 Unhide All
               </Text>
             </Pressable>
@@ -612,8 +623,8 @@ export function BhavinSaveMultiviewModal({
   const [name, setName] = useState("");
   const activeNames = currentSlots
     .slice(0, currentLayout === "9" ? 9 : 6)
-    .filter(Boolean)
-    .map((c) => c!.name);
+    .filter((c): c is BhavinIptvChannel => Boolean(c))
+    .map((c) => c.name);
 
   return (
     <Modal
@@ -648,7 +659,9 @@ export function BhavinSaveMultiviewModal({
               justifyContent: "space-between",
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
+            >
               <Save size={18} color="#10b981" />
               <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
                 Saved Multiview Setups ({presets.length}/20)
@@ -670,7 +683,8 @@ export function BhavinSaveMultiviewModal({
             }}
           >
             <Text style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "800" }}>
-              CURRENT ({currentLayout} LAYOUT): {activeNames.slice(0, 4).join(" · ")}
+              CURRENT ({currentLayout} LAYOUT):{" "}
+              {activeNames.slice(0, 4).join(" · ")}
               {activeNames.length > 4 ? ` +${activeNames.length - 4}` : ""}
             </Text>
             <View style={{ flexDirection: "row", gap: 8 }}>
@@ -704,7 +718,9 @@ export function BhavinSaveMultiviewModal({
                   backgroundColor: "#10b981",
                 }}
               >
-                <Text style={{ color: "#000", fontSize: 12, fontWeight: "900" }}>
+                <Text
+                  style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                >
                   Save
                 </Text>
               </Pressable>
@@ -748,13 +764,23 @@ export function BhavinSaveMultiviewModal({
                     style={{ flex: 1, gap: 2 }}
                   >
                     <Text
-                      style={{ color: "#fff", fontSize: 13.5, fontWeight: "800" }}
+                      style={{
+                        color: "#fff",
+                        fontSize: 13.5,
+                        fontWeight: "800",
+                      }}
                     >
                       {p.name}
                     </Text>
-                    <Text style={{ color: "#10b981", fontSize: 10.5, fontWeight: "700" }}>
-                      {p.layout} Layout ·{" "}
-                      {p.channelIds.filter(Boolean).length} channels · Tap to Load
+                    <Text
+                      style={{
+                        color: "#10b981",
+                        fontSize: 10.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {p.layout} Layout · {p.channelIds.filter(Boolean).length}{" "}
+                      channels · Tap to Load
                     </Text>
                   </Pressable>
                   <Pressable
@@ -847,7 +873,9 @@ export function BhavinActorFilmographyModal({
               justifyContent: "space-between",
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
               <User size={18} color="#10b981" />
               <Text style={{ color: "#fff", fontSize: 17, fontWeight: "900" }}>
                 {person?.name || actorNameFallback}
@@ -912,7 +940,11 @@ export function BhavinActorFilmographyModal({
                 )}
                 <View style={{ flex: 1, gap: 4 }}>
                   <Text
-                    style={{ color: "#10b981", fontSize: 11.5, fontWeight: "800" }}
+                    style={{
+                      color: "#10b981",
+                      fontSize: 11.5,
+                      fontWeight: "800",
+                    }}
                   >
                     {person.knownFor}
                     {person.birthday ? ` · Born ${person.birthday}` : ""}
@@ -1026,7 +1058,11 @@ export function BhavinActorFilmographyModal({
                     </View>
                     <Text
                       numberOfLines={1}
-                      style={{ color: "#fff", fontSize: 11.5, fontWeight: "800" }}
+                      style={{
+                        color: "#fff",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
                     >
                       {c.name}
                     </Text>

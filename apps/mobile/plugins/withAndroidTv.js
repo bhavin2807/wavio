@@ -106,7 +106,10 @@ const withAndroidTv = (config) => {
       if (fs.existsSync(customBanner)) {
         fs.copyFileSync(customBanner, path.join(dir, "tv_banner.png"));
       } else {
-        fs.writeFileSync(path.join(dir, "tv_banner.png"), generateTvBannerPng());
+        fs.writeFileSync(
+          path.join(dir, "tv_banner.png"),
+          generateTvBannerPng(),
+        );
       }
       return cfg;
     },
@@ -194,7 +197,8 @@ const withAndroidTv = (config) => {
         const filters = mainActivity["intent-filter"] ?? [];
         const launcherFilter = filters.find((f) =>
           (f.category ?? []).some(
-            (c) => c?.$?.["android:name"] === "android.intent.category.LAUNCHER",
+            (c) =>
+              c?.$?.["android:name"] === "android.intent.category.LAUNCHER",
           ),
         );
         if (launcherFilter) {
@@ -206,7 +210,9 @@ const withAndroidTv = (config) => {
           );
           if (!hasLeanback) {
             launcherFilter.category.push({
-              $: { "android:name": "android.intent.category.LEANBACK_LAUNCHER" },
+              $: {
+                "android:name": "android.intent.category.LEANBACK_LAUNCHER",
+              },
             });
           }
         }

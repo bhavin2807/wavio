@@ -197,7 +197,10 @@ export async function nuvioCloudSyncNow(): Promise<NuvioSyncResult> {
         mergedProgress[id] = {
           id,
           type: row.content_type === "series" ? "series" : "movie",
-          name: existing?.name && !/^tt\d+$/.test(existing.name) ? existing.name : id,
+          name:
+            existing?.name && !/^tt\d+$/.test(existing.name)
+              ? existing.name
+              : id,
           poster: existing?.poster ?? "",
           streamId: row.video_id || id,
           season: row.season ?? existing?.season,
@@ -221,12 +224,13 @@ export async function nuvioCloudSyncNow(): Promise<NuvioSyncResult> {
       needsHydrate.map((x) => ({ id: x.id, type: x.type })),
     );
     for (const [hid, meta] of Object.entries(hydrated)) {
-      if (mergedProgress[hid]) {
+      const existing = mergedProgress[hid];
+      if (existing) {
         mergedProgress[hid] = {
-          ...mergedProgress[hid]!,
-          name: meta.name || mergedProgress[hid]!.name,
-          poster: meta.poster || mergedProgress[hid]!.poster,
-          type: meta.type === "series" ? "series" : mergedProgress[hid]!.type,
+          ...existing,
+          name: meta.name || existing.name,
+          poster: meta.poster || existing.poster,
+          type: meta.type === "series" ? "series" : existing.type,
         };
       }
     }
@@ -291,8 +295,8 @@ export async function nuvioCloudSyncNow(): Promise<NuvioSyncResult> {
 
   // 4. Pull & Push Bhavin Cross-Platform Settings Blob (IPTV folders, Multiview, DSP, Hidden)
   const remoteBlob = await callNuvioRpc<
-    { settings_json?: Record<string, unknown>; updated_at?: string }[] |
-    { settings_json?: Record<string, unknown>; updated_at?: string }
+    | { settings_json?: Record<string, unknown>; updated_at?: string }[]
+    | { settings_json?: Record<string, unknown>; updated_at?: string }
   >(
     "sync_pull_profile_settings_blob",
     { p_profile_id: profileId, p_platform: "bhavin" },

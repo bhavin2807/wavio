@@ -158,14 +158,22 @@ export default function BhavinSignalPathModal({
               justifyContent: "space-between",
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
               <AudioLines size={20} color={pathColor} />
               <View>
-                <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}
+                >
                   Roon Signal Path
                 </Text>
                 <Text
-                  style={{ color: pathColor, fontSize: 10.5, fontWeight: "900" }}
+                  style={{
+                    color: pathColor,
+                    fontSize: 10.5,
+                    fontWeight: "900",
+                  }}
                 >
                   {pathBadge}
                 </Text>
@@ -268,7 +276,9 @@ export default function BhavinSignalPathModal({
                   >
                     {st.detail}
                   </Text>
-                  <Text style={{ color: st.dot, fontSize: 11, fontWeight: "600" }}>
+                  <Text
+                    style={{ color: st.dot, fontSize: 11, fontWeight: "600" }}
+                  >
                     {st.sub}
                   </Text>
                 </View>

@@ -210,9 +210,9 @@ function editDistanceAtMost(a: string, b: string, maxDist: number): boolean {
     for (let j = 1; j <= m; j += 1) {
       const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
       const v = Math.min(
-        prev[j]! + 1,
-        curr[j - 1]! + 1,
-        prev[j - 1]! + cost,
+        (prev[j] ?? 0) + 1,
+        (curr[j - 1] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + cost,
       );
       curr[j] = v;
       if (v < rowMin) rowMin = v;
@@ -222,7 +222,7 @@ function editDistanceAtMost(a: string, b: string, maxDist: number): boolean {
     prev = curr;
     curr = tmp;
   }
-  return prev[m]! <= maxDist;
+  return (prev[m] ?? Number.POSITIVE_INFINITY) <= maxDist;
 }
 
 /**
@@ -253,7 +253,10 @@ export function fuzzyMatch(haystack: string, rawQuery: string): boolean {
     const maxErr = tok.length >= 7 ? 2 : tok.length >= 4 ? 1 : 0;
     if (maxErr === 0) return false;
     return hWords.some((w) => {
-      if (w.startsWith(tok.slice(0, 3)) && editDistanceAtMost(tok, w.slice(0, tok.length + maxErr), maxErr)) {
+      if (
+        w.startsWith(tok.slice(0, 3)) &&
+        editDistanceAtMost(tok, w.slice(0, tok.length + maxErr), maxErr)
+      ) {
         return true;
       }
       return editDistanceAtMost(tok, w, maxErr);
@@ -441,7 +444,10 @@ export async function fetchCinemaPerson(params: {
       {
         headers,
         timeout: 15000,
-        params: { tmdbId: params.tmdbId || undefined, name: params.name || undefined },
+        params: {
+          tmdbId: params.tmdbId || undefined,
+          name: params.name || undefined,
+        },
       },
     );
     return rsp.data?.person ?? null;
@@ -575,7 +581,11 @@ export async function scheduleBhavinDvr(params: {
       headers,
       timeout: 12000,
     });
-    return { ok: Boolean(rsp.data?.ok), id: rsp.data?.id, status: rsp.data?.status };
+    return {
+      ok: Boolean(rsp.data?.ok),
+      id: rsp.data?.id,
+      status: rsp.data?.status,
+    };
   } catch {
     return { ok: false };
   }

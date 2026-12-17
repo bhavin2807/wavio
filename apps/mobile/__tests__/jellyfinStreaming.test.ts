@@ -46,6 +46,12 @@ jest.mock("@/stores/app", () => ({
   useAppBase: { getState: () => appState },
 }));
 
+jest.mock("@/stores/bhavinSettings", () => ({
+  useBhavinSettingsBase: {
+    getState: () => ({ audioOutputMode: "hires_flac" }),
+  },
+}));
+
 import { trackTranscodeInfo } from "@/services/backend/streaming";
 import {
   downloadUrl,

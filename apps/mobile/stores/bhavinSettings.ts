@@ -593,7 +593,9 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             : [...s.iptvHiddenChannelNames, name],
         })),
       setHiddenIptvChannelNames: (iptvHiddenChannelNames) =>
-        set({ iptvHiddenChannelNames: Array.from(new Set(iptvHiddenChannelNames)) }),
+        set({
+          iptvHiddenChannelNames: Array.from(new Set(iptvHiddenChannelNames)),
+        }),
       resetHiddenIptvChannels: () =>
         set({ iptvHiddenChannelNames: [], iptvHiddenGroups: [] }),
       toggleHideIptvGroup: (group) =>
@@ -610,15 +612,15 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         set({ multiviewSavedChannelIds }),
       saveMultiviewPreset: (name, layout, channelIds) =>
         set((s) => {
-          const clean = name.trim() || `Setup ${s.savedMultiviewPresets.length + 1}`;
+          const clean =
+            name.trim() || `Setup ${s.savedMultiviewPresets.length + 1}`;
           const existingIdx = s.savedMultiviewPresets.findIndex(
             (p) => p.name.toLowerCase() === clean.toLowerCase(),
           );
           const item: BhavinMultiviewPreset = {
             id:
-              existingIdx >= 0
-                ? s.savedMultiviewPresets[existingIdx]!.id
-                : `mv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              s.savedMultiviewPresets[existingIdx]?.id ??
+              `mv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             name: clean,
             layout,
             channelIds: channelIds.slice(0, 9),
@@ -833,7 +835,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             : [...s.tasteExcludedTrackIds, trackId].slice(-100),
         })),
       setActiveJam: (activeJamCode, activeJamIsHost) =>
-        set({ activeJamCode: activeJamCode.trim().toUpperCase(), activeJamIsHost }),
+        set({
+          activeJamCode: activeJamCode.trim().toUpperCase(),
+          activeJamIsHost,
+        }),
       clearActiveJam: () => set({ activeJamCode: "", activeJamIsHost: false }),
       toggleFollowedSportsTeam: (team) =>
         set((s) => {
@@ -851,7 +856,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           };
         }),
       setSportsHideScores: (sportsHideScores) => set({ sportsHideScores }),
-      setSportsGameAutoplay: (sportsGameAutoplay) => set({ sportsGameAutoplay }),
+      setSportsGameAutoplay: (sportsGameAutoplay) =>
+        set({ sportsGameAutoplay }),
       setSportsScoreAlerts: (sportsScoreAlerts) => set({ sportsScoreAlerts }),
       togglePinnedIptvGroup: (group) =>
         set((s) => ({
@@ -922,7 +928,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           if (Array.isArray(parsed.iptvReminders))
             patch.iptvReminders = parsed.iptvReminders as BhavinIptvReminder[];
           if (Array.isArray(parsed.tasteExcludedArtists))
-            patch.tasteExcludedArtists = parsed.tasteExcludedArtists as string[];
+            patch.tasteExcludedArtists =
+              parsed.tasteExcludedArtists as string[];
           if (Array.isArray(parsed.watchlist))
             patch.watchlist = parsed.watchlist as BhavinWatchlistItem[];
           if (typeof parsed.sweetFadeSec === "number")

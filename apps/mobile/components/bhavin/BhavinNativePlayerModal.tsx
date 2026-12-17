@@ -46,10 +46,7 @@ import {
   type BhavinCinemaSubtitle,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
-import {
-  fetchIntroDbSegments,
-  type IntroDbSegments,
-} from "@/services/introDb";
+import { fetchIntroDbSegments, type IntroDbSegments } from "@/services/introDb";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useAuth from "@/stores/auth";
 import useBhavinSettings from "@/stores/bhavinSettings";
@@ -91,7 +88,13 @@ interface BhavinNativePlayerModalProps {
   onClose: () => void;
 }
 
-type DrawerMode = "none" | "sources" | "audio" | "subtitles" | "speed" | "sleep";
+type DrawerMode =
+  | "none"
+  | "sources"
+  | "audio"
+  | "subtitles"
+  | "speed"
+  | "sleep";
 
 function formatMs(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -257,16 +260,17 @@ export default function BhavinNativePlayerModal({
     const subDim = Dimensions.addEventListener(
       "change",
       ({ window }: { window: { width: number; height: number } }) => {
-      const tinyPip = window.width < 420 && window.height < 320;
-      if (tinyPip) {
-        inPipRef.current = true;
-      } else if (inPipRef.current) {
-        inPipRef.current = false;
-        setImmersiveFullscreen(true);
-        sendCmd("resumeFromPip");
-        setTimeout(() => sendCmd("resumeFromPip"), 220);
-      }
-    });
+        const tinyPip = window.width < 420 && window.height < 320;
+        if (tinyPip) {
+          inPipRef.current = true;
+        } else if (inPipRef.current) {
+          inPipRef.current = false;
+          setImmersiveFullscreen(true);
+          sendCmd("resumeFromPip");
+          setTimeout(() => sendCmd("resumeFromPip"), 220);
+        }
+      },
+    );
     return () => {
       subApp.remove();
       subDim.remove();
@@ -300,9 +304,18 @@ export default function BhavinNativePlayerModal({
       authUsername,
       authPassword,
     );
-  }, [activeSource?.url, isLive, vpnMode, vpnAllowLan, authUsername, authPassword]);
+  }, [
+    activeSource?.url,
+    isLive,
+    vpnMode,
+    vpnAllowLan,
+    authUsername,
+    authPassword,
+  ]);
   const usingPrivadoVpn =
-    isLive && Boolean(effectivePlayUrl) && effectivePlayUrl !== activeSource?.url;
+    isLive &&
+    Boolean(effectivePlayUrl) &&
+    effectivePlayUrl !== activeSource?.url;
   const headersJson = useMemo(() => {
     const merged: Record<string, string> = { ...(activeSource?.headers ?? {}) };
     if (isLive && customUserAgent.trim() && !merged["User-Agent"]) {
@@ -344,7 +357,9 @@ export default function BhavinNativePlayerModal({
       const res = stopBhavinPvrRecording();
       setIsRecording(false);
       const mb = (res.bytes / (1024 * 1024)).toFixed(1);
-      setStatusBanner(`PVR Saved (${mb} MB · ${res.durationSec}s) · Watch in TV & Film → DVR`);
+      setStatusBanner(
+        `PVR Saved (${mb} MB · ${res.durationSec}s) · Watch in TV & Film → DVR`,
+      );
       setTimeout(() => setStatusBanner(null), 5000);
     } else if (activeSource?.url) {
       const ok = startBhavinPvrRecording(activeSource.url, headersJson, title);
@@ -366,17 +381,43 @@ export default function BhavinNativePlayerModal({
       auto: boolean;
       win: { startMs: number; endMs: number } | null;
     }[] = [
-      { key: "recap", label: "Skip Recap", auto: autoSkipRecap, win: skipSegments.recap },
-      { key: "intro", label: "Skip Intro", auto: autoSkipIntro, win: skipSegments.intro },
-      { key: "outro", label: "Skip Outro", auto: autoSkipOutro, win: skipSegments.outro },
+      {
+        key: "recap",
+        label: "Skip Recap",
+        auto: autoSkipRecap,
+        win: skipSegments.recap,
+      },
+      {
+        key: "intro",
+        label: "Skip Intro",
+        auto: autoSkipIntro,
+        win: skipSegments.intro,
+      },
+      {
+        key: "outro",
+        label: "Skip Outro",
+        auto: autoSkipOutro,
+        win: skipSegments.outro,
+      },
     ];
     for (const c of checks) {
-      if (c.win && positionMs >= c.win.startMs && positionMs < c.win.endMs - 1500) {
+      if (
+        c.win &&
+        positionMs >= c.win.startMs &&
+        positionMs < c.win.endMs - 1500
+      ) {
         return { key: c.key, label: c.label, auto: c.auto, endMs: c.win.endMs };
       }
     }
     return null;
-  }, [isLive, skipSegments, positionMs, autoSkipIntro, autoSkipRecap, autoSkipOutro]);
+  }, [
+    isLive,
+    skipSegments,
+    positionMs,
+    autoSkipIntro,
+    autoSkipRecap,
+    autoSkipOutro,
+  ]);
 
   // Auto-skip intro/recap/outro seamlessly when enabled
   useEffect(() => {
@@ -513,7 +554,15 @@ export default function BhavinNativePlayerModal({
         `${errLabel}. Tap ${isLive ? "Backups" : "Video"} or CH+ to try another stream.`,
       );
     },
-    [autoBackup, sources, sourceIdx, switchSource, isLive, onChannelStep, title],
+    [
+      autoBackup,
+      sources,
+      sourceIdx,
+      switchSource,
+      isLive,
+      onChannelStep,
+      title,
+    ],
   );
 
   // Auto-hide full-screen HUD in 5 seconds (stays visible while dragging scrub bar or drawer is open)
@@ -570,11 +619,21 @@ export default function BhavinNativePlayerModal({
   // without an error event, so VOD needs this to fail over to next source).
   useEffect(() => {
     if (!visible || !isBuffering || !activeSource?.url) return;
-    const timer = setTimeout(() => {
-      triggerAutoFailover("Stream timeout");
-    }, isLive ? 9000 : 14000);
+    const timer = setTimeout(
+      () => {
+        triggerAutoFailover("Stream timeout");
+      },
+      isLive ? 9000 : 14000,
+    );
     return () => clearTimeout(timer);
-  }, [visible, isLive, isBuffering, activeSource?.url, sourceIdx, triggerAutoFailover]);
+  }, [
+    visible,
+    isLive,
+    isBuffering,
+    activeSource?.url,
+    sourceIdx,
+    triggerAutoFailover,
+  ]);
 
   const handlePlayerEvent = useCallback(
     (ev: BhavinPlayerEvent) => {
@@ -658,7 +717,10 @@ export default function BhavinNativePlayerModal({
             sendCmd(isPlaying ? "pause" : "play");
             setShowHud(true);
           } else if (msg.key === "ff" && !isLive) {
-            const target = Math.min(durRef.current || posRef.current + 15000, posRef.current + 15000);
+            const target = Math.min(
+              durRef.current || posRef.current + 15000,
+              posRef.current + 15000,
+            );
             posRef.current = target;
             setPositionMs(target);
             sendCmd(`seek:${target}`);
@@ -805,7 +867,9 @@ export default function BhavinNativePlayerModal({
               >
                 ● {liveMatchOverlay.league} · {liveMatchOverlay.statusText}
               </Text>
-              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "900" }}>
+              <Text
+                style={{ color: "#fff", fontSize: 12.5, fontWeight: "900" }}
+              >
                 {liveMatchOverlay.homeTeam} {liveMatchOverlay.homeScore}
                 {liveMatchOverlay.awayTeam
                   ? `  vs  ${liveMatchOverlay.awayTeam} ${liveMatchOverlay.awayScore}`
@@ -874,7 +938,8 @@ export default function BhavinNativePlayerModal({
                   textAlign: "center",
                 }}
               >
-                Audio-Only Live TV Mode · Video Decoder Off (Battery & Data Saver)
+                Audio-Only Live TV Mode · Video Decoder Off (Battery & Data
+                Saver)
               </Text>
               <Pressable
                 onPress={toggleAudioOnly}
@@ -886,7 +951,9 @@ export default function BhavinNativePlayerModal({
                   backgroundColor: "#10b981",
                 }}
               >
-                <Text style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}>
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
                   Restore Live Video
                 </Text>
               </Pressable>
@@ -945,7 +1012,9 @@ export default function BhavinNativePlayerModal({
                   }}
                 >
                   <Play size={13} color="#000" fill="#000" />
-                  <Text style={{ color: "#000", fontSize: 12, fontWeight: "900" }}>
+                  <Text
+                    style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                  >
                     Play Next
                   </Text>
                 </Pressable>
@@ -959,7 +1028,11 @@ export default function BhavinNativePlayerModal({
                   }}
                 >
                   <Text
-                    style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+                    style={{
+                      color: "#d1d5db",
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
                   >
                     Cancel
                   </Text>
@@ -1142,7 +1215,9 @@ export default function BhavinNativePlayerModal({
                     paddingVertical: 7,
                     borderRadius: 999,
                     backgroundColor:
-                      drawer === "sources" ? "#10b981" : "rgba(255,255,255,0.18)",
+                      drawer === "sources"
+                        ? "#10b981"
+                        : "rgba(255,255,255,0.18)",
                   }}
                 >
                   <Layers
@@ -1286,38 +1361,40 @@ export default function BhavinNativePlayerModal({
                 )}
 
                 {/* 1-Tap Last Channel Recall (TiviMate / MyTVOnline3) */}
-                {isLive && recentChannels.length >= 2 && onSelectRecentChannel && (
-                  <Pressable
-                    onPress={() => {
-                      const prevCh = recentChannels[1];
-                      if (prevCh) onSelectRecentChannel(prevCh.id);
-                    }}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingHorizontal: 9,
-                      paddingVertical: 7,
-                      borderRadius: 999,
-                      backgroundColor: "rgba(16,185,129,0.28)",
-                      borderWidth: 1,
-                      borderColor: "#10b981",
-                    }}
-                  >
-                    <RotateCcw size={12} color="#6ee7b7" />
-                    <Text
-                      numberOfLines={1}
+                {isLive &&
+                  recentChannels.length >= 2 &&
+                  onSelectRecentChannel && (
+                    <Pressable
+                      onPress={() => {
+                        const prevCh = recentChannels[1];
+                        if (prevCh) onSelectRecentChannel(prevCh.id);
+                      }}
                       style={{
-                        color: "#6ee7b7",
-                        fontSize: 10,
-                        fontWeight: "900",
-                        maxWidth: 80,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 9,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        backgroundColor: "rgba(16,185,129,0.28)",
+                        borderWidth: 1,
+                        borderColor: "#10b981",
                       }}
                     >
-                      Last
-                    </Text>
-                  </Pressable>
-                )}
+                      <RotateCcw size={12} color="#6ee7b7" />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: "#6ee7b7",
+                          fontSize: 10,
+                          fontWeight: "900",
+                          maxWidth: 80,
+                        }}
+                      >
+                        Last
+                      </Text>
+                    </Pressable>
+                  )}
 
                 {/* MyTVOnline+ / iMPlayer System Picture-in-Picture (PiP) */}
                 <Pressable
@@ -1552,7 +1629,13 @@ export default function BhavinNativePlayerModal({
                   justifyContent: "space-between",
                 }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
                   {(!isLive || timeshiftEnabled) && (
                     <Pressable
                       onPress={() =>
@@ -1612,7 +1695,9 @@ export default function BhavinNativePlayerModal({
                       onPress={() =>
                         isLive
                           ? sendCmd("seekBy:10000")
-                          : sendCmd(`seek:${Math.min(durationMs, positionMs + 15000)}`)
+                          : sendCmd(
+                              `seek:${Math.min(durationMs, positionMs + 15000)}`,
+                            )
                       }
                       style={{
                         flexDirection: "row",
@@ -1648,7 +1733,11 @@ export default function BhavinNativePlayerModal({
                       }}
                     >
                       <Text
-                        style={{ color: "#fff", fontSize: 10, fontWeight: "900" }}
+                        style={{
+                          color: "#fff",
+                          fontSize: 10,
+                          fontWeight: "900",
+                        }}
                       >
                         ● LIVE
                       </Text>
@@ -1940,7 +2029,11 @@ export default function BhavinNativePlayerModal({
                     }}
                   >
                     <Text
-                      style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}
+                      style={{
+                        color: "#10b981",
+                        fontSize: 10,
+                        fontWeight: "800",
+                      }}
                     >
                       SUBTITLE STYLE (SIZE · COLOR · BG)
                     </Text>
@@ -2089,7 +2182,8 @@ export default function BhavinNativePlayerModal({
                     >
                       <Text
                         style={{
-                          color: activeExtSubUrl === es.url ? "#10b981" : "#fff",
+                          color:
+                            activeExtSubUrl === es.url ? "#10b981" : "#fff",
                           fontSize: 12,
                           fontWeight: "700",
                         }}

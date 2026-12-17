@@ -54,7 +54,8 @@ export const BHAVIN_ALL_SERVICES: BhavinServiceEntry[] = [
   {
     id: "ma",
     name: "Music Assistant",
-    subtitle: "Indian Homepage · Spotify, Tidal, Qobuz, Apple, Deezer, 92 Radios",
+    subtitle:
+      "Indian Homepage · Spotify, Tidal, Qobuz, Apple, Deezer, 92 Radios",
     url: "https://ma.bhavin.lat",
     vps: "vps1",
     category: "music",

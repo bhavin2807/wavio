@@ -1,7 +1,6 @@
 import axios from "axios";
 import { isBhavinAdminUser } from "@/config/bhavinEdition";
 import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
-import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import {
   bookLibraries,
   getLibraries as getAbsLibraries,
@@ -10,6 +9,7 @@ import {
 import { connect as connectAudioMuse } from "@/services/audioMuse/system";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 import { testConnection as testLidarr } from "@/services/lidarr/auth";
+import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { testConnection as testSoulSync } from "@/services/soulsync/auth";
 import { useAudiobookshelfBase } from "@/stores/audiobookshelf";
 import { useAudioMuseBase } from "@/stores/audioMuse";

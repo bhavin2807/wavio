@@ -209,7 +209,14 @@ export const BHAVIN_SPORTS_LEAGUES: {
     sport: "basketball",
     espn: "basketball/nba",
     hasTable: true,
-    keywords: ["nba", "tnt", "espn", "abc", "sky sports arena", "sky sports mix"],
+    keywords: [
+      "nba",
+      "tnt",
+      "espn",
+      "abc",
+      "sky sports arena",
+      "sky sports mix",
+    ],
   },
   {
     id: "football/nfl",
@@ -629,7 +636,8 @@ export function matchIptvChannelsForGame(
     if (!isTrueSportsChannel(ch)) continue;
     const cnameL = ch.name.toLowerCase();
     if (wrongToks.some((wt) => cnameL.includes(wt))) continue;
-    const epgText = `${ch.now?.title ?? ""} ${ch.next?.title ?? ""}`.toLowerCase();
+    const epgText =
+      `${ch.now?.title ?? ""} ${ch.next?.title ?? ""}`.toLowerCase();
     let score = 0;
     let tag = "";
 
@@ -725,7 +733,8 @@ async function fetchEspnLeagueClient(
     });
     const rawEvents = rsp.data?.events ?? [];
     return rawEvents.slice(0, 20).map((ev) => {
-      const comps = (ev.competitions as Record<string, unknown>[] | undefined) ?? [];
+      const comps =
+        (ev.competitions as Record<string, unknown>[] | undefined) ?? [];
       const comp = comps[0] ?? {};
       const competitors =
         (comp.competitors as Record<string, unknown>[] | undefined) ?? [];
@@ -734,9 +743,11 @@ async function fetchEspnLeagueClient(
       const away =
         competitors.find((c) => c.homeAway === "away") ?? competitors[1] ?? {};
       const homeTeam =
-        ((home.team ?? home.athlete) as Record<string, unknown> | undefined) ?? {};
+        ((home.team ?? home.athlete) as Record<string, unknown> | undefined) ??
+        {};
       const awayTeam =
-        ((away.team ?? away.athlete) as Record<string, unknown> | undefined) ?? {};
+        ((away.team ?? away.athlete) as Record<string, unknown> | undefined) ??
+        {};
 
       const hName = String(
         homeTeam.shortDisplayName ||
@@ -756,13 +767,15 @@ async function fetchEspnLeagueClient(
       const statusText = String(stType.shortDetail || stType.detail || "");
 
       const broadcasts: string[] = [];
-      const geoB = (comp.geoBroadcasts as Record<string, unknown>[] | undefined) ?? [];
+      const geoB =
+        (comp.geoBroadcasts as Record<string, unknown>[] | undefined) ?? [];
       for (const gb of geoB) {
         const media = (gb.media as Record<string, unknown> | undefined) ?? {};
         const nm = String(media.shortName || "");
         if (nm && !broadcasts.includes(nm)) broadcasts.push(nm);
       }
-      const bList = (comp.broadcasts as Record<string, unknown>[] | undefined) ?? [];
+      const bList =
+        (comp.broadcasts as Record<string, unknown>[] | undefined) ?? [];
       for (const b of bList) {
         const names = (b.names as string[] | undefined) ?? [];
         for (const nm of names) {
@@ -771,8 +784,10 @@ async function fetchEspnLeagueClient(
       }
 
       const evName = String(ev.name || `${hName} vs ${aName}`);
-      const hFlag = (homeTeam.flag as Record<string, unknown> | undefined) ?? {};
-      const aFlag = (awayTeam.flag as Record<string, unknown> | undefined) ?? {};
+      const hFlag =
+        (homeTeam.flag as Record<string, unknown> | undefined) ?? {};
+      const aFlag =
+        (awayTeam.flag as Record<string, unknown> | undefined) ?? {};
       return {
         id: String(ev.id || `${leagueCfg.id}_${hName}_${aName}`),
         leagueId: leagueCfg.id,
@@ -839,7 +854,9 @@ export async function fetchBhavinSportsHub(
   const espnTargets =
     leagueId === "all"
       ? BHAVIN_SPORTS_LEAGUES.filter((l) => Boolean(l.espn))
-      : BHAVIN_SPORTS_LEAGUES.filter((l) => l.id === leagueId && Boolean(l.espn));
+      : BHAVIN_SPORTS_LEAGUES.filter(
+          (l) => l.id === leagueId && Boolean(l.espn),
+        );
 
   for (const lg of espnTargets) {
     tasks.push(fetchEspnLeagueClient(lg, dayOffset, channels));
@@ -866,20 +883,23 @@ export async function fetchBhavinSportsTable(
     );
     const data = rsp.data ?? {};
     const title = String(data.name || leagueId);
-    const groups =
-      (data.children as Record<string, unknown>[] | undefined) ?? [data];
+    const groups = (data.children as Record<string, unknown>[] | undefined) ?? [
+      data,
+    ];
     const rows: BhavinSportsTableRow[] = [];
 
     for (const grp of groups) {
       const gname = String(grp.name || "");
-      const standings = (grp.standings as Record<string, unknown> | undefined) ?? {};
+      const standings =
+        (grp.standings as Record<string, unknown> | undefined) ?? {};
       const entries =
         (standings.entries as Record<string, unknown>[] | undefined) ?? [];
 
       const parsed = entries.map((ent, idx) => {
         const tm = (ent.team as Record<string, unknown> | undefined) ?? {};
         const logos = (tm.logos as Record<string, unknown>[] | undefined) ?? [];
-        const statsArr = (ent.stats as Record<string, unknown>[] | undefined) ?? [];
+        const statsArr =
+          (ent.stats as Record<string, unknown>[] | undefined) ?? [];
         const stats: Record<string, string> = {};
         const statNums: Record<string, number> = {};
         for (const s of statsArr) {

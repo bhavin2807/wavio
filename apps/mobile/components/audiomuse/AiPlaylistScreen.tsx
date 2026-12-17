@@ -18,12 +18,12 @@ import { Text } from "@/components/ui/text";
 import { VStack } from "@/components/ui/vstack";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import { useSettingsToast } from "@/hooks/useSettingsToast";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import {
   AudioMuseChatError,
   generateChatPlaylist,
 } from "@/services/audioMuse/chat";
 import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
-import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { Child } from "@/services/openSubsonic/types";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
@@ -78,7 +78,12 @@ export default function AiPlaylistScreen() {
     setAiNote(undefined);
     try {
       // Primary: DeepSeek-V3.2 / OmniRouter Hi-Res Playlist Engine (understands exact prompt across Qobuz + Tidal + Navidrome!)
-      setLogLines([{ id: logIdRef.current++, line: "Curating with DeepSeek-V3.2 across Qobuz, Tidal & Navidrome Hi-Res..." }]);
+      setLogLines([
+        {
+          id: logIdRef.current++,
+          line: "Curating with DeepSeek-V3.2 across Qobuz, Tidal & Navidrome Hi-Res...",
+        },
+      ]);
       const aiMix = await generateBhavinAiPromptMix(userInput, {
         mode: "playlist",
         langs: preferredLanguages,

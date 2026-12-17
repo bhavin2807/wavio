@@ -20,7 +20,13 @@ import ShieldCheck from "lucide-react-native/icons/shield-check";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import Tv from "lucide-react-native/icons/tv";
 import WandSparkles from "lucide-react-native/icons/wand-sparkles";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -44,10 +50,7 @@ import {
   type BhavinServiceEntry,
   type BhavinVpsId,
 } from "@/config/bhavinAllServers";
-import {
-  IS_PERSONAL_EDITION,
-  isBhavinAdminUser,
-} from "@/config/bhavinEdition";
+import { IS_PERSONAL_EDITION, isBhavinAdminUser } from "@/config/bhavinEdition";
 import { usePlayingTrack } from "@/hooks/player";
 import {
   BHAVIN_DSP_PRESETS,
@@ -56,20 +59,17 @@ import {
 } from "@/modules/bhavin-dsp";
 import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import {
-  nuvioCloudSignIn,
-  nuvioCloudSyncNow,
-} from "@/services/nuvioSync";
-import {
   type BhavinAiAnalytics,
   type BhavinAiMix,
   fetchBhavinAiPlaylists,
   generateBhavinAiPromptMix,
 } from "@/services/bhavinAi";
-import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
 import {
   type BhavinBootstrapSummary,
   runBhavinAutoBootstrap,
 } from "@/services/bhavinBootstrap";
+import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
+import { nuvioCloudSignIn, nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { playTracks } from "@/services/player";
 import useAudiobookshelf from "@/stores/audiobookshelf";
 import useAudioMuse from "@/stores/audioMuse";
@@ -565,7 +565,9 @@ export default function BhavinSuperHubScreen() {
               }}
             >
               <RadioIcon size={14} color="#10b981" />
-              <Text style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
+              >
                 Amp IR
               </Text>
             </Pressable>
@@ -584,21 +586,19 @@ export default function BhavinSuperHubScreen() {
             borderColor: "#232836",
           }}
         >
-          {(
-            [
-              { id: "ai" as HubTab, label: "AI For You", Icon: Sparkles },
-              ...(isAdmin
-                ? [
-                    {
-                      id: "servers" as HubTab,
-                      label: `3 Servers (${BHAVIN_ALL_SERVICES.length})`,
-                      Icon: Server,
-                    },
-                  ]
-                : []),
-              { id: "controls" as HubTab, label: "Controls", Icon: Settings2 },
-            ]
-          ).map(({ id, label, Icon }) => {
+          {[
+            { id: "ai" as HubTab, label: "AI For You", Icon: Sparkles },
+            ...(isAdmin
+              ? [
+                  {
+                    id: "servers" as HubTab,
+                    label: `3 Servers (${BHAVIN_ALL_SERVICES.length})`,
+                    Icon: Server,
+                  },
+                ]
+              : []),
+            { id: "controls" as HubTab, label: "Controls", Icon: Settings2 },
+          ].map(({ id, label, Icon }) => {
             const active = hubTab === id;
             return (
               <Pressable
@@ -991,7 +991,9 @@ export default function BhavinSuperHubScreen() {
                 AI Mood & Prompt Playlist Generator
               </Text>
             </View>
-            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <View
+              style={{ flexDirection: "row", gap: 8, alignItems: "center" }}
+            >
               <View
                 style={{
                   flex: 1,
@@ -1120,9 +1122,7 @@ export default function BhavinSuperHubScreen() {
               return (
                 <FocusCard
                   key={mix.id}
-                  onPress={() =>
-                    setExpandedMixId(expanded ? null : mix.id)
-                  }
+                  onPress={() => setExpandedMixId(expanded ? null : mix.id)}
                   style={{ gap: 10 }}
                 >
                   <View
@@ -1525,282 +1525,761 @@ export default function BhavinSuperHubScreen() {
 
           {/* Connected Systems Status Dashboard (Zero Setup Clutter) */}
           {ctrlMatches("status ready sync v5 nuvio iptv roon plexamp") && (
-          <View
-            style={{
-              backgroundColor: "#11241e",
-              borderRadius: 16,
-              padding: 15,
-              borderWidth: 1,
-              borderColor: "#10b981",
-              gap: 11,
-            }}
-          >
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
+                backgroundColor: "#11241e",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#10b981",
+                gap: 11,
               }}
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <View
-                  style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-                >
-                  <ShieldCheck size={16} color="#10b981" />
-                  <Text
-                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
-                  >
-                    All Systems Ready (v6.5 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
-                  </Text>
-                </View>
-                <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
-                  Android TV D-Pad Remote · 100% MediaFlow Proxy · TeleDrive Cloud DVR · 24h EPG · 1,246+ Live Channels · Symfonium DSP.
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => void handleAutoBootstrap()}
-                disabled={bootstrapping}
+              <View
                 style={{
-                  paddingHorizontal: 13,
-                  paddingVertical: 9,
-                  borderRadius: 999,
-                  backgroundColor: "#10b981",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
                 }}
               >
-                {bootstrapping ? (
-                  <ActivityIndicator size="small" color="#000" />
-                ) : (
-                  <Text
-                    style={{ color: "#000", fontWeight: "800", fontSize: 12 }}
-                  >
-                    Re-Sync
-                  </Text>
-                )}
-              </Pressable>
-            </View>
-
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {[
-                "MA 32-bit Hi-Res",
-                "Roon Signal Path",
-                "IPTV 576+ ch",
-                "9× Studio Multi",
-                "Audio-Only TV",
-                "EPG Reminders",
-                "4K RD Cinema",
-                "Auto-Next Ep",
-                "AI Taste DNA",
-                "Hardware DSP",
-                ...(isAdmin && lidarrConnected ? ["Lidarr"] : []),
-                ...(absConnected ? ["Audiobookshelf"] : []),
-                ...(isAdmin && audioMuseConnected ? ["AudioMuse-AI"] : []),
-                ...(isAdmin && soulSyncConnected ? ["SoulSync"] : []),
-              ].map((pill) => (
-                <View
-                  key={pill}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: "#0c1b16",
-                    borderWidth: 1,
-                    borderColor: "#1a4d3c",
-                  }}
-                >
-                  <Check size={10} color="#10b981" />
-                  <Text
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View
                     style={{
-                      color: "#6ee7b7",
-                      fontSize: 10,
-                      fontWeight: "800",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
                     }}
                   >
-                    {pill}
+                    <ShieldCheck size={16} color="#10b981" />
+                    <Text
+                      style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                    >
+                      All Systems Ready (v6.5{" "}
+                      {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    </Text>
+                  </View>
+                  <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
+                    Android TV D-Pad Remote · 100% MediaFlow Proxy · TeleDrive
+                    Cloud DVR · 24h EPG · 1,246+ Live Channels · Symfonium DSP.
                   </Text>
                 </View>
-              ))}
-            </View>
-
-            {bootstrapResult && (
-              <Text
-                style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "600" }}
-              >
-                Synced:{" "}
-                {bootstrapResult.connected.length > 0
-                  ? bootstrapResult.connected.join(", ")
-                  : "Core Bhavin services active"}
-              </Text>
-            )}
-          </View>
-          )}
-
-          {/* Multi-Language & SmartTube Profile Card */}
-          {ctrlMatches("language gujarati hindi kannada bihari bhojpuri english smarttube sponsorblock") && (
-          <View
-            style={{
-              backgroundColor: "#161922",
-              borderRadius: 16,
-              padding: 15,
-              borderWidth: 1,
-              borderColor: "#10b981",
-              gap: 10,
-            }}
-          >
-            <View style={{ gap: 2 }}>
-              <Text style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}>
-                LANGUAGE PROFILE & SMARTTUBE ENGINE
-              </Text>
-              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
-                Preferred Languages ({preferredLanguages.join(", ").toUpperCase()})
-              </Text>
-              <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                Customizes Live TV groups, 4K Cinema rows & audio track selection, and AI Music playlists.
-              </Text>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {[
-                { label: "Bhavin/Yatin/Kaizar (Guj+Hin)", langs: ["gu", "hi", "en"] },
-                { label: "Sharad (Bihari/Bhojpuri+Hin)", langs: ["bho", "hi", "en"] },
-                { label: "Mrugesh (Kannada+Hin)", langs: ["kn", "hi", "en"] },
-                { label: "All Indian + English", langs: ["hi", "gu", "kn", "bho", "en"] },
-              ].map((pr) => (
                 <Pressable
-                  key={pr.label}
-                  onPress={() => setPreferredLanguages(pr.langs)}
+                  onPress={() => void handleAutoBootstrap()}
+                  disabled={bootstrapping}
                   style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 6,
+                    paddingHorizontal: 13,
+                    paddingVertical: 9,
                     borderRadius: 999,
-                    backgroundColor: "#1a2436",
-                    borderWidth: 1,
-                    borderColor: "#38bdf8",
+                    backgroundColor: "#10b981",
                   }}
                 >
-                  <Text style={{ color: "#bae6fd", fontSize: 10.5, fontWeight: "800" }}>
-                    {pr.label}
-                  </Text>
+                  {bootstrapping ? (
+                    <ActivityIndicator size="small" color="#000" />
+                  ) : (
+                    <Text
+                      style={{ color: "#000", fontWeight: "800", fontSize: 12 }}
+                    >
+                      Re-Sync
+                    </Text>
+                  )}
                 </Pressable>
-              ))}
-            </ScrollView>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {BHAVIN_LANGUAGE_OPTIONS.map((opt) => {
-                const act = preferredLanguages.includes(opt.code);
-                return (
-                  <Pressable
-                    key={opt.code}
-                    onPress={() => togglePreferredLanguage(opt.code)}
+              </View>
+
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {[
+                  "MA 32-bit Hi-Res",
+                  "Roon Signal Path",
+                  "IPTV 576+ ch",
+                  "9× Studio Multi",
+                  "Audio-Only TV",
+                  "EPG Reminders",
+                  "4K RD Cinema",
+                  "Auto-Next Ep",
+                  "AI Taste DNA",
+                  "Hardware DSP",
+                  ...(isAdmin && lidarrConnected ? ["Lidarr"] : []),
+                  ...(absConnected ? ["Audiobookshelf"] : []),
+                  ...(isAdmin && audioMuseConnected ? ["AudioMuse-AI"] : []),
+                  ...(isAdmin && soulSyncConnected ? ["SoulSync"] : []),
+                ].map((pill) => (
+                  <View
+                    key={pill}
                     style={{
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
                       borderRadius: 999,
-                      backgroundColor: act ? "#10b981" : "#1d2230",
+                      backgroundColor: "#0c1b16",
+                      borderWidth: 1,
+                      borderColor: "#1a4d3c",
                     }}
                   >
+                    <Check size={10} color="#10b981" />
                     <Text
                       style={{
-                        color: act ? "#000" : "#e5e7eb",
-                        fontSize: 11,
+                        color: "#6ee7b7",
+                        fontSize: 10,
                         fontWeight: "800",
                       }}
                     >
-                      {act ? "✓ " : ""}
-                      {opt.label}
+                      {pill}
                     </Text>
-                  </Pressable>
-                );
-              })}
+                  </View>
+                ))}
+              </View>
+
+              {bootstrapResult && (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "600" }}
+                >
+                  Synced:{" "}
+                  {bootstrapResult.connected.length > 0
+                    ? bootstrapResult.connected.join(", ")
+                    : "Core Bhavin services active"}
+                </Text>
+              )}
             </View>
-            <Pressable
-              onPress={() => setSmartTubeSponsorBlock(!smartTubeSponsorBlock)}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingTop: 4,
-              }}
-            >
-              <Text style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "700" }}>
-                SmartTube SponsorBlock Auto-Skip (Highlights & Trailers)
-              </Text>
-              <Text
-                style={{
-                  color: smartTubeSponsorBlock ? "#10b981" : "#9ca3af",
-                  fontSize: 11.5,
-                  fontWeight: "900",
-                }}
-              >
-                {smartTubeSponsorBlock ? "ON" : "OFF"}
-              </Text>
-            </Pressable>
-          </View>
           )}
 
-          {/* Nuvio Official Cloud Sync (Android + TV + iPhone/iPad + PC + MacBook) */}
-          {ctrlMatches("nuvio cloud sync account profile login") && (
-          <View
-            style={{
-              backgroundColor: "#161922",
-              borderRadius: 16,
-              padding: 15,
-              borderWidth: 1,
-              borderColor: nuvioAccessToken ? "#10b981" : "#242938",
-              gap: 11,
-            }}
-          >
+          {/* Multi-Language & SmartTube Profile Card */}
+          {ctrlMatches(
+            "language gujarati hindi kannada bihari bhojpuri english smarttube sponsorblock",
+          ) && (
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#10b981",
+                gap: 10,
               }}
             >
-              <View style={{ flex: 1, gap: 2 }}>
+              <View style={{ gap: 2 }}>
                 <Text
                   style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}
                 >
-                  NUVIO CLOUD SYNC · ALL 5 PLATFORMS IN SYNC
+                  LANGUAGE PROFILE & SMARTTUBE ENGINE
                 </Text>
                 <Text
                   style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                 >
-                  {nuvioAccessToken
-                    ? `Synced · ${nuvioEmail || "Nuvio Account"}`
-                    : "Sign In with Nuvio Account"}
+                  Preferred Languages (
+                  {preferredLanguages.join(", ").toUpperCase()})
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  Syncs Watch Progress, Watchlist, IPTV Folders, 9× Multiview &
-                  DSP across Android, TV, iOS, Windows & Mac.
+                  Customizes Live TV groups, 4K Cinema rows & audio track
+                  selection, and AI Music playlists.
                 </Text>
               </View>
-            </View>
-
-            {nuvioAccessToken ? (
-              <View style={{ gap: 9 }}>
-                {nuvioProfiles.length > 0 && (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 6 }}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6 }}
+              >
+                {[
+                  {
+                    label: "Bhavin/Yatin/Kaizar (Guj+Hin)",
+                    langs: ["gu", "hi", "en"],
+                  },
+                  {
+                    label: "Sharad (Bihari/Bhojpuri+Hin)",
+                    langs: ["bho", "hi", "en"],
+                  },
+                  { label: "Mrugesh (Kannada+Hin)", langs: ["kn", "hi", "en"] },
+                  {
+                    label: "All Indian + English",
+                    langs: ["hi", "gu", "kn", "bho", "en"],
+                  },
+                ].map((pr) => (
+                  <Pressable
+                    key={pr.label}
+                    onPress={() => setPreferredLanguages(pr.langs)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 999,
+                      backgroundColor: "#1a2436",
+                      borderWidth: 1,
+                      borderColor: "#38bdf8",
+                    }}
                   >
-                    {nuvioProfiles.map((p) => {
-                      const active = nuvioRemoteProfileId === p.profileIndex;
+                    <Text
+                      style={{
+                        color: "#bae6fd",
+                        fontSize: 10.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {pr.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {BHAVIN_LANGUAGE_OPTIONS.map((opt) => {
+                  const act = preferredLanguages.includes(opt.code);
+                  return (
+                    <Pressable
+                      key={opt.code}
+                      onPress={() => togglePreferredLanguage(opt.code)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        backgroundColor: act ? "#10b981" : "#1d2230",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: act ? "#000" : "#e5e7eb",
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {act ? "✓ " : ""}
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Pressable
+                onPress={() => setSmartTubeSponsorBlock(!smartTubeSponsorBlock)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  paddingTop: 4,
+                }}
+              >
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "700" }}
+                >
+                  SmartTube SponsorBlock Auto-Skip (Highlights & Trailers)
+                </Text>
+                <Text
+                  style={{
+                    color: smartTubeSponsorBlock ? "#10b981" : "#9ca3af",
+                    fontSize: 11.5,
+                    fontWeight: "900",
+                  }}
+                >
+                  {smartTubeSponsorBlock ? "ON" : "OFF"}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {/* Nuvio Official Cloud Sync (Android + TV + iPhone/iPad + PC + MacBook) */}
+          {ctrlMatches("nuvio cloud sync account profile login") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: nuvioAccessToken ? "#10b981" : "#242938",
+                gap: 11,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{
+                      color: "#10b981",
+                      fontSize: 10,
+                      fontWeight: "800",
+                    }}
+                  >
+                    NUVIO CLOUD SYNC · ALL 5 PLATFORMS IN SYNC
+                  </Text>
+                  <Text
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                  >
+                    {nuvioAccessToken
+                      ? `Synced · ${nuvioEmail || "Nuvio Account"}`
+                      : "Sign In with Nuvio Account"}
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                    Syncs Watch Progress, Watchlist, IPTV Folders, 9× Multiview
+                    & DSP across Android, TV, iOS, Windows & Mac.
+                  </Text>
+                </View>
+              </View>
+
+              {nuvioAccessToken ? (
+                <View style={{ gap: 9 }}>
+                  {nuvioProfiles.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 6 }}
+                    >
+                      {nuvioProfiles.map((p) => {
+                        const active = nuvioRemoteProfileId === p.profileIndex;
+                        return (
+                          <Pressable
+                            key={p.profileIndex}
+                            onPress={() =>
+                              setNuvioRemoteProfileId(p.profileIndex)
+                            }
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                              borderRadius: 999,
+                              backgroundColor: active ? "#10b981" : "#0e1015",
+                              borderWidth: 1,
+                              borderColor: active ? "#10b981" : "#262c3c",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? "#000" : "#e5e7eb",
+                                fontSize: 11,
+                                fontWeight: "800",
+                              }}
+                            >
+                              {p.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      onPress={async () => {
+                        setNuvioBusy(true);
+                        setNuvioMsg("Syncing with Nuvio Cloud...");
+                        const res = await nuvioCloudSyncNow();
+                        setNuvioMsg(res.message);
+                        setNuvioBusy(false);
+                      }}
+                      disabled={nuvioBusy}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 9,
+                        borderRadius: 10,
+                        backgroundColor: "#10b981",
+                        alignItems: "center",
+                      }}
+                    >
+                      {nuvioBusy ? (
+                        <ActivityIndicator size="small" color="#000" />
+                      ) : (
+                        <Text
+                          style={{
+                            color: "#000",
+                            fontSize: 12,
+                            fontWeight: "800",
+                          }}
+                        >
+                          Sync Now
+                        </Text>
+                      )}
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        clearNuvioAuth();
+                        setNuvioMsg("Signed out of Nuvio Cloud.");
+                      }}
+                      style={{
+                        paddingHorizontal: 14,
+                        paddingVertical: 9,
+                        borderRadius: 10,
+                        backgroundColor: "#1f2534",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#f87171",
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
+                        Sign Out
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {nuvioLastSyncAt > 0 && (
+                    <Text style={{ color: "#6ee7b7", fontSize: 10.5 }}>
+                      Last synced:{" "}
+                      {new Date(nuvioLastSyncAt).toLocaleTimeString()}
+                    </Text>
+                  )}
+                </View>
+              ) : (
+                <View style={{ gap: 8 }}>
+                  <TextInput
+                    value={nuvioEmailInput}
+                    onChangeText={setNuvioEmailInput}
+                    placeholder="Nuvio account email"
+                    placeholderTextColor="#6b7280"
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    style={{
+                      backgroundColor: "#0e1015",
+                      color: "#fff",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      fontSize: 12.5,
+                      borderWidth: 1,
+                      borderColor: "#252b3b",
+                    }}
+                  />
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <TextInput
+                      value={nuvioPassInput}
+                      onChangeText={setNuvioPassInput}
+                      placeholder="Nuvio password"
+                      placeholderTextColor="#6b7280"
+                      secureTextEntry
+                      style={{
+                        flex: 1,
+                        backgroundColor: "#0e1015",
+                        color: "#fff",
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        fontSize: 12.5,
+                        borderWidth: 1,
+                        borderColor: "#252b3b",
+                      }}
+                    />
+                    <Pressable
+                      onPress={async () => {
+                        setNuvioBusy(true);
+                        setNuvioMsg("Connecting to api.nuvio.tv...");
+                        const res = await nuvioCloudSignIn(
+                          nuvioEmailInput,
+                          nuvioPassInput,
+                        );
+                        setNuvioMsg(res.message);
+                        if (res.ok) setNuvioPassInput("");
+                        setNuvioBusy(false);
+                      }}
+                      disabled={nuvioBusy}
+                      style={{
+                        paddingHorizontal: 14,
+                        borderRadius: 10,
+                        backgroundColor: "#10b981",
+                        justifyContent: "center",
+                        alignItems: "center",
+                      }}
+                    >
+                      {nuvioBusy ? (
+                        <ActivityIndicator size="small" color="#000" />
+                      ) : (
+                        <Text
+                          style={{
+                            color: "#000",
+                            fontSize: 12,
+                            fontWeight: "900",
+                          }}
+                        >
+                          Sync
+                        </Text>
+                      )}
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+              {nuvioMsg && (
+                <Text
+                  style={{ color: "#10b981", fontSize: 11, fontWeight: "600" }}
+                >
+                  {nuvioMsg}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* Symfonium Premium Native Hardware DSP & 10-Band AutoEQ Console */}
+          {ctrlMatches(
+            "symfonium dsp eq equalizer autoeq bass spatial preamp dac",
+          ) && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: dspEnabled ? "#10b981" : "#242938",
+                gap: 13,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{
+                      color: "#10b981",
+                      fontSize: 10,
+                      fontWeight: "800",
+                    }}
+                  >
+                    SYMFONIUM AUDIOPHILE HARDWARE DSP
+                  </Text>
+                  <Text
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                  >
+                    10-Band EQ · AutoEQ · Bass · 3D Spatial
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => applyDspPreset("flat")}
+                  style={{
+                    padding: 7,
+                    borderRadius: 999,
+                    backgroundColor: "#1e2433",
+                  }}
+                >
+                  <RotateCcw size={14} color="#9ca3af" />
+                </Pressable>
+                <Switch
+                  value={dspEnabled}
+                  onValueChange={setDspEnabled}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={dspEnabled ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+
+              {/* Symfonium Per-Output Device Detector & Auto-Switch Memory */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  backgroundColor: "#0e1015",
+                  borderRadius: 10,
+                  paddingHorizontal: 11,
+                  paddingVertical: 8,
+                  borderWidth: 1,
+                  borderColor: "#222836",
+                  gap: 8,
+                }}
+              >
+                <Pressable
+                  onPress={() => setActiveAudioOut(syncDspForCurrentOutput())}
+                  style={{ flex: 1 }}
+                >
+                  <Text
+                    style={{
+                      color: "#10b981",
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    OUTPUT: {activeAudioOut.name.toUpperCase()} (TAP DETECT)
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10 }}>
+                    Remembers separate AutoEQ per USB DAC / BT / Wired / Speaker
+                  </Text>
+                </Pressable>
+                <Switch
+                  value={dspAutoSwitchByOutput}
+                  onValueChange={setDspAutoSwitchByOutput}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={dspAutoSwitchByOutput ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+
+              {/* Searchable 36+ AutoEQ Headphone / IEM / Speaker Profiles */}
+              <TextInput
+                value={dspSearch}
+                onChangeText={setDspSearch}
+                placeholder="Search 36 AutoEQ profiles (Sony XM5, AirPods, Bose, HD600, Sundara...)"
+                placeholderTextColor="#6b7280"
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 11,
+                  paddingVertical: 7,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 7 }}
+              >
+                {filteredDspPresets.map((preset) => {
+                  const active = dspPresetId === preset.id;
+                  return (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => applyDspPreset(preset.id)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 7,
+                        borderRadius: 10,
+                        backgroundColor: active ? "#10b981" : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                        gap: 1,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#fff",
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {preset.name}
+                      </Text>
+                      <Text
+                        style={{
+                          color: active ? "#064e3b" : "#6b7280",
+                          fontSize: 9,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {preset.tag}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {/* Compact Interactive 10-Band Graphic Equalizer */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+              >
+                {BHAVIN_EQ_LABELS.map((freq, idx) => {
+                  const val = dspBands[idx] ?? 0;
+                  const fillPct = Math.round(((val + 12) / 24) * 100);
+                  return (
+                    <View
+                      key={freq}
+                      style={{
+                        width: 44,
+                        backgroundColor: "#0e1015",
+                        borderRadius: 10,
+                        paddingVertical: 6,
+                        alignItems: "center",
+                        gap: 5,
+                        borderWidth: 1,
+                        borderColor: "#222836",
+                      }}
+                    >
+                      <Pressable
+                        onPress={() => setDspBand(idx, val + 1)}
+                        style={{
+                          width: 28,
+                          height: 24,
+                          borderRadius: 6,
+                          backgroundColor: "#1b2130",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Plus size={12} color="#e5e7eb" />
+                      </Pressable>
+                      <View
+                        style={{
+                          width: 8,
+                          height: 56,
+                          borderRadius: 4,
+                          backgroundColor: "#1f2735",
+                          justifyContent: "flex-end",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: "100%",
+                            height: `${Math.max(6, Math.min(100, fillPct))}%`,
+                            backgroundColor: dspEnabled ? "#10b981" : "#4b5563",
+                            borderRadius: 4,
+                          }}
+                        />
+                      </View>
+                      <Text
+                        style={{
+                          color: val === 0 ? "#9ca3af" : "#10b981",
+                          fontSize: 10,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {val > 0 ? `+${val}` : String(val)}
+                      </Text>
+                      <Pressable
+                        onPress={() => setDspBand(idx, val - 1)}
+                        style={{
+                          width: 28,
+                          height: 24,
+                          borderRadius: 6,
+                          backgroundColor: "#1b2130",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Minus size={12} color="#e5e7eb" />
+                      </Pressable>
+                      <Text
+                        style={{
+                          color: "#9ca3af",
+                          fontSize: 9,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {freq}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+
+              {/* Bass Boost, 3D Spatializer & Loudness Preamp */}
+              <View style={{ gap: 9 }}>
+                <View style={{ gap: 5 }}>
+                  <Text
+                    style={{
+                      color: "#d1d5db",
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    Hardware Bass Boost ({dspBassBoost}%)
+                  </Text>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    {BASS_BOOST_OPTIONS.map((pct) => {
+                      const active = dspBassBoost === pct;
                       return (
                         <Pressable
-                          key={p.profileIndex}
-                          onPress={() => setNuvioRemoteProfileId(p.profileIndex)}
+                          key={pct}
+                          onPress={() => setDspBassBoost(pct)}
                           style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 6,
-                            borderRadius: 999,
+                            flex: 1,
+                            paddingVertical: 7,
+                            borderRadius: 9,
+                            alignItems: "center",
                             backgroundColor: active ? "#10b981" : "#0e1015",
                             borderWidth: 1,
                             borderColor: active ? "#10b981" : "#262c3c",
@@ -1813,414 +2292,318 @@ export default function BhavinSuperHubScreen() {
                               fontWeight: "800",
                             }}
                           >
-                            {p.name}
+                            {pct}%
                           </Text>
                         </Pressable>
                       );
                     })}
-                  </ScrollView>
-                )}
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <Pressable
-                    onPress={async () => {
-                      setNuvioBusy(true);
-                      setNuvioMsg("Syncing with Nuvio Cloud...");
-                      const res = await nuvioCloudSyncNow();
-                      setNuvioMsg(res.message);
-                      setNuvioBusy(false);
-                    }}
-                    disabled={nuvioBusy}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 9,
-                      borderRadius: 10,
-                      backgroundColor: "#10b981",
-                      alignItems: "center",
-                    }}
-                  >
-                    {nuvioBusy ? (
-                      <ActivityIndicator size="small" color="#000" />
-                    ) : (
-                      <Text
-                        style={{
-                          color: "#000",
-                          fontSize: 12,
-                          fontWeight: "800",
-                        }}
-                      >
-                        Sync Now
-                      </Text>
-                    )}
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      clearNuvioAuth();
-                      setNuvioMsg("Signed out of Nuvio Cloud.");
-                    }}
-                    style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 9,
-                      borderRadius: 10,
-                      backgroundColor: "#1f2534",
-                      alignItems: "center",
-                    }}
-                  >
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  <View style={{ flex: 1, gap: 5 }}>
                     <Text
                       style={{
-                        color: "#f87171",
+                        color: "#d1d5db",
                         fontSize: 12,
                         fontWeight: "700",
                       }}
                     >
-                      Sign Out
+                      3D Spatial ({dspVirtualizer}%)
                     </Text>
-                  </Pressable>
-                </View>
-                {nuvioLastSyncAt > 0 && (
-                  <Text style={{ color: "#6ee7b7", fontSize: 10.5 }}>
-                    Last synced: {new Date(nuvioLastSyncAt).toLocaleTimeString()}
-                  </Text>
-                )}
-              </View>
-            ) : (
-              <View style={{ gap: 8 }}>
-                <TextInput
-                  value={nuvioEmailInput}
-                  onChangeText={setNuvioEmailInput}
-                  placeholder="Nuvio account email"
-                  placeholderTextColor="#6b7280"
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  style={{
-                    backgroundColor: "#0e1015",
-                    color: "#fff",
-                    borderRadius: 10,
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                    fontSize: 12.5,
-                    borderWidth: 1,
-                    borderColor: "#252b3b",
-                  }}
-                />
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <TextInput
-                    value={nuvioPassInput}
-                    onChangeText={setNuvioPassInput}
-                    placeholder="Nuvio password"
-                    placeholderTextColor="#6b7280"
-                    secureTextEntry
-                    style={{
-                      flex: 1,
-                      backgroundColor: "#0e1015",
-                      color: "#fff",
-                      borderRadius: 10,
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      fontSize: 12.5,
-                      borderWidth: 1,
-                      borderColor: "#252b3b",
-                    }}
-                  />
-                  <Pressable
-                    onPress={async () => {
-                      setNuvioBusy(true);
-                      setNuvioMsg("Connecting to api.nuvio.tv...");
-                      const res = await nuvioCloudSignIn(
-                        nuvioEmailInput,
-                        nuvioPassInput,
-                      );
-                      setNuvioMsg(res.message);
-                      if (res.ok) setNuvioPassInput("");
-                      setNuvioBusy(false);
-                    }}
-                    disabled={nuvioBusy}
-                    style={{
-                      paddingHorizontal: 14,
-                      borderRadius: 10,
-                      backgroundColor: "#10b981",
-                      justifyContent: "center",
-                      alignItems: "center",
-                    }}
-                  >
-                    {nuvioBusy ? (
-                      <ActivityIndicator size="small" color="#000" />
-                    ) : (
-                      <Text
-                        style={{
-                          color: "#000",
-                          fontSize: 12,
-                          fontWeight: "900",
-                        }}
-                      >
-                        Sync
-                      </Text>
-                    )}
-                  </Pressable>
+                    <View style={{ flexDirection: "row", gap: 4 }}>
+                      {VIRTUALIZER_OPTIONS.map((pct) => {
+                        const active = dspVirtualizer === pct;
+                        return (
+                          <Pressable
+                            key={pct}
+                            onPress={() => setDspVirtualizer(pct)}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 7,
+                              borderRadius: 8,
+                              alignItems: "center",
+                              backgroundColor: active ? "#10b981" : "#0e1015",
+                              borderWidth: 1,
+                              borderColor: active ? "#10b981" : "#262c3c",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? "#000" : "#e5e7eb",
+                                fontSize: 10,
+                                fontWeight: "800",
+                              }}
+                            >
+                              {pct}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View style={{ flex: 1, gap: 5 }}>
+                    <Text
+                      style={{
+                        color: "#d1d5db",
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      Preamp (+{dspPreampDb} dB)
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 4 }}>
+                      {PREAMP_DB_OPTIONS.map((db) => {
+                        const active = Math.round(dspPreampDb) === db;
+                        return (
+                          <Pressable
+                            key={db}
+                            onPress={() => setDspPreampDb(db)}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 7,
+                              borderRadius: 8,
+                              alignItems: "center",
+                              backgroundColor: active ? "#10b981" : "#0e1015",
+                              borderWidth: 1,
+                              borderColor: active ? "#10b981" : "#262c3c",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? "#000" : "#e5e7eb",
+                                fontSize: 10,
+                                fontWeight: "800",
+                              }}
+                            >
+                              +{db}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
                 </View>
               </View>
-            )}
-            {nuvioMsg && (
-              <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "600" }}>
-                {nuvioMsg}
-              </Text>
-            )}
-          </View>
+            </View>
           )}
 
-          {/* Symfonium Premium Native Hardware DSP & 10-Band AutoEQ Console */}
-          {ctrlMatches("symfonium dsp eq equalizer autoeq bass spatial preamp dac") && (
-          <View
-            style={{
-              backgroundColor: "#161922",
-              borderRadius: 16,
-              padding: 15,
-              borderWidth: 1,
-              borderColor: dspEnabled ? "#10b981" : "#242938",
-              gap: 13,
-            }}
-          >
+          {/* Hi-Res 32-bit/192kHz Audio Engine */}
+          {ctrlMatches(
+            "hires audio 32 bit 192 flac pcm sweet fade mix atmos sony 360 loudness cache spotify tidal qobuz amazon",
+          ) && (
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#242938",
+                gap: 12,
               }}
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={{ color: "#10b981", fontSize: 10, fontWeight: "800" }}
-                >
-                  SYMFONIUM AUDIOPHILE HARDWARE DSP
-                </Text>
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
+                <AudioLines size={18} color="#10b981" />
                 <Text
                   style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                 >
-                  10-Band EQ · AutoEQ · Bass · 3D Spatial
+                  Audiophile Hi-Res Engine (32-bit / 192 kHz)
                 </Text>
               </View>
-              <Pressable
-                onPress={() => applyDspPreset("flat")}
-                style={{
-                  padding: 7,
-                  borderRadius: 999,
-                  backgroundColor: "#1e2433",
-                }}
-              >
-                <RotateCcw size={14} color="#9ca3af" />
-              </Pressable>
-              <Switch
-                value={dspEnabled}
-                onValueChange={setDspEnabled}
-                trackColor={{ false: "#2b3242", true: "#059669" }}
-                thumbColor={dspEnabled ? "#ecfdf5" : "#9ca3af"}
-              />
-            </View>
-
-            {/* Symfonium Per-Output Device Detector & Auto-Switch Memory */}
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                backgroundColor: "#0e1015",
-                borderRadius: 10,
-                paddingHorizontal: 11,
-                paddingVertical: 8,
-                borderWidth: 1,
-                borderColor: "#222836",
-                gap: 8,
-              }}
-            >
-              <Pressable
-                onPress={() => setActiveAudioOut(syncDspForCurrentOutput())}
-                style={{ flex: 1 }}
-              >
-                <Text
-                  style={{ color: "#10b981", fontSize: 10.5, fontWeight: "800" }}
-                >
-                  OUTPUT: {activeAudioOut.name.toUpperCase()} (TAP DETECT)
-                </Text>
-                <Text style={{ color: "#9ca3af", fontSize: 10 }}>
-                  Remembers separate AutoEQ per USB DAC / BT / Wired / Speaker
-                </Text>
-              </Pressable>
-              <Switch
-                value={dspAutoSwitchByOutput}
-                onValueChange={setDspAutoSwitchByOutput}
-                trackColor={{ false: "#2b3242", true: "#059669" }}
-                thumbColor={dspAutoSwitchByOutput ? "#ecfdf5" : "#9ca3af"}
-              />
-            </View>
-
-            {/* Searchable 36+ AutoEQ Headphone / IEM / Speaker Profiles */}
-            <TextInput
-              value={dspSearch}
-              onChangeText={setDspSearch}
-              placeholder="Search 36 AutoEQ profiles (Sony XM5, AirPods, Bose, HD600, Sundara...)"
-              placeholderTextColor="#6b7280"
-              style={{
-                backgroundColor: "#0e1015",
-                color: "#fff",
-                borderRadius: 10,
-                paddingHorizontal: 11,
-                paddingVertical: 7,
-                fontSize: 12,
-                borderWidth: 1,
-                borderColor: "#252b3b",
-              }}
-            />
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 7 }}
-            >
-              {filteredDspPresets.map((preset) => {
-                const active = dspPresetId === preset.id;
-                return (
-                  <Pressable
-                    key={preset.id}
-                    onPress={() => applyDspPreset(preset.id)}
-                    style={{
-                      paddingHorizontal: 11,
-                      paddingVertical: 7,
-                      borderRadius: 10,
-                      backgroundColor: active ? "#10b981" : "#0e1015",
-                      borderWidth: 1,
-                      borderColor: active ? "#10b981" : "#262c3c",
-                      gap: 1,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? "#000" : "#fff",
-                        fontSize: 12,
-                        fontWeight: "800",
-                      }}
-                    >
-                      {preset.name}
-                    </Text>
-                    <Text
-                      style={{
-                        color: active ? "#064e3b" : "#6b7280",
-                        fontSize: 9,
-                        fontWeight: "700",
-                      }}
-                    >
-                      {preset.tag}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {/* Compact Interactive 10-Band Graphic Equalizer */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
-            >
-              {BHAVIN_EQ_LABELS.map((freq, idx) => {
-                const val = dspBands[idx] ?? 0;
-                const fillPct = Math.round(((val + 12) / 24) * 100);
-                return (
-                  <View
-                    key={freq}
-                    style={{
-                      width: 44,
-                      backgroundColor: "#0e1015",
-                      borderRadius: 10,
-                      paddingVertical: 6,
-                      alignItems: "center",
-                      gap: 5,
-                      borderWidth: 1,
-                      borderColor: "#222836",
-                    }}
-                  >
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {(
+                  [
+                    {
+                      id: "pcm_32_192",
+                      title: "32-bit / 192 kHz",
+                      sub: "Float PCM · Max Hi-Res",
+                    },
+                    {
+                      id: "hires_flac",
+                      title: "24-bit / 192 kHz",
+                      sub: "Native Lossless FLAC",
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = audioOutputMode === opt.id;
+                  return (
                     <Pressable
-                      onPress={() => setDspBand(idx, val + 1)}
+                      key={opt.id}
+                      onPress={() => setAudioOutputMode(opt.id)}
                       style={{
-                        width: 28,
-                        height: 24,
-                        borderRadius: 6,
-                        backgroundColor: "#1b2130",
-                        alignItems: "center",
-                        justifyContent: "center",
+                        flex: 1,
+                        padding: 12,
+                        borderRadius: 12,
+                        backgroundColor: active ? "#12352c" : "#0e1015",
+                        borderWidth: 1.5,
+                        borderColor: active ? "#10b981" : "#262c3c",
+                        gap: 2,
                       }}
                     >
-                      <Plus size={12} color="#e5e7eb" />
-                    </Pressable>
-                    <View
-                      style={{
-                        width: 8,
-                        height: 56,
-                        borderRadius: 4,
-                        backgroundColor: "#1f2735",
-                        justifyContent: "flex-end",
-                        overflow: "hidden",
-                      }}
-                    >
-                      <View
+                      <Text
                         style={{
-                          width: "100%",
-                          height: `${Math.max(6, Math.min(100, fillPct))}%`,
-                          backgroundColor: dspEnabled ? "#10b981" : "#4b5563",
-                          borderRadius: 4,
+                          color: active ? "#10b981" : "#fff",
+                          fontSize: 13,
+                          fontWeight: "800",
                         }}
-                      />
-                    </View>
-                    <Text
-                      style={{
-                        color: val === 0 ? "#9ca3af" : "#10b981",
-                        fontSize: 10,
-                        fontWeight: "800",
-                      }}
-                    >
-                      {val > 0 ? `+${val}` : String(val)}
-                    </Text>
-                    <Pressable
-                      onPress={() => setDspBand(idx, val - 1)}
-                      style={{
-                        width: 28,
-                        height: 24,
-                        borderRadius: 6,
-                        backgroundColor: "#1b2130",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <Minus size={12} color="#e5e7eb" />
+                      >
+                        {opt.title}
+                      </Text>
+                      <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                        {opt.sub}
+                      </Text>
                     </Pressable>
-                    <Text
-                      style={{
-                        color: "#9ca3af",
-                        fontSize: 9,
-                        fontWeight: "700",
-                      }}
-                    >
-                      {freq}
-                    </Text>
-                  </View>
-                );
-              })}
-            </ScrollView>
+                  );
+                })}
+              </View>
 
-            {/* Bass Boost, 3D Spatializer & Loudness Preamp */}
-            <View style={{ gap: 9 }}>
-              <View style={{ gap: 5 }}>
+              {/* Plexamp Sweet Fades */}
+              <View style={{ gap: 6 }}>
                 <Text
-                  style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+                  style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
                 >
-                  Hardware Bass Boost ({dspBassBoost}%)
+                  Plexamp Sweet Fades (
+                  {sweetFadeSec === 0 ? "Off" : `${sweetFadeSec}s Crossfade`})
                 </Text>
                 <View style={{ flexDirection: "row", gap: 6 }}>
-                  {BASS_BOOST_OPTIONS.map((pct) => {
-                    const active = dspBassBoost === pct;
+                  {[0, 3, 5, 8].map((sec) => {
+                    const active = sweetFadeSec === sec;
                     return (
                       <Pressable
-                        key={pct}
-                        onPress={() => setDspBassBoost(pct)}
+                        key={sec}
+                        onPress={() => setSweetFadeSec(sec)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 7,
+                          borderRadius: 9,
+                          alignItems: "center",
+                          backgroundColor: active ? "#10b981" : "#0e1015",
+                          borderWidth: 1,
+                          borderColor: active ? "#10b981" : "#262c3c",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: active ? "#000" : "#e5e7eb",
+                            fontSize: 11.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          {sec === 0 ? "Off" : `${sec}s`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Symfonium Smart Rolling Offline Cache Cap */}
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                >
+                  Symfonium Rolling Offline Cache (
+                  {offlineCacheCapGb === 0
+                    ? "Unlimited"
+                    : `${offlineCacheCapGb} GB Cap`}
+                  )
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {[2, 5, 10, 0].map((gb) => {
+                    const active = offlineCacheCapGb === gb;
+                    return (
+                      <Pressable
+                        key={gb}
+                        onPress={() => setOfflineCacheCapGb(gb)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 7,
+                          borderRadius: 9,
+                          alignItems: "center",
+                          backgroundColor: active ? "#10b981" : "#0e1015",
+                          borderWidth: 1,
+                          borderColor: active ? "#10b981" : "#262c3c",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: active ? "#000" : "#e5e7eb",
+                            fontSize: 11.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          {gb === 0 ? "∞ Unlim" : `${gb} GB`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Spotify Playlist Mix Mode */}
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                >
+                  Spotify Playlist Mix Transitions (
+                  {playlistMixMode.toUpperCase()})
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {(["off", "auto", "smooth", "club"] as const).map((m) => {
+                    const active = playlistMixMode === m;
+                    return (
+                      <Pressable
+                        key={m}
+                        onPress={() => setPlaylistMixMode(m)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 7,
+                          borderRadius: 9,
+                          alignItems: "center",
+                          backgroundColor: active ? "#10b981" : "#0e1015",
+                          borderWidth: 1,
+                          borderColor: active ? "#10b981" : "#262c3c",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: active ? "#000" : "#e5e7eb",
+                            fontSize: 11,
+                            fontWeight: "800",
+                            textTransform: "capitalize",
+                          }}
+                        >
+                          {m}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Tidal & Amazon Spatial Audio (Dolby Atmos / Sony 360) */}
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                >
+                  Tidal / Amazon Immersive Spatial Audio
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {(
+                    [
+                      { id: "off", label: "Stereo Pure" },
+                      { id: "dolby_atmos", label: "Dolby Atmos" },
+                      { id: "sony_360", label: "Sony 360" },
+                    ] as const
+                  ).map((sp) => {
+                    const active = spatialAudioMode === sp.id;
+                    return (
+                      <Pressable
+                        key={sp.id}
+                        onPress={() => setSpatialAudioMode(sp.id)}
                         style={{
                           flex: 1,
                           paddingVertical: 7,
@@ -2238,7 +2621,7 @@ export default function BhavinSuperHubScreen() {
                             fontWeight: "800",
                           }}
                         >
-                          {pct}%
+                          {sp.label}
                         </Text>
                       </Pressable>
                     );
@@ -2246,342 +2629,33 @@ export default function BhavinSuperHubScreen() {
                 </View>
               </View>
 
-              <View style={{ flexDirection: "row", gap: 10 }}>
-                <View style={{ flex: 1, gap: 5 }}>
+              {/* Tidal / Spotify / Amazon Loudness Normalization */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flex: 1 }}>
                   <Text
-                    style={{
-                      color: "#d1d5db",
-                      fontSize: 12,
-                      fontWeight: "700",
-                    }}
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
                   >
-                    3D Spatial ({dspVirtualizer}%)
+                    Loudness Normalization (ReplayGain)
                   </Text>
-                  <View style={{ flexDirection: "row", gap: 4 }}>
-                    {VIRTUALIZER_OPTIONS.map((pct) => {
-                      const active = dspVirtualizer === pct;
-                      return (
-                        <Pressable
-                          key={pct}
-                          onPress={() => setDspVirtualizer(pct)}
-                          style={{
-                            flex: 1,
-                            paddingVertical: 7,
-                            borderRadius: 8,
-                            alignItems: "center",
-                            backgroundColor: active ? "#10b981" : "#0e1015",
-                            borderWidth: 1,
-                            borderColor: active ? "#10b981" : "#262c3c",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: active ? "#000" : "#e5e7eb",
-                              fontSize: 10,
-                              fontWeight: "800",
-                            }}
-                          >
-                            {pct}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                <View style={{ flex: 1, gap: 5 }}>
-                  <Text
-                    style={{
-                      color: "#d1d5db",
-                      fontSize: 12,
-                      fontWeight: "700",
-                    }}
-                  >
-                    Preamp (+{dspPreampDb} dB)
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Keeps volume consistent across Spotify, Tidal, Qobuz & FLAC
                   </Text>
-                  <View style={{ flexDirection: "row", gap: 4 }}>
-                    {PREAMP_DB_OPTIONS.map((db) => {
-                      const active = Math.round(dspPreampDb) === db;
-                      return (
-                        <Pressable
-                          key={db}
-                          onPress={() => setDspPreampDb(db)}
-                          style={{
-                            flex: 1,
-                            paddingVertical: 7,
-                            borderRadius: 8,
-                            alignItems: "center",
-                            backgroundColor: active ? "#10b981" : "#0e1015",
-                            borderWidth: 1,
-                            borderColor: active ? "#10b981" : "#262c3c",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: active ? "#000" : "#e5e7eb",
-                              fontSize: 10,
-                              fontWeight: "800",
-                            }}
-                          >
-                            +{db}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
                 </View>
+                <Switch
+                  value={loudnessNormalization}
+                  onValueChange={setLoudnessNormalization}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={loudnessNormalization ? "#ecfdf5" : "#9ca3af"}
+                />
               </View>
             </View>
-          </View>
-          )}
-
-          {/* Hi-Res 32-bit/192kHz Audio Engine */}
-          {ctrlMatches("hires audio 32 bit 192 flac pcm sweet fade mix atmos sony 360 loudness cache spotify tidal qobuz amazon") && (
-          <View
-            style={{
-              backgroundColor: "#161922",
-              borderRadius: 16,
-              padding: 15,
-              borderWidth: 1,
-              borderColor: "#242938",
-              gap: 12,
-            }}
-          >
-            <View
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-            >
-              <AudioLines size={18} color="#10b981" />
-              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
-                Audiophile Hi-Res Engine (32-bit / 192 kHz)
-              </Text>
-            </View>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              {(
-                [
-                  {
-                    id: "pcm_32_192",
-                    title: "32-bit / 192 kHz",
-                    sub: "Float PCM · Max Hi-Res",
-                  },
-                  {
-                    id: "hires_flac",
-                    title: "24-bit / 192 kHz",
-                    sub: "Native Lossless FLAC",
-                  },
-                ] as const
-              ).map((opt) => {
-                const active = audioOutputMode === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    onPress={() => setAudioOutputMode(opt.id)}
-                    style={{
-                      flex: 1,
-                      padding: 12,
-                      borderRadius: 12,
-                      backgroundColor: active ? "#12352c" : "#0e1015",
-                      borderWidth: 1.5,
-                      borderColor: active ? "#10b981" : "#262c3c",
-                      gap: 2,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? "#10b981" : "#fff",
-                        fontSize: 13,
-                        fontWeight: "800",
-                      }}
-                    >
-                      {opt.title}
-                    </Text>
-                    <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                      {opt.sub}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Plexamp Sweet Fades */}
-            <View style={{ gap: 6 }}>
-              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
-                Plexamp Sweet Fades ({sweetFadeSec === 0 ? "Off" : `${sweetFadeSec}s Crossfade`})
-              </Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {[0, 3, 5, 8].map((sec) => {
-                  const active = sweetFadeSec === sec;
-                  return (
-                    <Pressable
-                      key={sec}
-                      onPress={() => setSweetFadeSec(sec)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 7,
-                        borderRadius: 9,
-                        alignItems: "center",
-                        backgroundColor: active ? "#10b981" : "#0e1015",
-                        borderWidth: 1,
-                        borderColor: active ? "#10b981" : "#262c3c",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: active ? "#000" : "#e5e7eb",
-                          fontSize: 11.5,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {sec === 0 ? "Off" : `${sec}s`}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Symfonium Smart Rolling Offline Cache Cap */}
-            <View style={{ gap: 6 }}>
-              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
-                Symfonium Rolling Offline Cache ({offlineCacheCapGb === 0 ? "Unlimited" : `${offlineCacheCapGb} GB Cap`})
-              </Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {[2, 5, 10, 0].map((gb) => {
-                  const active = offlineCacheCapGb === gb;
-                  return (
-                    <Pressable
-                      key={gb}
-                      onPress={() => setOfflineCacheCapGb(gb)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 7,
-                        borderRadius: 9,
-                        alignItems: "center",
-                        backgroundColor: active ? "#10b981" : "#0e1015",
-                        borderWidth: 1,
-                        borderColor: active ? "#10b981" : "#262c3c",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: active ? "#000" : "#e5e7eb",
-                          fontSize: 11.5,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {gb === 0 ? "∞ Unlim" : `${gb} GB`}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Spotify Playlist Mix Mode */}
-            <View style={{ gap: 6 }}>
-              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
-                Spotify Playlist Mix Transitions ({playlistMixMode.toUpperCase()})
-              </Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {(["off", "auto", "smooth", "club"] as const).map((m) => {
-                  const active = playlistMixMode === m;
-                  return (
-                    <Pressable
-                      key={m}
-                      onPress={() => setPlaylistMixMode(m)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 7,
-                        borderRadius: 9,
-                        alignItems: "center",
-                        backgroundColor: active ? "#10b981" : "#0e1015",
-                        borderWidth: 1,
-                        borderColor: active ? "#10b981" : "#262c3c",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: active ? "#000" : "#e5e7eb",
-                          fontSize: 11,
-                          fontWeight: "800",
-                          textTransform: "capitalize",
-                        }}
-                      >
-                        {m}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Tidal & Amazon Spatial Audio (Dolby Atmos / Sony 360) */}
-            <View style={{ gap: 6 }}>
-              <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
-                Tidal / Amazon Immersive Spatial Audio
-              </Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {(
-                  [
-                    { id: "off", label: "Stereo Pure" },
-                    { id: "dolby_atmos", label: "Dolby Atmos" },
-                    { id: "sony_360", label: "Sony 360" },
-                  ] as const
-                ).map((sp) => {
-                  const active = spatialAudioMode === sp.id;
-                  return (
-                    <Pressable
-                      key={sp.id}
-                      onPress={() => setSpatialAudioMode(sp.id)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 7,
-                        borderRadius: 9,
-                        alignItems: "center",
-                        backgroundColor: active ? "#10b981" : "#0e1015",
-                        borderWidth: 1,
-                        borderColor: active ? "#10b981" : "#262c3c",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: active ? "#000" : "#e5e7eb",
-                          fontSize: 11,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {sp.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Tidal / Spotify / Amazon Loudness Normalization */}
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
-                  Loudness Normalization (ReplayGain)
-                </Text>
-                <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                  Keeps volume consistent across Spotify, Tidal, Qobuz & FLAC
-                </Text>
-              </View>
-              <Switch
-                value={loudnessNormalization}
-                onValueChange={setLoudnessNormalization}
-                trackColor={{ false: "#2b3242", true: "#059669" }}
-                thumbColor={loudnessNormalization ? "#ecfdf5" : "#9ca3af"}
-              />
-            </View>
-          </View>
           )}
 
           {/* Video Quality, Stretch-Ignore-Notch & 100% Acoustic Sync */}
@@ -2705,7 +2779,9 @@ export default function BhavinSuperHubScreen() {
             }}
           >
             <View style={{ gap: 2 }}>
-              <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "800" }}>
+              <Text
+                style={{ color: "#10b981", fontSize: 11, fontWeight: "800" }}
+              >
                 TIVIMATE PREMIUM + NUVIO · PRE-IMPORTED FROM YOUR BACKUP
               </Text>
               <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
@@ -2863,8 +2939,14 @@ export default function BhavinSuperHubScreen() {
               }}
             >
               <View style={{ flex: 1 }}>
-                <Text style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}>
-                  EPG Time-Shift Offset ({iptvEpgOffsetHours >= 0 ? `+${iptvEpgOffsetHours}` : iptvEpgOffsetHours}h)
+                <Text
+                  style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                >
+                  EPG Time-Shift Offset (
+                  {iptvEpgOffsetHours >= 0
+                    ? `+${iptvEpgOffsetHours}`
+                    : iptvEpgOffsetHours}
+                  h)
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
                   Adjust guide clock for UK / India / custom timezones
@@ -2895,7 +2977,13 @@ export default function BhavinSuperHubScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: "#10b981",
+                      fontSize: 11,
+                      fontWeight: "800",
+                    }}
+                  >
                     0h
                   </Text>
                 </Pressable>
@@ -2917,7 +3005,9 @@ export default function BhavinSuperHubScreen() {
 
             {/* TiviMate Custom IPTV User-Agent */}
             <View style={{ gap: 5 }}>
-              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+              >
                 Custom IPTV User-Agent (Optional)
               </Text>
               <TextInput
@@ -2941,7 +3031,9 @@ export default function BhavinSuperHubScreen() {
 
             {/* TiviMate Xtream Codes Playlist Merger */}
             <View style={{ gap: 6 }}>
-              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+              >
                 Optional Xtream Codes Playlist (Host · User · Pass)
               </Text>
               <TextInput
@@ -2964,7 +3056,9 @@ export default function BhavinSuperHubScreen() {
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <TextInput
                   value={xtreamUser}
-                  onChangeText={(v) => setXtreamConfig(xtreamHost, v, xtreamPass)}
+                  onChangeText={(v) =>
+                    setXtreamConfig(xtreamHost, v, xtreamPass)
+                  }
                   placeholder="Username"
                   placeholderTextColor="#6b7280"
                   autoCapitalize="none"
@@ -2982,7 +3076,9 @@ export default function BhavinSuperHubScreen() {
                 />
                 <TextInput
                   value={xtreamPass}
-                  onChangeText={(v) => setXtreamConfig(xtreamHost, xtreamUser, v)}
+                  onChangeText={(v) =>
+                    setXtreamConfig(xtreamHost, xtreamUser, v)
+                  }
                   placeholder="Password"
                   placeholderTextColor="#6b7280"
                   secureTextEntry
@@ -3003,7 +3099,9 @@ export default function BhavinSuperHubScreen() {
 
             {/* Optional Extra M3U Playlist URL */}
             <View style={{ gap: 5 }}>
-              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+              >
                 Optional Extra M3U Playlist URL
               </Text>
               <TextInput
@@ -3027,7 +3125,9 @@ export default function BhavinSuperHubScreen() {
 
             {/* Optional Extra Stremio Addon URL */}
             <View style={{ gap: 6 }}>
-              <Text style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+              >
                 Optional Extra Stremio / Nuvio Addon Manifest
               </Text>
               <View style={{ flexDirection: "row", gap: 8 }}>
@@ -3326,7 +3426,9 @@ export default function BhavinSuperHubScreen() {
                 >
                   PRIVADOVPN LIVE TUNNEL · STREAM PRIVACY & PROXY
                 </Text>
-                <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
                   Built-In PrivadoVPN (HTTP Streams)
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
@@ -3398,7 +3500,9 @@ export default function BhavinSuperHubScreen() {
           )}
 
           {/* MYTVOnline3 / Nuvio Full Backup & Restore (JSON) */}
-          {ctrlMatches("backup restore export import json settings transfer") && (
+          {ctrlMatches(
+            "backup restore export import json settings transfer",
+          ) && (
             <View
               style={{
                 backgroundColor: "#161922",
@@ -3415,12 +3519,14 @@ export default function BhavinSuperHubScreen() {
                 >
                   MYTVONLINE3 · FULL BACKUP & RESTORE
                 </Text>
-                <Text style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
                   Export / Restore All Settings & Favorites
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  Transfers EQ, Pinned Groups, Sports Teams, Reminders, Folders &
-                  Watchlist in 1 tap.
+                  Transfers EQ, Pinned Groups, Sports Teams, Reminders, Folders
+                  & Watchlist in 1 tap.
                 </Text>
               </View>
               <Pressable
@@ -3438,7 +3544,9 @@ export default function BhavinSuperHubScreen() {
                   alignItems: "center",
                 }}
               >
-                <Text style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}>
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
                   Copy Full Backup JSON
                 </Text>
               </Pressable>
@@ -3475,7 +3583,11 @@ export default function BhavinSuperHubScreen() {
                   }}
                 >
                   <Text
-                    style={{ color: "#10b981", fontSize: 12, fontWeight: "900" }}
+                    style={{
+                      color: "#10b981",
+                      fontSize: 12,
+                      fontWeight: "900",
+                    }}
                   >
                     Restore
                   </Text>

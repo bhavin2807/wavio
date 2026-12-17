@@ -29,6 +29,7 @@ import { useAudioMuseAnchors } from "@/hooks/audioMuse/useAudioMuseAnchors";
 import { useMoodCentroids } from "@/hooks/audioMuse/useMoodCentroids";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import { useSettingsToast } from "@/hooks/useSettingsToast";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import { audioMuseErrorMessage } from "@/services/audioMuse";
 import {
   clampSimilarResults,
@@ -39,7 +40,6 @@ import {
   type SimilaritySeed,
 } from "@/services/audioMuse/similar";
 import type { AudioMuseMoodCentroid } from "@/services/audioMuse/types";
-import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
 import type { Child } from "@/services/openSubsonic/types";
 import useBhavinSettings from "@/stores/bhavinSettings";
@@ -61,16 +61,56 @@ function centroidLabel(centroid: AudioMuseMoodCentroid): string {
 // Built-in rich mood catalog so Mood Playlists ALWAYS work via DeepSeek-V3.2
 // even before AudioMuse finishes clustering the local library.
 const FALLBACK_AI_MOODS: { value: string; label: string; desc: string }[] = [
-  { value: "Romantic Bollywood", label: "Romantic & Love", desc: "Arijit, Shreya, Atif · Soulful ballads" },
-  { value: "Party & Dance", label: "Party & Dance", desc: "High-energy club & wedding bangers" },
-  { value: "Chill & Lofi", label: "Chill & Lofi", desc: "Late-night acoustic & mellow vibes" },
-  { value: "Sad & Heartbreak", label: "Sad & Emotional", desc: "Deep emotional melodies" },
-  { value: "Workout & Pump", label: "Workout & Gym", desc: "High-BPM adrenaline & bass" },
-  { value: "Sufi & Devotional", label: "Sufi & Soulful", desc: "Rahat, AR Rahman, Coke Studio" },
-  { value: "90s Retro Gold", label: "90s Evergreen Retro", desc: "Kumar Sanu, Udit, Alka, Kishore" },
-  { value: "Gujarati Garba & Folk", label: "Gujarati Garba & Folk", desc: "Aditya Gadhvi, Jigardan, folk hits" },
-  { value: "Road Trip & Drive", label: "Highway Road Trip", desc: "Feel-good cruising & sing-alongs" },
-  { value: "Focus & Instrumental", label: "Focus & Study", desc: "Calm instrumentals & ambient" },
+  {
+    value: "Romantic Bollywood",
+    label: "Romantic & Love",
+    desc: "Arijit, Shreya, Atif · Soulful ballads",
+  },
+  {
+    value: "Party & Dance",
+    label: "Party & Dance",
+    desc: "High-energy club & wedding bangers",
+  },
+  {
+    value: "Chill & Lofi",
+    label: "Chill & Lofi",
+    desc: "Late-night acoustic & mellow vibes",
+  },
+  {
+    value: "Sad & Heartbreak",
+    label: "Sad & Emotional",
+    desc: "Deep emotional melodies",
+  },
+  {
+    value: "Workout & Pump",
+    label: "Workout & Gym",
+    desc: "High-BPM adrenaline & bass",
+  },
+  {
+    value: "Sufi & Devotional",
+    label: "Sufi & Soulful",
+    desc: "Rahat, AR Rahman, Coke Studio",
+  },
+  {
+    value: "90s Retro Gold",
+    label: "90s Evergreen Retro",
+    desc: "Kumar Sanu, Udit, Alka, Kishore",
+  },
+  {
+    value: "Gujarati Garba & Folk",
+    label: "Gujarati Garba & Folk",
+    desc: "Aditya Gadhvi, Jigardan, folk hits",
+  },
+  {
+    value: "Road Trip & Drive",
+    label: "Highway Road Trip",
+    desc: "Feel-good cruising & sing-alongs",
+  },
+  {
+    value: "Focus & Instrumental",
+    label: "Focus & Study",
+    desc: "Calm instrumentals & ambient",
+  },
 ];
 
 /**
@@ -132,7 +172,9 @@ export default function MoodPlaylistScreen() {
       moodNames.length > 0
         ? moodNames.map((name) => ({
             value: name,
-            label: t(`app.audiomuse.mood.moods.${name}`, { defaultValue: name }),
+            label: t(`app.audiomuse.mood.moods.${name}`, {
+              defaultValue: name,
+            }),
             description: t("app.audiomuse.mood.styleCount", {
               count: moodCentroids?.[name]?.length ?? 0,
             }),
@@ -238,7 +280,9 @@ export default function MoodPlaylistScreen() {
 
     const runDeepSeekMood = async () => {
       const custom = customMoodPrompt.trim();
-      const styleText = selectedCentroid ? ` (${centroidLabel(selectedCentroid)})` : "";
+      const styleText = selectedCentroid
+        ? ` (${centroidLabel(selectedCentroid)})`
+        : "";
       const moodPrompt = custom
         ? `${custom}${mood ? ` · ${selectedMoodLabel || mood}` : ""} mood playlist`
         : `${selectedMoodLabel || mood || heading}${styleText} mood playlist`;

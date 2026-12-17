@@ -14,6 +14,7 @@ export const GLOBAL_KEYS = [
   "podcastPlayed",
   "musicFolders",
   "radioStations",
+  "bhavinSettingsStore",
 ] as const;
 
 // Credentials removed from a store's persisted `state` before it goes into a
@@ -43,6 +44,13 @@ export const BACKUP_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> =
     audioMuseStore: ["apiToken", "isConnected", "fingerprintSecret"],
     audiobookshelfStore: ["accessToken", "refreshToken", "isConnected"],
     gpodderSyncStore: ["password", "isConnected"],
+    // Xtream password and Nuvio session tokens; host/user/email stay so a
+    // restore can prompt for the password / fresh sign-in.
+    bhavinSettingsStore: [
+      "xtreamPass",
+      "nuvioAccessToken",
+      "nuvioRefreshToken",
+    ],
   };
 
 // Global stores deliberately left out of a backup. A backup leaves the device

@@ -34,7 +34,8 @@
               "Heading",
               "LinkText",
               "SelectInputText",
-              "SelectSectionHeaderText"
+              "SelectSectionHeaderText",
+              "RNText"
             ]
           }
         }

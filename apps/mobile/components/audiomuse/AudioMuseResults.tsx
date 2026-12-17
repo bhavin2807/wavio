@@ -14,12 +14,12 @@ import { useWithoutUnrecommended } from "@/hooks/useHiddenTracks";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import useSearchMusicFolderIds from "@/hooks/useSearchMusicFolderIds";
 import { useTrackListPress } from "@/hooks/useTrackListPress";
+import type { Child } from "@/services/openSubsonic/types";
 import useAudioMuse, {
   type AudioMuseIndexScope,
   selectEmptyReason,
 } from "@/stores/audioMuse";
 import { useCurrentMusicFolderIds } from "@/stores/musicFolders";
-import type { Child } from "@/services/openSubsonic/types";
 import type { QueueSource } from "@/stores/queue";
 import { loadingData } from "@/utils/loadingData";
 
@@ -61,12 +61,13 @@ export default function AudioMuseResults({
   const selectedFolderIds = useCurrentMusicFolderIds();
   const searchFolderIds = useSearchMusicFolderIds();
   const hasDirect = Boolean(directTracks && directTracks.length > 0);
-  const { data, isLoading: hydrating, error: hydrateError } = useHydratedTracks(
-    hasDirect ? [] : itemIds,
-    {
-      musicFolderIds: isSearch ? searchFolderIds : selectedFolderIds,
-    },
-  );
+  const {
+    data,
+    isLoading: hydrating,
+    error: hydrateError,
+  } = useHydratedTracks(hasDirect ? [] : itemIds, {
+    musicFolderIds: isSearch ? searchFolderIds : selectedFolderIds,
+  });
   const isLoading = hasDirect ? false : hydrating;
   const error = hasDirect ? null : hydrateError;
   const recommendable = useWithoutUnrecommended(data?.tracks);
@@ -124,7 +125,10 @@ export default function AudioMuseResults({
           {header}
           <VStack className="gap-y-1 px-6">
             {aiNote ? (
-              <Text className="text-emerald-400 text-xs font-semibold" numberOfLines={2}>
+              <Text
+                className="text-emerald-400 text-xs font-semibold"
+                numberOfLines={2}
+              >
                 ✨ {aiNote}
               </Text>
             ) : null}

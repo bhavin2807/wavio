@@ -192,7 +192,13 @@ export default function BhavinWatchTabScreen() {
   const wrapLiveUrl = useCallback(
     (u?: string) =>
       u
-        ? wrapBhavinVpnStreamUrl(u, vpnMode, vpnAllowLan, authUsername, authPassword)
+        ? wrapBhavinVpnStreamUrl(
+            u,
+            vpnMode,
+            vpnAllowLan,
+            authUsername,
+            authPassword,
+          )
         : u,
     [vpnMode, vpnAllowLan, authUsername, authPassword],
   );
@@ -246,7 +252,10 @@ export default function BhavinWatchTabScreen() {
   const dismissIptvReminder = useBhavinSettings((s) => s.dismissIptvReminder);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
-    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 15000);
+    const id = setInterval(
+      () => setNowSec(Math.floor(Date.now() / 1000)),
+      15000,
+    );
     return () => clearInterval(id);
   }, []);
   const dueReminder = useMemo(
@@ -354,9 +363,9 @@ export default function BhavinWatchTabScreen() {
 
   // Server Cloud DVR + Local Device PVR Recordings Library & Series Auto-Record State
   const [dvrLoading, setDvrLoading] = useState(false);
-  const [serverRecordings, setServerRecordings] = useState<BhavinDvrRecording[]>(
-    [],
-  );
+  const [serverRecordings, setServerRecordings] = useState<
+    BhavinDvrRecording[]
+  >([]);
   const [seriesRules, setSeriesRules] = useState<BhavinDvrSeriesRule[]>([]);
   const [localRecordings, setLocalRecordings] = useState<
     BhavinLocalRecording[]
@@ -705,7 +714,10 @@ export default function BhavinWatchTabScreen() {
         const code = preferredLanguages[i];
         if (code === "gu" && low.includes("gujarati")) return i;
         if (code === "kn" && low.includes("kannada")) return i;
-        if (code === "bho" && (low.includes("bihari") || low.includes("bhojpuri")))
+        if (
+          code === "bho" &&
+          (low.includes("bihari") || low.includes("bhojpuri"))
+        )
           return i;
         if (code === "hi" && low.includes("hindi")) return i;
       }
@@ -713,13 +725,21 @@ export default function BhavinWatchTabScreen() {
       return 50;
     };
     const counts = new Map<string, number>();
-    for (const c of visibleChannels) counts.set(c.group, (counts.get(c.group) ?? 0) + 1);
-    const derived = [...counts.entries()].map(([name, count]) => ({ name, count }));
+    for (const c of visibleChannels)
+      counts.set(c.group, (counts.get(c.group) ?? 0) + 1);
+    const derived = [...counts.entries()].map(([name, count]) => ({
+      name,
+      count,
+    }));
     return derived
       .filter((g) => !hiddenGrpSet.has(g.name.toLowerCase()))
       .sort((a, b) => {
-        const ap = pinnedIptvGroups.includes(a.name) ? -100 : langPriority(a.name);
-        const bp = pinnedIptvGroups.includes(b.name) ? -100 : langPriority(b.name);
+        const ap = pinnedIptvGroups.includes(a.name)
+          ? -100
+          : langPriority(a.name);
+        const bp = pinnedIptvGroups.includes(b.name)
+          ? -100
+          : langPriority(b.name);
         return ap - bp;
       });
   }, [visibleChannels, iptvHiddenGroups, pinnedIptvGroups, preferredLanguages]);
@@ -728,13 +748,12 @@ export default function BhavinWatchTabScreen() {
     const q = iptvQuery.trim();
     // Global typo-tolerant search ALWAYS searches ALL visible channels & EPG titles!
     if (q) {
-      return visibleChannels
-        .filter((c) =>
-          fuzzyMatch(
-            `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
-            q,
-          ),
-        )
+      return visibleChannels.filter((c) =>
+        fuzzyMatch(
+          `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
+          q,
+        ),
+      );
     }
     let list = visibleChannels;
     if (selectedGroup === "FAVORITES") {
@@ -858,7 +877,8 @@ export default function BhavinWatchTabScreen() {
         });
         return;
       }
-      const pool = sportsChannels.length >= 6 ? sportsChannels : visibleChannels;
+      const pool =
+        sportsChannels.length >= 6 ? sportsChannels : visibleChannels;
       if (!pool.length) return;
       const idx = ch ? pool.findIndex((c) => c.id === ch.id) : slotIdx;
       const nextCh = pool[(idx + 1 + pool.length) % pool.length];
@@ -1009,7 +1029,7 @@ export default function BhavinWatchTabScreen() {
             let score = 0;
             preferredLanguages.forEach((code, idx) => {
               const rx = langKeywords[code];
-              if (rx && rx.test(hay)) score += Math.max(2, 10 - idx * 2);
+              if (rx?.test(hay)) score += Math.max(2, 10 - idx * 2);
             });
             if (/dual|multi/i.test(hay)) score += 2;
             return score;
@@ -1102,28 +1122,29 @@ export default function BhavinWatchTabScreen() {
           const resumeMs = cw && cw.streamId === targetId ? cw.positionMs : 0;
           // iOS cannot present player modal over detail modal: close detail first.
           setDetailCard(null);
-          const presentPlayer = () => setPlayerState({
-            visible: true,
-            title: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
-            subtitle: autoPlayCtx.ep
-              ? `S${autoPlayCtx.ep.season}E${autoPlayCtx.ep.episode} · ${autoPlayCtx.ep.title}`
-              : autoPlayCtx.card.year,
-            isLive: false,
-            sources: playable,
-            initialSourceIdx: 0,
-            startPositionMs: resumeMs,
-            externalSubtitles: subs,
-            cinemaResumeKey: {
-              id: autoPlayCtx.card.id,
-              type: autoPlayCtx.card.type,
-              name: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
-              poster: autoPlayCtx.meta?.poster || autoPlayCtx.card.poster,
-              streamId: targetId,
-              season: autoPlayCtx.ep?.season,
-              episode: autoPlayCtx.ep?.episode,
-              episodeTitle: autoPlayCtx.ep?.title,
-            },
-          });
+          const presentPlayer = () =>
+            setPlayerState({
+              visible: true,
+              title: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
+              subtitle: autoPlayCtx.ep
+                ? `S${autoPlayCtx.ep.season}E${autoPlayCtx.ep.episode} · ${autoPlayCtx.ep.title}`
+                : autoPlayCtx.card.year,
+              isLive: false,
+              sources: playable,
+              initialSourceIdx: 0,
+              startPositionMs: resumeMs,
+              externalSubtitles: subs,
+              cinemaResumeKey: {
+                id: autoPlayCtx.card.id,
+                type: autoPlayCtx.card.type,
+                name: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
+                poster: autoPlayCtx.meta?.poster || autoPlayCtx.card.poster,
+                streamId: targetId,
+                season: autoPlayCtx.ep?.season,
+                episode: autoPlayCtx.ep?.episode,
+                episodeTitle: autoPlayCtx.ep?.title,
+              },
+            });
           if (Platform.OS === "ios") setTimeout(presentPlayer, 400);
           else presentPlayer();
         }
@@ -1158,7 +1179,11 @@ export default function BhavinWatchTabScreen() {
         setDetailMeta(meta);
         if (card.type === "movie") {
           const streamId = meta?.imdbId || card.imdbId || card.id;
-          void loadStreamsForTarget("movie", streamId, { card, meta, ep: null });
+          void loadStreamsForTarget("movie", streamId, {
+            card,
+            meta,
+            ep: null,
+          });
         } else if (meta?.videos?.length) {
           const seasons = Array.from(
             new Set(meta.videos.map((v) => v.season).filter((s) => s > 0)),
@@ -1209,32 +1234,32 @@ export default function BhavinWatchTabScreen() {
         detailCard.type === "series" && selectedEpisode
           ? selectedEpisode.id
           : detailMeta?.imdbId || detailCard.id;
-      const resumeMs =
-        cw && cw.streamId === targetStreamId ? cw.positionMs : 0;
+      const resumeMs = cw && cw.streamId === targetStreamId ? cw.positionMs : 0;
 
       setDetailCard(null);
-      const presentPlayer = () => setPlayerState({
-        visible: true,
-        title: detailMeta?.name || detailCard.name,
-        subtitle: selectedEpisode
-          ? `S${selectedEpisode.season}E${selectedEpisode.episode} · ${selectedEpisode.title}`
-          : detailCard.year,
-        isLive: false,
-        sources: playable,
-        initialSourceIdx: idx,
-        startPositionMs: resumeMs,
-        externalSubtitles: resolvedSubtitles,
-        cinemaResumeKey: {
-          id: detailCard.id,
-          type: detailCard.type,
-          name: detailMeta?.name || detailCard.name,
-          poster: detailMeta?.poster || detailCard.poster,
-          streamId: targetStreamId,
-          season: selectedEpisode?.season,
-          episode: selectedEpisode?.episode,
-          episodeTitle: selectedEpisode?.title,
-        },
-      });
+      const presentPlayer = () =>
+        setPlayerState({
+          visible: true,
+          title: detailMeta?.name || detailCard.name,
+          subtitle: selectedEpisode
+            ? `S${selectedEpisode.season}E${selectedEpisode.episode} · ${selectedEpisode.title}`
+            : detailCard.year,
+          isLive: false,
+          sources: playable,
+          initialSourceIdx: idx,
+          startPositionMs: resumeMs,
+          externalSubtitles: resolvedSubtitles,
+          cinemaResumeKey: {
+            id: detailCard.id,
+            type: detailCard.type,
+            name: detailMeta?.name || detailCard.name,
+            poster: detailMeta?.poster || detailCard.poster,
+            streamId: targetStreamId,
+            season: selectedEpisode?.season,
+            episode: selectedEpisode?.episode,
+            episodeTitle: selectedEpisode?.title,
+          },
+        });
       if (Platform.OS === "ios") setTimeout(presentPlayer, 400);
       else presentPlayer();
     },
@@ -1262,7 +1287,7 @@ export default function BhavinWatchTabScreen() {
   // Nuvio Next Episode lookup for seamless auto-play countdown
   const nextEpisode = useMemo(() => {
     const key = playerState.cinemaResumeKey;
-    if (!key || key.type !== "series" || !detailMeta?.videos?.length) {
+    if (key?.type !== "series" || !detailMeta?.videos?.length) {
       return null;
     }
     const sorted = [...detailMeta.videos]
@@ -1345,7 +1370,9 @@ export default function BhavinWatchTabScreen() {
   const renderMultiviewPane = (slotIdx: number, compact = false) => {
     const ch = multiSlots[slotIdx];
     const sIdx = multiStreamIdxs[slotIdx] ?? 0;
-    const streamUrl = wrapLiveUrl(ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url);
+    const streamUrl = wrapLiveUrl(
+      ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url,
+    );
     const audioOn = multiAudioSlot === slotIdx;
 
     return (
@@ -1390,7 +1417,9 @@ export default function BhavinWatchTabScreen() {
               padding: 6,
             }}
           >
-            <Text style={{ color: "#9ca3af", fontSize: 11, textAlign: "center" }}>
+            <Text
+              style={{ color: "#9ca3af", fontSize: 11, textAlign: "center" }}
+            >
               Screen {slotIdx + 1} · Tap Pick
             </Text>
           </View>
@@ -1601,7 +1630,9 @@ export default function BhavinWatchTabScreen() {
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "900" }}>
+              <Text
+                style={{ color: "#10b981", fontSize: 11, fontWeight: "900" }}
+              >
                 LANGUAGE PROFILE (LIVE TV · CINEMA · AUDIO · AI)
               </Text>
               <Pressable onPress={() => setShowLangPicker(false)}>
@@ -1615,9 +1646,15 @@ export default function BhavinWatchTabScreen() {
             >
               {[
                 { label: "Gujarati + Hindi", langs: ["gu", "hi", "en"] },
-                { label: "Bihari / Bhojpuri + Hindi", langs: ["bho", "hi", "en"] },
+                {
+                  label: "Bihari / Bhojpuri + Hindi",
+                  langs: ["bho", "hi", "en"],
+                },
                 { label: "Kannada + Hindi", langs: ["kn", "hi", "en"] },
-                { label: "All Indian + English", langs: ["hi", "gu", "kn", "bho", "en"] },
+                {
+                  label: "All Indian + English",
+                  langs: ["hi", "gu", "kn", "bho", "en"],
+                },
               ].map((preset) => (
                 <Pressable
                   key={preset.label}
@@ -1631,7 +1668,13 @@ export default function BhavinWatchTabScreen() {
                     borderColor: "#38bdf8",
                   }}
                 >
-                  <Text style={{ color: "#bae6fd", fontSize: 10.5, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: "#bae6fd",
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
                     {preset.label}
                   </Text>
                 </Pressable>
@@ -1715,9 +1758,7 @@ export default function BhavinWatchTabScreen() {
               >
                 <Icon
                   size={12}
-                  color={
-                    active ? "#000" : id === "dvr" ? "#ef4444" : "#9ca3af"
-                  }
+                  color={active ? "#000" : id === "dvr" ? "#ef4444" : "#9ca3af"}
                 />
                 <Text
                   numberOfLines={1}
@@ -1764,7 +1805,9 @@ export default function BhavinWatchTabScreen() {
             >
               {dvrToast}
             </Text>
-            <Text style={{ color: "#10b981", fontSize: 10.5, fontWeight: "900" }}>
+            <Text
+              style={{ color: "#10b981", fontSize: 10.5, fontWeight: "900" }}
+            >
               Open DVR →
             </Text>
           </Pressable>
@@ -1786,7 +1829,14 @@ export default function BhavinWatchTabScreen() {
               paddingVertical: 8,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 7,
+                flex: 1,
+              }}
+            >
               <Clock size={14} color="#f59e0b" />
               <View style={{ flex: 1 }}>
                 <Text
@@ -1941,14 +1991,76 @@ export default function BhavinWatchTabScreen() {
           )}
 
           <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#121722", borderRadius: 14, padding: 11, borderWidth: 1, borderColor: "#232b3d" }}>
-              <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: "#12352c", alignItems: "center", justifyContent: "center" }}><Tv size={19} color="#10b981" /></View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: "#fff", fontWeight: "900", fontSize: 13 }}>Bhavin profile</Text>
-                <Text numberOfLines={1} style={{ color: "#9ca3af", fontSize: 11 }}>{visibleChannels.length} channels · {iptvFavoriteIds.length} favourites · {iptvRecentIds.length} recent{iptvCustomM3uUrl ? " · Custom M3U" : ""}{xtreamHost ? " · Xtream" : ""}</Text>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                backgroundColor: "#121722",
+                borderRadius: 14,
+                padding: 11,
+                borderWidth: 1,
+                borderColor: "#232b3d",
+              }}
+            >
+              <View
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 12,
+                  backgroundColor: "#12352c",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Tv size={19} color="#10b981" />
               </View>
-              <Pressable onPress={() => setSelectedGroup("FAVORITES")} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#1b2130" }}><Text style={{ color: "#f59e0b", fontWeight: "900", fontSize: 11 }}>★ Favourites</Text></Pressable>
-              <Pressable onPress={() => setSelectedGroup("RECENT")} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#1b2130" }}><Text style={{ color: "#6ee7b7", fontWeight: "900", fontSize: 11 }}>Recent</Text></Pressable>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{ color: "#fff", fontWeight: "900", fontSize: 13 }}
+                >
+                  Bhavin profile
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{ color: "#9ca3af", fontSize: 11 }}
+                >
+                  {visibleChannels.length} channels · {iptvFavoriteIds.length}{" "}
+                  favourites · {iptvRecentIds.length} recent
+                  {iptvCustomM3uUrl ? " · Custom M3U" : ""}
+                  {xtreamHost ? " · Xtream" : ""}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setSelectedGroup("FAVORITES")}
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  backgroundColor: "#1b2130",
+                }}
+              >
+                <Text
+                  style={{ color: "#f59e0b", fontWeight: "900", fontSize: 11 }}
+                >
+                  ★ Favourites
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setSelectedGroup("RECENT")}
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  backgroundColor: "#1b2130",
+                }}
+              >
+                <Text
+                  style={{ color: "#6ee7b7", fontWeight: "900", fontSize: 11 }}
+                >
+                  Recent
+                </Text>
+              </Pressable>
               <Pressable
                 onPress={() =>
                   setVpnMode(
@@ -1959,10 +2071,27 @@ export default function BhavinWatchTabScreen() {
                         : "off",
                   )
                 }
-                style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: vpnMode === "off" ? "#3a1d1d" : "#12352c", borderWidth: 1, borderColor: vpnMode === "off" ? "#7f1d1d" : "#10b981" }}
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  backgroundColor: vpnMode === "off" ? "#3a1d1d" : "#12352c",
+                  borderWidth: 1,
+                  borderColor: vpnMode === "off" ? "#7f1d1d" : "#10b981",
+                }}
               >
-                <Text style={{ color: vpnMode === "off" ? "#fca5a5" : "#6ee7b7", fontWeight: "900", fontSize: 11 }}>
-                  {vpnMode === "off" ? "🛡 VPN: OFF" : vpnMode === "http_only" ? "🛡 VPN: HTTP" : "🛡 VPN: ALL"}
+                <Text
+                  style={{
+                    color: vpnMode === "off" ? "#fca5a5" : "#6ee7b7",
+                    fontWeight: "900",
+                    fontSize: 11,
+                  }}
+                >
+                  {vpnMode === "off"
+                    ? "🛡 VPN: OFF"
+                    : vpnMode === "http_only"
+                      ? "🛡 VPN: HTTP"
+                      : "🛡 VPN: ALL"}
                 </Text>
               </Pressable>
             </View>
@@ -2015,40 +2144,41 @@ export default function BhavinWatchTabScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 6 }}
             >
-              {iptvRecentIds.length >= 1 && (() => {
-                const lastId = iptvRecentIds[1] ?? iptvRecentIds[0];
-                const lastCh = visibleChannels.find((c) => c.id === lastId);
-                if (!lastCh) return null;
-                return (
-                  <Pressable
-                    onPress={() => openChannelPlayer(lastCh)}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
-                      borderRadius: 999,
-                      backgroundColor: "#12352c",
-                      borderWidth: 1,
-                      borderColor: "#10b981",
-                    }}
-                  >
-                    <RotateCcw size={11} color="#10b981" />
-                    <Text
-                      numberOfLines={1}
+              {iptvRecentIds.length >= 1 &&
+                (() => {
+                  const lastId = iptvRecentIds[1] ?? iptvRecentIds[0];
+                  const lastCh = visibleChannels.find((c) => c.id === lastId);
+                  if (!lastCh) return null;
+                  return (
+                    <Pressable
+                      onPress={() => openChannelPlayer(lastCh)}
                       style={{
-                        color: "#6ee7b7",
-                        fontSize: 10.5,
-                        fontWeight: "900",
-                        maxWidth: 130,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: "#12352c",
+                        borderWidth: 1,
+                        borderColor: "#10b981",
                       }}
                     >
-                      Last: {lastCh.name}
-                    </Text>
-                  </Pressable>
-                );
-              })()}
+                      <RotateCcw size={11} color="#10b981" />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: "#6ee7b7",
+                          fontSize: 10.5,
+                          fontWeight: "900",
+                          maxWidth: 130,
+                        }}
+                      >
+                        Last: {lastCh.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })()}
               <Pressable
                 onPress={() => setCategoryBuilderOpen(true)}
                 style={{
@@ -2064,7 +2194,13 @@ export default function BhavinWatchTabScreen() {
                 }}
               >
                 <FolderPlus size={11} color="#38bdf8" />
-                <Text style={{ color: "#bae6fd", fontSize: 10.5, fontWeight: "800" }}>
+                <Text
+                  style={{
+                    color: "#bae6fd",
+                    fontSize: 10.5,
+                    fontWeight: "800",
+                  }}
+                >
                   + Category
                 </Text>
               </Pressable>
@@ -2083,8 +2219,15 @@ export default function BhavinWatchTabScreen() {
                 }}
               >
                 <EyeOff size={11} color="#f59e0b" />
-                <Text style={{ color: "#fde68a", fontSize: 10.5, fontWeight: "800" }}>
-                  Multi-Hide ({iptvHiddenGroups.length + iptvHiddenChannelNames.length})
+                <Text
+                  style={{
+                    color: "#fde68a",
+                    fontSize: 10.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  Multi-Hide (
+                  {iptvHiddenGroups.length + iptvHiddenChannelNames.length})
                 </Text>
               </Pressable>
             </ScrollView>
@@ -2167,87 +2310,126 @@ export default function BhavinWatchTabScreen() {
               iptvLoading && channels.length === 0 ? (
                 <View style={{ paddingVertical: 40, alignItems: "center" }}>
                   <ActivityIndicator size="large" color="#10b981" />
-                  <Text style={{ color: "#9ca3af", marginTop: 10, fontSize: 13 }}>Loading channels and EPG…</Text>
+                  <Text
+                    style={{ color: "#9ca3af", marginTop: 10, fontSize: 13 }}
+                  >
+                    Loading channels and EPG…
+                  </Text>
                 </View>
               ) : (
-                <View style={{ paddingVertical: 40, alignItems: "center", gap: 6 }}>
+                <View
+                  style={{ paddingVertical: 40, alignItems: "center", gap: 6 }}
+                >
                   <Tv size={28} color="#374151" />
-                  <Text style={{ color: "#e5e7eb", fontWeight: "800" }}>No channels here yet</Text>
-                  <Text style={{ color: "#9ca3af", fontSize: 12 }}>Try All Channels, another category, or refresh.</Text>
+                  <Text style={{ color: "#e5e7eb", fontWeight: "800" }}>
+                    No channels here yet
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 12 }}>
+                    Try All Channels, another category, or refresh.
+                  </Text>
                 </View>
               )
             }
             renderItem={({ item: ch, index }) => {
-                const isFav = iptvFavoriteIds.includes(ch.id);
-                const isPreviewing = previewChannel?.id === ch.id;
-                return (
-                  <Pressable
-                    key={ch.id}
-                    onPress={() => openChannelPlayer(ch)}
-                    onLongPress={() => {
-                      setPreviewStreamIdx(0);
-                      setPreviewChannel(ch);
-                    }}
+              const isFav = iptvFavoriteIds.includes(ch.id);
+              const isPreviewing = previewChannel?.id === ch.id;
+              return (
+                <Pressable
+                  key={ch.id}
+                  onPress={() => openChannelPlayer(ch)}
+                  onLongPress={() => {
+                    setPreviewStreamIdx(0);
+                    setPreviewChannel(ch);
+                  }}
+                  style={{
+                    backgroundColor: isPreviewing ? "#122923" : "#161922",
+                    borderRadius: 14,
+                    padding: 12,
+                    borderWidth: 1,
+                    borderColor: isPreviewing ? "#10b981" : "#232836",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 11,
+                  }}
+                >
+                  <Text
                     style={{
-                      backgroundColor: isPreviewing ? "#122923" : "#161922",
-                      borderRadius: 14,
-                      padding: 12,
-                      borderWidth: 1,
-                      borderColor: isPreviewing ? "#10b981" : "#232836",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 11,
+                      width: 30,
+                      textAlign: "center",
+                      color: "#6b7280",
+                      fontWeight: "900",
+                      fontSize: 12,
                     }}
                   >
-                    <Text style={{ width: 30, textAlign: "center", color: "#6b7280", fontWeight: "900", fontSize: 12 }}>{index + 1}</Text>
-                    {ch.logo ? (
-                      <Image
-                        source={{ uri: ch.logo }}
+                    {index + 1}
+                  </Text>
+                  {ch.logo ? (
+                    <Image
+                      source={{ uri: ch.logo }}
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 10,
+                        backgroundColor: "#0e1015",
+                      }}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 10,
+                        backgroundColor: "#1f2534",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Tv size={19} color="#10b981" />
+                    </View>
+                  )}
+
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
                         style={{
-                          width: 44,
-                          height: 44,
-                          borderRadius: 10,
-                          backgroundColor: "#0e1015",
-                        }}
-                        resizeMode="contain"
-                      />
-                    ) : (
-                      <View
-                        style={{
-                          width: 44,
-                          height: 44,
-                          borderRadius: 10,
-                          backgroundColor: "#1f2534",
-                          alignItems: "center",
-                          justifyContent: "center",
+                          color: "#fff",
+                          fontSize: 14,
+                          fontWeight: "800",
+                          flexShrink: 1,
                         }}
                       >
-                        <Tv size={19} color="#10b981" />
-                      </View>
-                    )}
-
-                    <View style={{ flex: 1, gap: 3 }}>
+                        {ch.name}
+                      </Text>
                       <View
                         style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 6,
+                          backgroundColor: "#12352c",
+                          paddingHorizontal: 5,
+                          paddingVertical: 1.5,
+                          borderRadius: 4,
                         }}
                       >
                         <Text
-                          numberOfLines={1}
                           style={{
-                            color: "#fff",
-                            fontSize: 14,
+                            color: "#10b981",
+                            fontSize: 9,
                             fontWeight: "800",
-                            flexShrink: 1,
                           }}
                         >
-                          {ch.name}
+                          {ch.quality}
                         </Text>
+                      </View>
+                      {ch.backupCount > 0 && (
                         <View
                           style={{
-                            backgroundColor: "#12352c",
+                            backgroundColor: "#1e293b",
                             paddingHorizontal: 5,
                             paddingVertical: 1.5,
                             borderRadius: 4,
@@ -2255,144 +2437,126 @@ export default function BhavinWatchTabScreen() {
                         >
                           <Text
                             style={{
-                              color: "#10b981",
+                              color: "#38bdf8",
                               fontSize: 9,
                               fontWeight: "800",
                             }}
                           >
-                            {ch.quality}
+                            +{ch.backupCount} BK
                           </Text>
                         </View>
-                        {ch.backupCount > 0 && (
-                          <View
-                            style={{
-                              backgroundColor: "#1e293b",
-                              paddingHorizontal: 5,
-                              paddingVertical: 1.5,
-                              borderRadius: 4,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                color: "#38bdf8",
-                                fontSize: 9,
-                                fontWeight: "800",
-                              }}
-                            >
-                              +{ch.backupCount} BK
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-
-                      {iptvShowEpg && ch.now ? (
-                        <View style={{ gap: 3 }}>
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              color: "#e5e7eb",
-                              fontSize: 11.5,
-                              fontWeight: "600",
-                            }}
-                          >
-                            {ch.now.title}
-                          </Text>
-                          <View
-                            style={{
-                              height: 3.5,
-                              borderRadius: 2,
-                              backgroundColor: "#262d3d",
-                              overflow: "hidden",
-                            }}
-                          >
-                            <View
-                              style={{
-                                width: `${Math.round((ch.now.progress ?? 0) * 100)}%`,
-                                height: "100%",
-                                backgroundColor: "#10b981",
-                              }}
-                            />
-                          </View>
-                          {ch.next ? (
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: "#6b7280", fontSize: 10 }}
-                            >
-                              Next: {ch.next.title} (
-                              {formatClockTime(ch.next.start, iptvEpgOffsetHours)})
-                            </Text>
-                          ) : null}
-                        </View>
-                      ) : (
-                        <Text
-                          numberOfLines={1}
-                          style={{ color: "#9ca3af", fontSize: 11 }}
-                        >
-                          {ch.group} · Hold for Mini-Preview
-                        </Text>
                       )}
                     </View>
 
-                    <View style={{ alignItems: "center", gap: 8 }}>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          toggleIptvFavorite(ch.id);
-                        }}
-                        hitSlop={8}
+                    {iptvShowEpg && ch.now ? (
+                      <View style={{ gap: 3 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: "#e5e7eb",
+                            fontSize: 11.5,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {ch.now.title}
+                        </Text>
+                        <View
+                          style={{
+                            height: 3.5,
+                            borderRadius: 2,
+                            backgroundColor: "#262d3d",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: `${Math.round((ch.now.progress ?? 0) * 100)}%`,
+                              height: "100%",
+                              backgroundColor: "#10b981",
+                            }}
+                          />
+                        </View>
+                        {ch.next ? (
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: "#6b7280", fontSize: 10 }}
+                          >
+                            Next: {ch.next.title} (
+                            {formatClockTime(ch.next.start, iptvEpgOffsetHours)}
+                            )
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: "#9ca3af", fontSize: 11 }}
                       >
-                        <Star
-                          size={17}
-                          color={isFav ? "#f59e0b" : "#6b7280"}
-                          fill={isFav ? "#f59e0b" : "none"}
-                        />
-                      </Pressable>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          void handleScheduleDvr(
-                            ch,
-                            ch.now?.title || ch.name,
-                            ch.now?.start,
-                            ch.now?.stop,
-                            false,
-                          );
-                        }}
-                        hitSlop={8}
-                      >
-                        <Circle size={14} color="#ef4444" fill="#ef4444" />
-                      </Pressable>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          void openEpgGuide(ch);
-                        }}
-                        hitSlop={8}
-                      >
-                        <CalendarDays size={15} color="#9ca3af" />
-                      </Pressable>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          setFolderModalChannel(ch);
-                        }}
-                        hitSlop={8}
-                      >
-                        <Folder size={14} color="#10b981" />
-                      </Pressable>
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          toggleHideIptvChannel(ch.name);
-                        }}
-                        hitSlop={8}
-                      >
-                        <EyeOff size={14} color="#6b7280" />
-                      </Pressable>
-                    </View>
-                  </Pressable>
-                );
-              }}
+                        {ch.group} · Hold for Mini-Preview
+                      </Text>
+                    )}
+                  </View>
+
+                  <View style={{ alignItems: "center", gap: 8 }}>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        toggleIptvFavorite(ch.id);
+                      }}
+                      hitSlop={8}
+                    >
+                      <Star
+                        size={17}
+                        color={isFav ? "#f59e0b" : "#6b7280"}
+                        fill={isFav ? "#f59e0b" : "none"}
+                      />
+                    </Pressable>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        void handleScheduleDvr(
+                          ch,
+                          ch.now?.title || ch.name,
+                          ch.now?.start,
+                          ch.now?.stop,
+                          false,
+                        );
+                      }}
+                      hitSlop={8}
+                    >
+                      <Circle size={14} color="#ef4444" fill="#ef4444" />
+                    </Pressable>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        void openEpgGuide(ch);
+                      }}
+                      hitSlop={8}
+                    >
+                      <CalendarDays size={15} color="#9ca3af" />
+                    </Pressable>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setFolderModalChannel(ch);
+                      }}
+                      hitSlop={8}
+                    >
+                      <Folder size={14} color="#10b981" />
+                    </Pressable>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        toggleHideIptvChannel(ch.name);
+                      }}
+                      hitSlop={8}
+                    >
+                      <EyeOff size={14} color="#6b7280" />
+                    </Pressable>
+                  </View>
+                </Pressable>
+              );
+            }}
           />
         </View>
       )}
@@ -2450,7 +2614,9 @@ export default function BhavinWatchTabScreen() {
                 justifyContent: "space-between",
               }}
             >
-              <Text style={{ color: "#10b981", fontSize: 11.5, fontWeight: "800" }}>
+              <Text
+                style={{ color: "#10b981", fontSize: 11.5, fontWeight: "800" }}
+              >
                 24-HOUR CABLE EPG · {epgFilteredChannels.length} CHANNELS
                 {epgGridLoading ? " · Loading 24h..." : ""}
                 {iptvEpgOffsetHours !== 0
@@ -2471,163 +2637,164 @@ export default function BhavinWatchTabScreen() {
             }}
           >
             {epgFilteredChannels.map((ch) => (
-                <Pressable
-                  key={`epg-${ch.id}`}
-                  onPress={() => openChannelPlayer(ch)}
+              <Pressable
+                key={`epg-${ch.id}`}
+                onPress={() => openChannelPlayer(ch)}
+                style={{
+                  flexDirection: "row",
+                  backgroundColor: "#141822",
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: "#232836",
+                  overflow: "hidden",
+                }}
+              >
+                {/* Left Channel Column */}
+                <View
                   style={{
-                    flexDirection: "row",
-                    backgroundColor: "#141822",
-                    borderRadius: 12,
-                    borderWidth: 1,
-                    borderColor: "#232836",
-                    overflow: "hidden",
+                    width: 108,
+                    padding: 9,
+                    backgroundColor: "#10131b",
+                    borderRightWidth: 1,
+                    borderRightColor: "#232836",
+                    justifyContent: "center",
+                    gap: 4,
                   }}
                 >
-                  {/* Left Channel Column */}
-                  <View
+                  <Text
+                    numberOfLines={2}
                     style={{
-                      width: 108,
-                      padding: 9,
-                      backgroundColor: "#10131b",
-                      borderRightWidth: 1,
-                      borderRightColor: "#232836",
-                      justifyContent: "center",
-                      gap: 4,
+                      color: "#fff",
+                      fontSize: 11.5,
+                      fontWeight: "800",
                     }}
                   >
-                    <Text
-                      numberOfLines={2}
+                    {ch.name}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: "#6b7280", fontSize: 9.5 }}
+                  >
+                    {ch.group}
+                  </Text>
+                </View>
+
+                {/* Right Horizontal Programme Timeline */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{
+                    padding: 7,
+                    gap: 7,
+                    alignItems: "stretch",
+                  }}
+                >
+                  {ch.now && (
+                    <Pressable
+                      onPress={() => openChannelPlayer(ch)}
                       style={{
-                        color: "#fff",
-                        fontSize: 11.5,
-                        fontWeight: "800",
+                        width: 190,
+                        backgroundColor: "#12352c",
+                        borderRadius: 9,
+                        padding: 8,
+                        borderWidth: 1,
+                        borderColor: "#10b981",
+                        justifyContent: "space-between",
+                        gap: 4,
                       }}
                     >
-                      {ch.name}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: "#6b7280", fontSize: 9.5 }}
-                    >
-                      {ch.group}
-                    </Text>
-                  </View>
-
-                  {/* Right Horizontal Programme Timeline */}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{
-                      padding: 7,
-                      gap: 7,
-                      alignItems: "stretch",
-                    }}
-                  >
-                    {ch.now && (
-                      <Pressable
-                        onPress={() => openChannelPlayer(ch)}
+                      <View
                         style={{
-                          width: 190,
-                          backgroundColor: "#12352c",
-                          borderRadius: 9,
-                          padding: 8,
-                          borderWidth: 1,
-                          borderColor: "#10b981",
+                          flexDirection: "row",
                           justifyContent: "space-between",
-                          gap: 4,
+                          alignItems: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#10b981",
+                            fontSize: 9.5,
+                            fontWeight: "900",
+                          }}
+                        >
+                          ● LIVE NOW
+                        </Text>
+                        <Text style={{ color: "#a7f3d0", fontSize: 9.5 }}>
+                          {formatClockTime(ch.now.start, iptvEpgOffsetHours)}–
+                          {formatClockTime(ch.now.stop, iptvEpgOffsetHours)}
+                        </Text>
+                      </View>
+                      <Text
+                        numberOfLines={2}
+                        style={{
+                          color: "#fff",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {ch.now.title}
+                      </Text>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          marginTop: 3,
                         }}
                       >
                         <View
                           style={{
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            alignItems: "center",
+                            flex: 1,
+                            height: 3.5,
+                            borderRadius: 2,
+                            backgroundColor: "#0a221c",
+                            overflow: "hidden",
+                            marginRight: 6,
+                          }}
+                        >
+                          <View
+                            style={{
+                              width: `${Math.round((ch.now.progress ?? 0.35) * 100)}%`,
+                              height: "100%",
+                              backgroundColor: "#10b981",
+                            }}
+                          />
+                        </View>
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            void handleScheduleDvr(
+                              ch,
+                              ch.now?.title ?? ch.name,
+                              ch.now?.start ?? 0,
+                              ch.now?.stop ?? 0,
+                              false,
+                            );
+                          }}
+                          hitSlop={6}
+                          style={{
+                            paddingHorizontal: 6,
+                            paddingVertical: 2,
+                            borderRadius: 999,
+                            backgroundColor: "#dc2626",
                           }}
                         >
                           <Text
                             style={{
-                              color: "#10b981",
-                              fontSize: 9.5,
+                              color: "#fff",
+                              fontSize: 8.5,
                               fontWeight: "900",
                             }}
                           >
-                            ● LIVE NOW
+                            ⏺ Rec
                           </Text>
-                          <Text style={{ color: "#a7f3d0", fontSize: 9.5 }}>
-                            {formatClockTime(ch.now.start, iptvEpgOffsetHours)}–
-                            {formatClockTime(ch.now.stop, iptvEpgOffsetHours)}
-                          </Text>
-                        </View>
-                        <Text
-                          numberOfLines={2}
-                          style={{
-                            color: "#fff",
-                            fontSize: 11.5,
-                            fontWeight: "800",
-                          }}
-                        >
-                          {ch.now.title}
-                        </Text>
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              marginTop: 3,
-                            }}
-                          >
-                            <View
-                              style={{
-                                flex: 1,
-                                height: 3.5,
-                                borderRadius: 2,
-                                backgroundColor: "#0a221c",
-                                overflow: "hidden",
-                                marginRight: 6,
-                              }}
-                            >
-                              <View
-                                style={{
-                                  width: `${Math.round((ch.now.progress ?? 0.35) * 100)}%`,
-                                  height: "100%",
-                                  backgroundColor: "#10b981",
-                                }}
-                              />
-                            </View>
-                            <Pressable
-                              onPress={(e) => {
-                                e.stopPropagation();
-                                void handleScheduleDvr(
-                                  ch,
-                                  ch.now!.title,
-                                  ch.now!.start,
-                                  ch.now!.stop,
-                                  false,
-                                );
-                              }}
-                              hitSlop={6}
-                              style={{
-                                paddingHorizontal: 6,
-                                paddingVertical: 2,
-                                borderRadius: 999,
-                                backgroundColor: "#dc2626",
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  color: "#fff",
-                                  fontSize: 8.5,
-                                  fontWeight: "900",
-                                }}
-                              >
-                                ⏺ Rec
-                              </Text>
-                            </Pressable>
-                          </View>
-                      </Pressable>
-                    )}
+                        </Pressable>
+                      </View>
+                    </Pressable>
+                  )}
 
-                    {ch.next && (() => {
+                  {ch.next &&
+                    (() => {
                       const nextProg = ch.next;
                       const remId = `${ch.id}:${nextProg.start}`;
                       const isReminded = iptvReminders.some(
@@ -2780,156 +2947,153 @@ export default function BhavinWatchTabScreen() {
                         </Pressable>
                       );
                     })()}
-                    {/* Full 24-Hour Horizontal EPG Slots beyond Up Next */}
-                    {(epgGrid24h[ch.id] ?? [])
-                      .filter(
-                        (p) =>
-                          !p.isLive &&
-                          (!ch.next || p.start !== ch.next.start),
-                      )
-                      .slice(0, 22)
-                      .map((prog, pidx) => {
-                        const remId = `${ch.id}:${prog.start}`;
-                        const isReminded = iptvReminders.some(
-                          (r) => r.id === remId,
-                        );
-                        return (
-                          <Pressable
-                            key={`24h-${ch.id}-${prog.start}-${pidx}`}
-                            onPress={() => void openEpgGuide(ch)}
+                  {/* Full 24-Hour Horizontal EPG Slots beyond Up Next */}
+                  {(epgGrid24h[ch.id] ?? [])
+                    .filter(
+                      (p) =>
+                        !p.isLive && (!ch.next || p.start !== ch.next.start),
+                    )
+                    .slice(0, 22)
+                    .map((prog, pidx) => {
+                      const remId = `${ch.id}:${prog.start}`;
+                      const isReminded = iptvReminders.some(
+                        (r) => r.id === remId,
+                      );
+                      return (
+                        <Pressable
+                          key={`24h-${ch.id}-${prog.start}-${pidx}`}
+                          onPress={() => void openEpgGuide(ch)}
+                          style={{
+                            width: 176,
+                            backgroundColor: isReminded ? "#261e0c" : "#161b27",
+                            borderRadius: 9,
+                            padding: 8,
+                            borderWidth: 1,
+                            borderColor: isReminded ? "#f59e0b" : "#252c3e",
+                            justifyContent: "space-between",
+                            gap: 4,
+                          }}
+                        >
+                          <View
                             style={{
-                              width: 176,
-                              backgroundColor: isReminded
-                                ? "#261e0c"
-                                : "#161b27",
-                              borderRadius: 9,
-                              padding: 8,
-                              borderWidth: 1,
-                              borderColor: isReminded ? "#f59e0b" : "#252c3e",
+                              flexDirection: "row",
                               justifyContent: "space-between",
+                              alignItems: "center",
                               gap: 4,
                             }}
                           >
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                gap: 4,
-                              }}
-                            >
-                              <Text style={{ color: "#9ca3af", fontSize: 9 }}>
-                                {formatClockTime(prog.start, iptvEpgOffsetHours)}–
-                                {formatClockTime(prog.stop, iptvEpgOffsetHours)}
-                              </Text>
-                              <Pressable
-                                onPress={(e) => {
-                                  e.stopPropagation();
-                                  toggleIptvReminder({
-                                    id: remId,
-                                    channelId: ch.id,
-                                    channelName: ch.name,
-                                    title: prog.title,
-                                    startSec: prog.start,
-                                  });
-                                }}
-                                hitSlop={5}
-                                style={{
-                                  paddingHorizontal: 5,
-                                  paddingVertical: 1.5,
-                                  borderRadius: 999,
-                                  backgroundColor: isReminded
-                                    ? "#f59e0b"
-                                    : "#252c3e",
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    color: isReminded ? "#000" : "#e5e7eb",
-                                    fontSize: 8,
-                                    fontWeight: "900",
-                                  }}
-                                >
-                                  {isReminded ? "Set" : "Remind"}
-                                </Text>
-                              </Pressable>
-                            </View>
-                            <Text
-                              numberOfLines={2}
-                              style={{
-                                color: "#e5e7eb",
-                                fontSize: 10.5,
-                                fontWeight: "700",
-                              }}
-                            >
-                              {prog.title}
+                            <Text style={{ color: "#9ca3af", fontSize: 9 }}>
+                              {formatClockTime(prog.start, iptvEpgOffsetHours)}–
+                              {formatClockTime(prog.stop, iptvEpgOffsetHours)}
                             </Text>
-                            <View style={{ flexDirection: "row", gap: 4 }}>
-                              <Pressable
-                                onPress={(e) => {
-                                  e.stopPropagation();
-                                  void handleScheduleDvr(
-                                    ch,
-                                    prog.title,
-                                    prog.start,
-                                    prog.stop,
-                                    false,
-                                  );
-                                }}
-                                hitSlop={4}
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                toggleIptvReminder({
+                                  id: remId,
+                                  channelId: ch.id,
+                                  channelName: ch.name,
+                                  title: prog.title,
+                                  startSec: prog.start,
+                                });
+                              }}
+                              hitSlop={5}
+                              style={{
+                                paddingHorizontal: 5,
+                                paddingVertical: 1.5,
+                                borderRadius: 999,
+                                backgroundColor: isReminded
+                                  ? "#f59e0b"
+                                  : "#252c3e",
+                              }}
+                            >
+                              <Text
                                 style={{
-                                  paddingHorizontal: 6,
-                                  paddingVertical: 2,
-                                  borderRadius: 999,
-                                  backgroundColor: "#7f1d1d",
+                                  color: isReminded ? "#000" : "#e5e7eb",
+                                  fontSize: 8,
+                                  fontWeight: "900",
                                 }}
                               >
-                                <Text
-                                  style={{
-                                    color: "#fecaca",
-                                    fontSize: 8,
-                                    fontWeight: "900",
-                                  }}
-                                >
-                                  ⏺ Rec
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                onPress={(e) => {
-                                  e.stopPropagation();
-                                  void handleScheduleDvr(
-                                    ch,
-                                    prog.title,
-                                    prog.start,
-                                    prog.stop,
-                                    true,
-                                  );
-                                }}
-                                hitSlop={4}
+                                {isReminded ? "Set" : "Remind"}
+                              </Text>
+                            </Pressable>
+                          </View>
+                          <Text
+                            numberOfLines={2}
+                            style={{
+                              color: "#e5e7eb",
+                              fontSize: 10.5,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {prog.title}
+                          </Text>
+                          <View style={{ flexDirection: "row", gap: 4 }}>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                void handleScheduleDvr(
+                                  ch,
+                                  prog.title,
+                                  prog.start,
+                                  prog.stop,
+                                  false,
+                                );
+                              }}
+                              hitSlop={4}
+                              style={{
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: "#7f1d1d",
+                              }}
+                            >
+                              <Text
                                 style={{
-                                  paddingHorizontal: 6,
-                                  paddingVertical: 2,
-                                  borderRadius: 999,
-                                  backgroundColor: "#12352c",
+                                  color: "#fecaca",
+                                  fontSize: 8,
+                                  fontWeight: "900",
                                 }}
                               >
-                                <Text
-                                  style={{
-                                    color: "#6ee7b7",
-                                    fontSize: 8,
-                                    fontWeight: "900",
-                                  }}
-                                >
-                                  🔁 Series
-                                </Text>
-                              </Pressable>
-                            </View>
-                          </Pressable>
-                        );
-                      })}
-                  </ScrollView>
-                </Pressable>
-              ))}
+                                ⏺ Rec
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                void handleScheduleDvr(
+                                  ch,
+                                  prog.title,
+                                  prog.start,
+                                  prog.stop,
+                                  true,
+                                );
+                              }}
+                              hitSlop={4}
+                              style={{
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: "#12352c",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: "#6ee7b7",
+                                  fontSize: 8,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                🔁 Series
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                </ScrollView>
+              </Pressable>
+            ))}
           </ScrollView>
         </View>
       )}
@@ -3526,7 +3690,11 @@ export default function BhavinWatchTabScreen() {
                   }}
                 >
                   <Text
-                    style={{ color: "#e5e7eb", fontSize: 10.5, fontWeight: "800" }}
+                    style={{
+                      color: "#e5e7eb",
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
                   >
                     ★ {pr.name} ({pr.layout})
                   </Text>
@@ -3663,14 +3831,24 @@ export default function BhavinWatchTabScreen() {
                 gap: 8,
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 7,
+                  flex: 1,
+                }}
+              >
                 <HardDrive size={17} color="#ef4444" />
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: "#fff", fontSize: 14.5, fontWeight: "900" }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 14.5, fontWeight: "900" }}
+                  >
                     TeleDrive Cloud DVR + Device PVR
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    Auto-Archives to TeleDrive (/Bhavin-DVR) · Never Uses Google Drive · Series Auto-Rec
+                    Auto-Archives to TeleDrive (/Bhavin-DVR) · Never Uses Google
+                    Drive · Series Auto-Rec
                   </Text>
                 </View>
               </View>
@@ -3690,8 +3868,14 @@ export default function BhavinWatchTabScreen() {
               </Pressable>
             </View>
             <Text style={{ color: "#cbd5e1", fontSize: 11, lineHeight: 16 }}>
-              Tap <Text style={{ color: "#f87171", fontWeight: "900" }}>⏺ Rec</Text> on any Live TV channel, EPG show, or Full Guide to record on VPS 1 (keeps recording even when phone is off!), or tap{" "}
-              <Text style={{ color: "#6ee7b7", fontWeight: "900" }}>🔁 Series</Text> to auto-record every airing automatically.
+              Tap{" "}
+              <Text style={{ color: "#f87171", fontWeight: "900" }}>⏺ Rec</Text>{" "}
+              on any Live TV channel, EPG show, or Full Guide to record on VPS 1
+              (keeps recording even when phone is off!), or tap{" "}
+              <Text style={{ color: "#6ee7b7", fontWeight: "900" }}>
+                🔁 Series
+              </Text>{" "}
+              to auto-record every airing automatically.
             </Text>
           </View>
 
@@ -3723,7 +3907,8 @@ export default function BhavinWatchTabScreen() {
                     }}
                   >
                     <Text style={{ color: "#9ca3af", fontSize: 12 }}>
-                      No active or scheduled recordings yet. Tap ⏺ on any Live channel or EPG show!
+                      No active or scheduled recordings yet. Tap ⏺ on any Live
+                      channel or EPG show!
                     </Text>
                   </View>
                 ) : (
@@ -3758,7 +3943,11 @@ export default function BhavinWatchTabScreen() {
                           </Text>
                           <Text
                             numberOfLines={1}
-                            style={{ color: "#fff", fontSize: 13.5, fontWeight: "800" }}
+                            style={{
+                              color: "#fff",
+                              fontSize: 13.5,
+                              fontWeight: "800",
+                            }}
                           >
                             {rec.title}
                           </Text>
@@ -3774,7 +3963,9 @@ export default function BhavinWatchTabScreen() {
                           <Pressable
                             onPress={async () => {
                               await stopBhavinDvr(rec.id);
-                              showDvrToast(`Stopped recording "${rec.title}" — saved to Cloud DVR!`);
+                              showDvrToast(
+                                `Stopped recording "${rec.title}" — saved to Cloud DVR!`,
+                              );
                               setTimeout(() => void loadDvrLibrary(), 1200);
                             }}
                             style={{
@@ -3788,7 +3979,13 @@ export default function BhavinWatchTabScreen() {
                             }}
                           >
                             <Square size={11} color="#fff" fill="#fff" />
-                            <Text style={{ color: "#fff", fontSize: 11, fontWeight: "900" }}>
+                            <Text
+                              style={{
+                                color: "#fff",
+                                fontSize: 11,
+                                fontWeight: "900",
+                              }}
+                            >
                               Stop
                             </Text>
                           </Pressable>
@@ -3829,7 +4026,8 @@ export default function BhavinWatchTabScreen() {
             </Text>
             {seriesRules.length === 0 ? (
               <Text style={{ color: "#6b7280", fontSize: 11.5 }}>
-                Tap "🔁 Series" on any show in EPG to auto-record every episode or match automatically.
+                Tap "🔁 Series" on any show in EPG to auto-record every episode
+                or match automatically.
               </Text>
             ) : (
               seriesRules.map((rule) => (
@@ -3847,17 +4045,29 @@ export default function BhavinWatchTabScreen() {
                     gap: 8,
                   }}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      flex: 1,
+                    }}
+                  >
                     <Repeat size={15} color="#10b981" />
                     <View style={{ flex: 1 }}>
                       <Text
                         numberOfLines={1}
-                        style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}
+                        style={{
+                          color: "#fff",
+                          fontSize: 13,
+                          fontWeight: "800",
+                        }}
                       >
                         {rule.keyword}
                       </Text>
                       <Text style={{ color: "#a7f3d0", fontSize: 10.5 }}>
-                        {rule.channel_name || "Any matching channel"} · ±{rule.padding_min}m pad
+                        {rule.channel_name || "Any matching channel"} · ±
+                        {rule.padding_min}m pad
                       </Text>
                     </View>
                   </View>
@@ -3898,12 +4108,14 @@ export default function BhavinWatchTabScreen() {
                 </Text>
                 {doneRecs.length === 0 ? (
                   <Text style={{ color: "#6b7280", fontSize: 11.5 }}>
-                    Completed Server DVR recordings appear here — playable on Phone, TV, Firestick, iPhone, Windows & Mac!
+                    Completed Server DVR recordings appear here — playable on
+                    Phone, TV, Firestick, iPhone, Windows & Mac!
                   </Text>
                 ) : (
                   doneRecs.map((rec) => {
                     const mb = ((rec.bytes || 0) / (1024 * 1024)).toFixed(1);
-                    const canPlay = rec.status === "completed" && Boolean(rec.playUrl);
+                    const canPlay =
+                      rec.status === "completed" && Boolean(rec.playUrl);
                     return (
                       <Pressable
                         key={rec.id}
@@ -3960,7 +4172,11 @@ export default function BhavinWatchTabScreen() {
                         <View style={{ flex: 1, gap: 2 }}>
                           <Text
                             numberOfLines={1}
-                            style={{ color: "#fff", fontSize: 13.5, fontWeight: "800" }}
+                            style={{
+                              color: "#fff",
+                              fontSize: 13.5,
+                              fontWeight: "800",
+                            }}
                           >
                             {rec.title}
                           </Text>
@@ -4014,7 +4230,8 @@ export default function BhavinWatchTabScreen() {
             </Text>
             {localRecordings.length === 0 ? (
               <Text style={{ color: "#6b7280", fontSize: 11.5 }}>
-                Recordings captured with the live player REC button are saved to Movies/BhavinPVR and appear right here for offline playback!
+                Recordings captured with the live player REC button are saved to
+                Movies/BhavinPVR and appear right here for offline playback!
               </Text>
             ) : (
               localRecordings.map((lrec) => {
@@ -4069,7 +4286,11 @@ export default function BhavinWatchTabScreen() {
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text
                         numberOfLines={1}
-                        style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}
+                        style={{
+                          color: "#fff",
+                          fontSize: 13,
+                          fontWeight: "800",
+                        }}
                       >
                         {lrec.name.replace(/\.ts$/i, "")}
                       </Text>
@@ -4485,7 +4706,9 @@ export default function BhavinWatchTabScreen() {
                 )}
 
                 {/* Multi-Platform ERDB / IMDb / TMDB Ratings Pills */}
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}
+                >
                   {(detailMeta?.ratings?.imdb || detailMeta?.imdbRating) && (
                     <View
                       style={{
@@ -4498,9 +4721,14 @@ export default function BhavinWatchTabScreen() {
                       }}
                     >
                       <Text
-                        style={{ color: "#fde68a", fontSize: 10, fontWeight: "900" }}
+                        style={{
+                          color: "#fde68a",
+                          fontSize: 10,
+                          fontWeight: "900",
+                        }}
                       >
-                        IMDb ★ {detailMeta?.ratings?.imdb || detailMeta?.imdbRating}
+                        IMDb ★{" "}
+                        {detailMeta?.ratings?.imdb || detailMeta?.imdbRating}
                       </Text>
                     </View>
                   )}
@@ -4516,7 +4744,11 @@ export default function BhavinWatchTabScreen() {
                       }}
                     >
                       <Text
-                        style={{ color: "#7dd3fc", fontSize: 10, fontWeight: "900" }}
+                        style={{
+                          color: "#7dd3fc",
+                          fontSize: 10,
+                          fontWeight: "900",
+                        }}
                       >
                         TMDB {detailMeta.ratings.tmdb}
                       </Text>
@@ -4532,7 +4764,11 @@ export default function BhavinWatchTabScreen() {
                       }}
                     >
                       <Text
-                        style={{ color: "#6ee7b7", fontSize: 10, fontWeight: "900" }}
+                        style={{
+                          color: "#6ee7b7",
+                          fontSize: 10,
+                          fontWeight: "900",
+                        }}
                       >
                         ERDB Rated
                       </Text>
@@ -4584,8 +4820,8 @@ export default function BhavinWatchTabScreen() {
                         setPlayerState((p) => ({ ...p, visible: false }));
                         setSmartTubeState({
                           visible: true,
-                          videoId: detailMeta.trailers![0]!.ytId,
-                          title: `${detailMeta.name} · ${detailMeta.trailers![0]!.name}`,
+                          videoId: detailMeta.trailers?.[0]?.ytId ?? "",
+                          title: `${detailMeta.name} · ${detailMeta.trailers?.[0]?.name ?? ""}`,
                           subtitle: "Official Trailer · SmartTube In-App",
                         });
                       }}
@@ -4656,7 +4892,9 @@ export default function BhavinWatchTabScreen() {
               </View>
             </View>
 
-            {detailLoading && <ActivityIndicator size="small" color="#10b981" />}
+            {detailLoading && (
+              <ActivityIndicator size="small" color="#10b981" />
+            )}
 
             {detailMeta?.tagline ? (
               <Text
@@ -4694,7 +4932,13 @@ export default function BhavinWatchTabScreen() {
                       borderColor: "#2a354b",
                     }}
                   >
-                    <Text style={{ color: "#e5e7eb", fontSize: 11, fontWeight: "700" }}>
+                    <Text
+                      style={{
+                        color: "#e5e7eb",
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
                       🎬 Dir: {dir.name}
                     </Text>
                   </Pressable>
@@ -4709,7 +4953,13 @@ export default function BhavinWatchTabScreen() {
                       backgroundColor: "#161922",
                     }}
                   >
-                    <Text style={{ color: "#9ca3af", fontSize: 11, fontWeight: "700" }}>
+                    <Text
+                      style={{
+                        color: "#9ca3af",
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
                       {st}
                     </Text>
                   </View>
@@ -4728,17 +4978,23 @@ export default function BhavinWatchTabScreen() {
                     textTransform: "uppercase",
                   }}
                 >
-                  Cast & Actors ({detailMeta!.cast.length}) · Tap for Filmography
+                  Cast & Actors ({detailMeta?.cast?.length ?? 0}) · Tap for
+                  Filmography
                 </Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ gap: 10 }}
                 >
-                  {detailMeta!.cast.map((rawMember, idx) => {
+                  {(detailMeta?.cast ?? []).map((rawMember, idx) => {
                     const member =
                       typeof rawMember === "string"
-                        ? { name: rawMember, character: "", photo: "", tmdbId: "" }
+                        ? {
+                            name: rawMember,
+                            character: "",
+                            photo: "",
+                            tmdbId: "",
+                          }
                         : rawMember;
                     return (
                       <Pressable
@@ -5173,7 +5429,7 @@ export default function BhavinWatchTabScreen() {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ gap: 10 }}
                 >
-                  {detailMeta!.similar!.map((sim) => (
+                  {(detailMeta?.similar ?? []).map((sim) => (
                     <Pressable
                       key={`sim-${sim.id}`}
                       onPress={() => void openCinemaDetail(sim)}

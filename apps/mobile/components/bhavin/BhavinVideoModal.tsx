@@ -1067,7 +1067,9 @@ export default function BhavinVideoModal({
                 ) : (
                   <Play size={15} color="#000" />
                 )}
-                <Text style={{ color: "#000", fontWeight: "700", fontSize: 13 }}>
+                <Text
+                  style={{ color: "#000", fontWeight: "700", fontSize: 13 }}
+                >
                   {effectivePlaying ? "Pause" : "Play"}
                 </Text>
               </Pressable>
@@ -1081,13 +1083,16 @@ export default function BhavinVideoModal({
                   paddingHorizontal: 12,
                   paddingVertical: 8,
                   borderRadius: 999,
-                  backgroundColor:
-                    audioMode === "flac" ? "#10b981" : "#3b82f6",
+                  backgroundColor: audioMode === "flac" ? "#10b981" : "#3b82f6",
                 }}
               >
                 <Volume2 size={14} color="#000" />
-                <Text style={{ color: "#000", fontWeight: "700", fontSize: 12 }}>
-                  {audioMode === "flac" ? "Audio: Hi-Res FLAC" : "Audio: YT Direct"}
+                <Text
+                  style={{ color: "#000", fontWeight: "700", fontSize: 12 }}
+                >
+                  {audioMode === "flac"
+                    ? "Audio: Hi-Res FLAC"
+                    : "Audio: YT Direct"}
                 </Text>
               </Pressable>
 
@@ -1126,7 +1131,9 @@ export default function BhavinVideoModal({
                 }}
               >
                 <RefreshCw size={13} color="#fff" />
-                <Text style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}>
+                <Text
+                  style={{ color: "#fff", fontWeight: "700", fontSize: 12 }}
+                >
                   Re-Sync
                 </Text>
               </Pressable>

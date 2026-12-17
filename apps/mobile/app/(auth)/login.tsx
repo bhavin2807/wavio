@@ -107,6 +107,7 @@ import {
   speaksHttpType,
   usesSubsonicAuthType,
 } from "@/services/backend/serverTraits";
+import { runBhavinAutoBootstrap } from "@/services/bhavinBootstrap";
 import { reportError, scrubUrl } from "@/services/errorReporting";
 import { parseSmbUrl } from "@/services/fileSource/smbAddress";
 import { foldersRemoved, samePaths } from "@/services/local/paths";
@@ -119,7 +120,6 @@ import {
 } from "@/services/oidc/flow";
 import { OidcSignInError, type OidcTokens } from "@/services/oidc/signIn";
 import { syncSslClientCertificates, syncSslProxy } from "@/services/sslTrust";
-import { runBhavinAutoBootstrap } from "@/services/bhavinBootstrap";
 import useAuth, { type AuthMethod, loginSchema } from "@/stores/auth";
 import { flagLocalRescanOnEntry } from "@/stores/localLibrary";
 import { useOidcBase } from "@/stores/oidc";

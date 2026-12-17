@@ -144,10 +144,7 @@ export function BhavinSportsHubView({
     [visibleChannels],
   );
 
-  const launchGameChannel = (
-    ev: BhavinSportsEvent,
-    matchedId?: string,
-  ) => {
+  const launchGameChannel = (ev: BhavinSportsEvent, matchedId?: string) => {
     const targetId = matchedId ?? ev.channels[0]?.id;
     const ch =
       (targetId ? channelById.get(targetId) : undefined) ?? sportsChannels[0];
@@ -191,7 +188,8 @@ export function BhavinSportsHubView({
                 GAME DAY SPORTS HUB · {liveCount} LIVE NOW
               </Text>
               <Text style={{ color: "#d1d5db", fontSize: 10.5 }}>
-                Auto-matched to your {sportsChannels.length} sports IPTV channels
+                Auto-matched to your {sportsChannels.length} sports IPTV
+                channels
               </Text>
             </View>
             <Pressable
@@ -286,7 +284,9 @@ export function BhavinSportsHubView({
               ) : (
                 <Eye size={11} color="#d1d5db" />
               )}
-              <Text style={{ color: "#fff", fontSize: 10.5, fontWeight: "800" }}>
+              <Text
+                style={{ color: "#fff", fontSize: 10.5, fontWeight: "800" }}
+              >
                 {hideScores ? "Scores Hidden" : "Hide Scores"}
               </Text>
             </Pressable>
@@ -295,8 +295,9 @@ export function BhavinSportsHubView({
               onPress={() => {
                 setTableModalOpen(true);
                 void loadTable(
-                  BHAVIN_SPORTS_LEAGUES.find((l) => l.id === leagueId && l.hasTable)
-                    ?.id ?? "soccer/eng.1",
+                  BHAVIN_SPORTS_LEAGUES.find(
+                    (l) => l.id === leagueId && l.hasTable,
+                  )?.id ?? "soccer/eng.1",
                 );
               }}
               style={{
@@ -306,7 +307,9 @@ export function BhavinSportsHubView({
                 backgroundColor: "#1d4ed8",
               }}
             >
-              <Text style={{ color: "#fff", fontSize: 10.5, fontWeight: "900" }}>
+              <Text
+                style={{ color: "#fff", fontSize: 10.5, fontWeight: "900" }}
+              >
                 🏆 Tables
               </Text>
             </Pressable>
@@ -324,7 +327,9 @@ export function BhavinSportsHubView({
               }}
             >
               <LayoutGrid size={11} color="#000" />
-              <Text style={{ color: "#000", fontSize: 10.5, fontWeight: "900" }}>
+              <Text
+                style={{ color: "#000", fontSize: 10.5, fontWeight: "900" }}
+              >
                 6× Live
               </Text>
             </Pressable>
@@ -492,8 +497,8 @@ export function BhavinSportsHubView({
                         onPress={() =>
                           toggleIptvReminder({
                             id: remId,
-                            channelId: ev.channels[0]!.id,
-                            channelName: ev.channels[0]!.name,
+                            channelId: ev.channels[0]?.id ?? "",
+                            channelName: ev.channels[0]?.name ?? "",
                             title: ev.name,
                             startSec: startUnix,
                           })
@@ -608,7 +613,9 @@ export function BhavinSportsHubView({
                 </Pressable>
 
                 {/* Auto-Matched IPTV Channels & Official Highlights */}
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+                >
                   {ev.channels.slice(0, 3).map((mch) => {
                     const isExact =
                       mch.matchTag === "LIVE EPG MATCH" ||
@@ -616,58 +623,60 @@ export function BhavinSportsHubView({
                       mch.matchTag === "SHOWING IT" ||
                       mch.matchTag === "OFFICIAL CHANNEL";
                     return (
-                    <Pressable
-                      key={`${ev.id}-${mch.id}`}
-                      onPress={() => launchGameChannel(ev, mch.id)}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 5,
-                        paddingHorizontal: 9,
-                        paddingVertical: 6,
-                        borderRadius: 9,
-                        backgroundColor: isExact ? "#12352c" : "#1b2231",
-                        borderWidth: 1,
-                        borderColor: isExact ? "#10b981" : "#2e3950",
-                      }}
-                    >
-                      <Play
-                        size={10}
-                        color={isExact ? "#10b981" : "#38bdf8"}
-                        fill={isExact ? "#10b981" : "#38bdf8"}
-                      />
-                      <Text
-                        numberOfLines={1}
+                      <Pressable
+                        key={`${ev.id}-${mch.id}`}
+                        onPress={() => launchGameChannel(ev, mch.id)}
                         style={{
-                          color: "#fff",
-                          fontSize: 10.5,
-                          fontWeight: "800",
-                          maxWidth: 155,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 5,
+                          paddingHorizontal: 9,
+                          paddingVertical: 6,
+                          borderRadius: 9,
+                          backgroundColor: isExact ? "#12352c" : "#1b2231",
+                          borderWidth: 1,
+                          borderColor: isExact ? "#10b981" : "#2e3950",
                         }}
                       >
-                        {mch.name}
-                      </Text>
-                      <Text
-                        style={{
-                          color: isExact ? "#6ee7b7" : "#7dd3fc",
-                          fontSize: 8.5,
-                          fontWeight: "900",
-                        }}
-                      >
-                        {mch.matchTag === "LIVE EPG MATCH"
-                          ? "EPG LIVE"
-                          : isExact
-                            ? "LIVE"
-                            : "FEED"}
-                      </Text>
-                    </Pressable>
+                        <Play
+                          size={10}
+                          color={isExact ? "#10b981" : "#38bdf8"}
+                          fill={isExact ? "#10b981" : "#38bdf8"}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: "#fff",
+                            fontSize: 10.5,
+                            fontWeight: "800",
+                            maxWidth: 155,
+                          }}
+                        >
+                          {mch.name}
+                        </Text>
+                        <Text
+                          style={{
+                            color: isExact ? "#6ee7b7" : "#7dd3fc",
+                            fontSize: 8.5,
+                            fontWeight: "900",
+                          }}
+                        >
+                          {mch.matchTag === "LIVE EPG MATCH"
+                            ? "EPG LIVE"
+                            : isExact
+                              ? "LIVE"
+                              : "FEED"}
+                        </Text>
+                      </Pressable>
                     );
                   })}
 
                   {ev.channels[0] && (
                     <Pressable
                       onPress={() => {
-                        const target = channelById.get(ev.channels[0]!.id);
+                        const target = channelById.get(
+                          ev.channels[0]?.id ?? "",
+                        );
                         if (target) onAddToMultiview(target);
                       }}
                       style={{
@@ -778,7 +787,9 @@ export function BhavinSportsHubView({
                 backgroundColor: "#1f2534",
               }}
             >
-              <Text style={{ color: "#e5e7eb", fontSize: 10, fontWeight: "700" }}>
+              <Text
+                style={{ color: "#e5e7eb", fontSize: 10, fontWeight: "700" }}
+              >
                 +Multi
               </Text>
             </Pressable>
@@ -1067,9 +1078,9 @@ export function BhavinOneCalendarView({
   onPlayChannel,
   onOpenCinema,
 }: BhavinOneCalendarViewProps) {
-  const [filter, setFilter] = useState<"all" | "sports" | "media" | "reminders">(
-    "all",
-  );
+  const [filter, setFilter] = useState<
+    "all" | "sports" | "media" | "reminders"
+  >("all");
   const [sportsEvents, setSportsEvents] = useState<BhavinSportsEvent[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -1267,7 +1278,10 @@ export function BhavinOneCalendarView({
                     Zap
                   </Text>
                 </Pressable>
-                <Pressable onPress={() => dismissIptvReminder(r.id)} hitSlop={8}>
+                <Pressable
+                  onPress={() => dismissIptvReminder(r.id)}
+                  hitSlop={8}
+                >
                   <X size={15} color="#9ca3af" />
                 </Pressable>
               </View>
@@ -1412,7 +1426,7 @@ export function BhavinOneCalendarView({
                   key={`cal-sp-${ev.leagueId}-${ev.id}`}
                   onPress={() => {
                     const ch = ev.channels[0]
-                      ? visibleChannels.find((c) => c.id === ev.channels[0]!.id)
+                      ? visibleChannels.find((c) => c.id === ev.channels[0]?.id)
                       : undefined;
                     if (ch) onPlayChannel(ch);
                   }}

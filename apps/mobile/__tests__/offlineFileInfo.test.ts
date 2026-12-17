@@ -52,6 +52,12 @@ jest.mock("@/stores/app", () => ({
   },
 }));
 
+jest.mock("@/stores/bhavinSettings", () => ({
+  useBhavinSettingsBase: {
+    getState: () => ({ audioOutputMode: "hires_flac" }),
+  },
+}));
+
 import { Platform } from "react-native";
 import {
   cacheEstimatedBytes,

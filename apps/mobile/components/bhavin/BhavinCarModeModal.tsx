@@ -6,15 +6,8 @@ import SkipForward from "lucide-react-native/icons/skip-forward";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import X from "lucide-react-native/icons/x";
 import { useState } from "react";
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Modal, Pressable, Text, View } from "react-native";
 import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
-import { childToTrack } from "@/utils/childToTrack";
 import {
   playTracks,
   skipNext,
@@ -23,6 +16,7 @@ import {
 } from "@/services/player";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueTrack } from "@/stores/queue";
+import { childToTrack } from "@/utils/childToTrack";
 
 interface BhavinCarModeModalProps {
   visible: boolean;
