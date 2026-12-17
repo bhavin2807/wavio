@@ -20,7 +20,7 @@ permissions:
 jobs:
   build-ios:
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       EXPO_PUBLIC_DISTRIBUTION: store
       EXPO_PUBLIC_OPENSUBSONIC_API_VERSION: "1.16.1"
@@ -67,7 +67,7 @@ jobs:
 
       - name: Install CocoaPods
         working-directory: apps/mobile/ios
-        run: pod install --repo-update
+        run: pod install
 
       - name: Build Friends & Personal sideloadable IPAs (reusing compiled Pods)
         working-directory: apps/mobile/ios
@@ -108,6 +108,7 @@ jobs:
               -derivedDataPath "build-ios" \
               ARCHS=arm64 \
               ONLY_ACTIVE_ARCH=YES \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               AD_HOC_CODE_SIGNING_ALLOWED=NO \
