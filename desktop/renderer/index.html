@@ -107,6 +107,7 @@
         <span id="vid-toast" style="font-size:11px;color:#6ee7b7;font-weight:700;"></span>
         <button id="vid-audio-mode" class="btn" style="display:none;" title="Toggle Hi-Res FLAC Audio vs YouTube Audio">🔊 Hi-Res FLAC</button>
         <button id="vid-ver-btn" class="btn secondary" style="display:none;" title="Switch Music Video Version">Video 1/5</button>
+        <button id="vid-stream-btn" class="btn secondary" style="display:none;" title="Select YouTube stream quality / video version">⚙ Auto</button>
         <button id="vid-next-src" class="btn secondary">Switch Backup</button>
         <button id="vid-ext" class="btn secondary" title="Open stream in VLC / External Player">↗ VLC</button>
         <button id="vid-pip" class="btn secondary">PiP</button>
@@ -114,6 +115,7 @@
         <button id="vid-close" class="btn danger">✕ Close</button>
       </div>
     </div>
+    <div id="vid-stream-menu" class="vid-stream-menu" style="display:none;"></div>
     <video id="video-el" autoplay playsinline></video>
     <audio id="yt-audio-el" style="display:none;"></audio>
     <button id="skip-intro-btn" class="skip-pill">Skip Intro ⏭</button>

@@ -775,7 +775,7 @@ function playTrackList(tracks, idx = 0) {
 
 // ---- Zero-Freeze Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + Direct-First/VPN Fallback) ----
 function attachStream(videoEl, rawUrl, onError, opts = {}) {
-  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0, noWatchdogNudge = false } = opts;
+  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0, noWatchdogNudge = false, onStall = null, stallNotifyMs = 6000, bufferSeconds = 0 } = opts;
   const isElectron = Boolean(window.bhavinDesktop);
   const canTryDirect =
     isElectron &&
@@ -845,9 +845,10 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       hls = new window.Hls({
         lowLatencyMode: false,
         enableWorker: true,
-        maxBufferLength: isMultiview ? 6 : 30,
-        maxMaxBufferLength: isMultiview ? 12 : 60,
-        backBufferLength: isMultiview ? 6 : 60,
+        maxBufferLength: isMultiview ? 6 : Math.max(30, bufferSeconds || 0),
+        maxMaxBufferLength: isMultiview ? 12 : Math.max(60, (bufferSeconds || 0) * 2),
+        maxBufferSize: isMultiview ? 30 * 1000 * 1000 : 160 * 1000 * 1000,
+        backBufferLength: isMultiview ? 6 : 30,
         capLevelToPlayerSize: isMultiview,
         maxStarvationDelay: isMultiview ? 8 : 4,
         manifestLoadingTimeOut: 10000,
@@ -915,6 +916,7 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       let hasPlayed = false;
       let stuckMs = 0;
       let nudges = 0;
+      let stallNotified = false;
       const maxStuck = watchdogMs > 0 ? watchdogMs : isMultiview ? 16000 : 8000;
       watchdog = setInterval(() => {
         if (destroyed || failed) return;
@@ -926,8 +928,18 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
           lastTime = cur;
           stuckMs = 0;
           nudges = 0;
+          stallNotified = false;
         } else {
           stuckMs += 1500;
+          // Give the caller a chance to recover more cheaply than failing
+          // over (music video: drop one quality step) before the watchdog
+          // kills this stream. If it handles the stall, restart the clock.
+          if (onStall && hasPlayed && !stallNotified && stuckMs >= stallNotifyMs) {
+            stallNotified = true;
+            try {
+              if (onStall()) { stuckMs = 0; return; }
+            } catch {}
+          }
           // Never nudge a FLAC-synced music video to the buffered edge: that
           // jump is exactly what threw lip-sync out. The sync loop re-seeks
           // to the FLAC target instead; watchdog still fails over if stuck.
@@ -1021,7 +1033,13 @@ function startMainSource(idx, toast = "") {
     { isLive: Boolean(ctx.isLive), isMultiview: false, directFirst: Boolean(ctx.isLive) },
   );
 }
+function hideStreamMenu() {
+  const m = $("vid-stream-menu");
+  if (m) m.style.display = "none";
+}
 function hideMusicSyncHud() {
+  hideStreamMenu();
+  if ($("vid-stream-btn")) $("vid-stream-btn").style.display = "none";
   const c = $("vid-sync-controls");
   if (c) c.style.display = "none";
   for (const id of ["vid-sync-minus", "vid-sync-plus", "vid-sync-resync"]) {
@@ -1114,6 +1132,7 @@ async function openMusicVideoForCurrentTrack() {
     }
     const sc = $("vid-sync-controls");
     if (sc) sc.style.display = audioSource === "flac" ? "inline-flex" : "none";
+    if ($("vid-stream-btn")) $("vid-stream-btn").style.display = "inline-block";
   };
 
   const loadVersion = async (idx, carried = null) => {
@@ -1213,11 +1232,29 @@ async function openMusicVideoForCurrentTrack() {
     if (seq !== _musicVidSeq || gen !== loadGen) return;
     const candidates = [
       ...(direct?.candidates || []),
-      { kind: "vps-hls", videoUrl: authenticatedBhavinUrl(`/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`), audioUrl: "", qualityLabel: "Server HLS" },
+      { kind: "vps-hls", videoUrl: authenticatedBhavinUrl(`/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`), audioUrl: "", height: 0, fps: 0, bitrate: 0, codec: "", qualityLabel: "Server HLS" },
     ];
-    let candidateIdx = 0;
-    let videoSrc = candidates[0].videoUrl;
-    let ytAudioSrc = candidates[0].audioUrl || "";
+    // Stream quality preference, persisted. "auto" starts at 720p max:
+    // starting at 1080p adaptive (high bitrate, separate FLAC stream) was
+    // the main stutter cause on PC. Stall auto-drop lowers the session cap
+    // further without overwriting the saved preference.
+    const qualityPref = () => String(state.prefs.mvQuality || "auto");
+    let sessionCapHeight = null;
+    const pickCandidateIdx = () => {
+      const pref = qualityPref();
+      const cap = sessionCapHeight != null ? sessionCapHeight
+        : pref === "auto" ? 720 : Number(pref) || 720;
+      let idx = candidates.findIndex((c) => c.height > 0 && c.height <= cap);
+      if (idx < 0) {
+        // Everything is above the cap: take the lowest real stream.
+        const heights = candidates.filter((c) => c.height > 0);
+        idx = heights.length ? candidates.indexOf(heights[heights.length - 1]) : 0;
+      }
+      return idx;
+    };
+    let candidateIdx = pickCandidateIdx();
+    let videoSrc = candidates[candidateIdx].videoUrl;
+    let ytAudioSrc = candidates[candidateIdx].audioUrl || "";
 
     state.vidCtx = {
       title: tr.title,
@@ -1229,16 +1266,17 @@ async function openMusicVideoForCurrentTrack() {
       // otherwise the sync loop instantly pulls the video back.
       seekSongToVideoSec: (videoSec) => seekMusicTo(Math.max(0, videoSec - effectiveOffset())),
       sources: candidates.map((c) => ({ url: c.videoUrl, label: c.qualityLabel })),
-      idx: 0,
+      idx: candidateIdx,
       ytId: vid,
     };
     $("vid-sub").textContent = state.vidCtx.subtitle;
-    $("vid-toast").textContent = direct?.error ? `${direct.error} — trying server HLS…` : `${candidates[0].qualityLabel} · Locked to Hi-Res FLAC`;
+    $("vid-toast").textContent = direct?.error ? `${direct.error} — trying server HLS…` : `${candidates[candidateIdx].qualityLabel} · Locked to Hi-Res FLAC`;
 
     let tornDown = false;
     let innerDetach = null;
     let syncTimer = null;
-    const startCandidate = () => {
+    let renderStreamMenu = () => {};
+    const startCandidate = (preserveSec = null) => {
       if (tornDown || seq !== _musicVidSeq || gen !== loadGen) return;
       const cand = candidates[candidateIdx];
       if (!cand) {
@@ -1255,31 +1293,139 @@ async function openMusicVideoForCurrentTrack() {
         detachMainVideo = () => { tornDown = true; if (syncTimer) clearInterval(syncTimer); try { frame.src = "about:blank"; frame.style.display = "none"; } catch {} vEl.style.display = "block"; };
         return;
       }
+      if (innerDetach) { try { innerDetach(); } catch {} innerDetach = null; }
+      // Recover from the embed fallback if the user picks a stream there.
+      vEl.style.display = "block";
+      const embedFrame = $("st-iframe");
+      if (embedFrame) { try { embedFrame.src = "about:blank"; embedFrame.style.display = "none"; } catch {} }
       videoSrc = cand.videoUrl; ytAudioSrc = cand.audioUrl || "";
+      if (state.vidCtx) state.vidCtx.idx = candidateIdx;
       vEl.muted = audioSource === "flac" || Boolean(ytAudioSrc);
       vEl.playbackRate = 1.0;
-      if (audioSource === "flac") {
-        const seekToFlac = () => {
-          if (tornDown || seq !== _musicVidSeq || gen !== loadGen) return;
-          const target = syncTargetSec();
-          if (target > 0.5 && Math.abs(target - (vEl.currentTime || 0)) > 0.35) {
-            try { vEl.currentTime = target; } catch {}
-          }
-        };
-        vEl.addEventListener("loadedmetadata", seekToFlac, { once: true });
-        vEl.addEventListener("canplay", seekToFlac, { once: true });
-      }
+      // Position preservation: FLAC mode always re-seeks to the sync
+      // target (offset+trim intact); YouTube-audio mode resumes where the
+      // previous stream left off.
+      const seekToTarget = () => {
+        if (tornDown || seq !== _musicVidSeq || gen !== loadGen) return;
+        const target = audioSource === "flac" ? syncTargetSec() : preserveSec;
+        if (target != null && target > 0.5 && Math.abs(target - (vEl.currentTime || 0)) > 0.35) {
+          try { vEl.currentTime = target; } catch {}
+        }
+        if (audioSource === "yt" && preserveSec != null && yaEl && Math.abs(preserveSec - (yaEl.currentTime || 0)) > 0.35) {
+          try { yaEl.currentTime = preserveSec; } catch {}
+        }
+      };
+      vEl.addEventListener("loadedmetadata", seekToTarget, { once: true });
+      vEl.addEventListener("canplay", seekToTarget, { once: true });
       $("vid-toast").textContent = `Trying ${cand.qualityLabel}…`;
       innerDetach = attachStream(vEl, videoSrc, (err) => {
         invalidateYouTubeCache(vid);
         candidateIdx += 1;
         $("vid-toast").textContent = `${err} — trying backup ${candidateIdx + 1}/${candidates.length + 1}…`;
-        startCandidate();
-      }, { isLive: false, isMultiview: false, directFirst: false, watchdogMs: 22000, noWatchdogNudge: audioSource === "flac" });
+        startCandidate(vEl.currentTime || preserveSec);
+      }, {
+        isLive: false, isMultiview: false, directFirst: false,
+        watchdogMs: 22000, noWatchdogNudge: audioSource === "flac",
+        bufferSeconds: 60,
+        // Stall recovery before failover: drop one quality step and keep
+        // playing from the same position instead of freezing, then
+        // restarting on a backup after the 22s watchdog.
+        stallNotifyMs: 6000,
+        onStall: () => {
+          const cur = candidates[candidateIdx];
+          const nextIdx = candidates.findIndex((c, i) => i > candidateIdx && c.height > 0 && c.height < (cur?.height || Infinity));
+          if (nextIdx < 0) return false;
+          sessionCapHeight = candidates[nextIdx].height;
+          candidateIdx = nextIdx;
+          $("vid-toast").textContent = `Stutter detected — dropping to ${candidates[nextIdx].qualityLabel} for smooth playback`;
+          startCandidate(vEl.currentTime || null);
+          return true;
+        },
+      });
       if (audioSource === "yt" && ytAudioSrc && yaEl) {
         try { aEl.pause(); $("audio-play").textContent = "▶"; } catch {}
-        yaEl.src = ytAudioSrc; yaEl.play().catch(() => {});
+        yaEl.src = ytAudioSrc;
+        if (preserveSec != null && preserveSec > 0.5) {
+          yaEl.addEventListener("canplay", seekToTarget, { once: true });
+        }
+        yaEl.play().catch(() => {});
       }
+      renderStreamMenu();
+    };
+
+    // Stream selector menu: quality rows (like picking a stream on the
+    // phone) + video version rows with titles. Switching preserves
+    // position and the FLAC sync offset/trim.
+    const switchToCandidate = (idx, { savePref = true } = {}) => {
+      if (idx < 0 || idx >= candidates.length) return;
+      const cand = candidates[idx];
+      if (savePref && cand.height > 0) {
+        state.prefs.mvQuality = String(cand.height);
+        savePrefs();
+      }
+      sessionCapHeight = null;
+      candidateIdx = idx;
+      hideStreamMenu();
+      $("vid-toast").textContent = `Switching to ${cand.qualityLabel}…`;
+      startCandidate(vEl.currentTime || null);
+    };
+    renderStreamMenu = () => {
+      const btn = $("vid-stream-btn");
+      const menu = $("vid-stream-menu");
+      const cur = candidates[candidateIdx];
+      if (btn) {
+        btn.style.display = "inline-block";
+        btn.textContent = `⚙ ${qualityPref() === "auto" ? "Auto" : `${qualityPref()}p`}${cur ? ` · ${cur.qualityLabel}` : ""}`;
+      }
+      if (!menu) return;
+      const escHtml = (s) => String(s || "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+      const mbps = (c) => c.bitrate ? `${(c.bitrate / 1000000).toFixed(1)} Mbps` : "";
+      let html = `<h4>Stream quality</h4>`;
+      html += `<button class="vid-stream-row${qualityPref() === "auto" ? " active" : ""}" data-q="auto"><span>Auto (recommended)<span class="sub">Starts at 720p, drops quality if it stutters</span></span><small>${qualityPref() === "auto" && cur ? escHtml(cur.qualityLabel) : ""}</small></button>`;
+      candidates.forEach((c, i) => {
+        const detail = [c.codec, c.kind === "adaptive" ? "video only" : c.kind, mbps(c)].filter(Boolean).join(" · ");
+        html += `<button class="vid-stream-row${i === candidateIdx ? " active" : ""}" data-cand="${i}"><span>${escHtml(c.qualityLabel)}<span class="sub">${escHtml(detail)}</span></span><small>${i === candidateIdx ? "▶ playing" : ""}</small></button>`;
+      });
+      if (videos.length > 1) {
+        html += `<h4>Video version (${videos.length})</h4>`;
+        videos.slice(0, 5).forEach((v, i) => {
+          html += `<button class="vid-stream-row${i === verIdx ? " active" : ""}" data-ver="${i}"><span>${escHtml(v.title || `Video ${i + 1}`)}<span class="sub">${escHtml([v.channel, v.duration ? String(v.duration) : null].filter(Boolean).join(" · "))}</span></span><small>${i === verIdx ? "▶ playing" : ""}</small></button>`;
+        });
+      }
+      menu.innerHTML = html;
+      menu.querySelectorAll("[data-q]").forEach((el) => {
+        el.onclick = () => {
+          state.prefs.mvQuality = "auto";
+          savePrefs();
+          sessionCapHeight = null;
+          candidateIdx = pickCandidateIdx();
+          hideStreamMenu();
+          startCandidate(vEl.currentTime || null);
+        };
+      });
+      menu.querySelectorAll("[data-cand]").forEach((el) => {
+        el.onclick = () => switchToCandidate(Number(el.dataset.cand));
+      });
+      menu.querySelectorAll("[data-ver]").forEach((el) => {
+        el.onclick = () => {
+          userPickedVersion = true;
+          hideStreamMenu();
+          void loadVersion(Number(el.dataset.ver));
+        };
+      });
+    };
+    if ($("vid-stream-btn")) {
+      $("vid-stream-btn").onclick = (e) => {
+        e.stopPropagation();
+        const menu = $("vid-stream-menu");
+        if (!menu) return;
+        const opening = menu.style.display === "none";
+        renderStreamMenu();
+        menu.style.display = opening ? "block" : "none";
+      };
+    }
+    modal.onclick = (e) => {
+      if (!e.target.closest?.("#vid-stream-menu") && !e.target.closest?.("#vid-stream-btn")) hideStreamMenu();
     };
     startCandidate();
     if (audioSource === "flac") {
@@ -1308,15 +1454,32 @@ async function openMusicVideoForCurrentTrack() {
         const drift = target - (vEl.currentTime || 0);
         lastDriftMs = drift * 1000;
         renderSyncStatus();
+        // Buffer-aware correction: speeding up (rate > 1) or hard-seeking
+        // into unbuffered data drains a thin buffer and IS the stutter.
+        // With < 2.5s buffered ahead, only slow down / wait for buffer;
+        // the stall handler drops quality if it doesn't recover.
+        let bufferedAhead = 0;
+        let targetBuffered = false;
+        try {
+          for (let i = 0; i < vEl.buffered.length; i++) {
+            const s = vEl.buffered.start(i);
+            const e = vEl.buffered.end(i);
+            if (vEl.currentTime >= s - 0.25 && vEl.currentTime <= e) bufferedAhead = Math.max(bufferedAhead, e - vEl.currentTime);
+            if (target >= s && target <= e - 0.25) targetBuffered = true;
+          }
+        } catch {}
         const now = Date.now();
-        if (Math.abs(drift) > 0.9 && now - lastHardSeekAt > 2500) {
+        if (Math.abs(drift) > 0.9 && now - lastHardSeekAt > 2500 && (targetBuffered || Math.abs(drift) > 3)) {
           lastHardSeekAt = now;
           try { vEl.currentTime = target; vEl.playbackRate = 1.0; } catch {}
           $("vid-toast").textContent = `Re-synced video to FLAC (${drift > 0 ? "+" : ""}${drift.toFixed(1)}s)`;
         } else if (Math.abs(drift) > 0.06) {
-          // Muted video: rate correction is inaudible, so correct firmly.
+          // Muted video: rate correction is inaudible, so correct firmly —
+          // but never speed up into a near-empty buffer.
           const gain = Math.abs(drift) > 0.35 ? 0.25 : 0.12;
-          vEl.playbackRate = Math.max(0.92, Math.min(1.08, 1.0 + drift * gain));
+          let rate = Math.max(0.92, Math.min(1.08, 1.0 + drift * gain));
+          if (rate > 1 && bufferedAhead < 2.5) rate = 1.0;
+          vEl.playbackRate = rate;
         } else {
           vEl.playbackRate = 1.0;
         }
@@ -1429,22 +1592,38 @@ async function resolveDirectYouTubeDesktop(videoId) {
       }
       const sd = d.streamingData;
       const afmts = (sd.adaptiveFormats || []).filter((f) => f.url && playable(f));
-      const muxed = (sd.formats || []).filter((f) => f.url && playable(f))
-        .sort((a, b) => Math.abs((a.height || 0) - 720) - Math.abs((b.height || 0) - 720));
-      const videos = afmts.filter((f) => String(f.mimeType || "").startsWith("video/") && (f.height || 0) <= 1080)
-        .sort((a, b) => {
-          const score = (f) => (/avc1/i.test(f.mimeType || "") ? 1000 : 0) + Math.min(f.height || 0, 1080) - Math.max(0, (f.fps || 30) - 30) * 4 - (f.bitrate || 0) / 100000;
-          return score(b) - score(a);
-        });
+      const codecOf = (f) => /avc1/i.test(f.mimeType || "") ? "H.264" : /vp09|vp9/i.test(f.mimeType || "") ? "VP9" : /av01/i.test(f.mimeType || "") ? "AV1" : "";
+      // Best format per height. Prefer H.264 (hardware decode everywhere)
+      // and 30fps over 60fps at the same height: half the bitrate, far
+      // less stutter, and the muted FLAC-synced video gains nothing from 60.
+      const bestPerHeight = (fmts) => {
+        const byHeight = new Map();
+        for (const f of fmts) {
+          const h = Number(f.height || 0);
+          if (!h) continue;
+          const score = (/avc1/i.test(f.mimeType || "") ? 100000 : 0)
+            - Math.max(0, (f.fps || 30) - 30) * 2000
+            - (f.bitrate || 0) / 1000;
+          const prev = byHeight.get(h);
+          if (!prev || score > prev.score) byHeight.set(h, { f, score });
+        }
+        return [...byHeight.values()].map((x) => x.f).sort((a, b) => (b.height || 0) - (a.height || 0));
+      };
+      const videos = bestPerHeight(afmts.filter((f) => String(f.mimeType || "").startsWith("video/") && (f.height || 0) <= 1080));
+      const muxed = bestPerHeight((sd.formats || []).filter((f) => f.url && playable(f)));
       const audios = afmts.filter((f) => String(f.mimeType || "").startsWith("audio/"))
         .sort((a, b) => (/audio\/mp4/i.test(b.mimeType || "") ? 1 : 0) - (/audio\/mp4/i.test(a.mimeType || "") ? 1 : 0) || (b.bitrate || 0) - (a.bitrate || 0));
       const bestAud = audios.find((f) => f.itag === 140) || audios[0];
+      const labelOf = (f) => `${f.height}p${(f.fps || 30) > 30 ? Math.round(f.fps) : ""}`;
       const candidates = [];
-      for (const v of videos.slice(0, 3)) {
-        if (bestAud?.url) candidates.push({ kind: "adaptive", videoUrl: v.url, audioUrl: bestAud.url, qualityLabel: v.qualityLabel || `${v.height || 720}p` });
+      for (const v of videos) {
+        if (bestAud?.url) candidates.push({ kind: "adaptive", videoUrl: v.url, audioUrl: bestAud.url, height: v.height || 0, fps: v.fps || 30, bitrate: v.bitrate || 0, codec: codecOf(v), qualityLabel: labelOf(v) });
       }
-      for (const m of muxed.slice(0, 2)) candidates.push({ kind: "muxed", videoUrl: m.url, audioUrl: "", qualityLabel: m.qualityLabel || `${m.height || 720}p` });
-      if (sd.hlsManifestUrl) candidates.push({ kind: "hls", videoUrl: sd.hlsManifestUrl, audioUrl: "", qualityLabel: "HLS HD" });
+      for (const m of muxed) candidates.push({ kind: "muxed", videoUrl: m.url, audioUrl: "", height: m.height || 0, fps: m.fps || 30, bitrate: m.bitrate || 0, codec: codecOf(m), qualityLabel: `${labelOf(m)} muxed` });
+      // Highest first, adaptive before muxed at the same height, so both
+      // the selector menu and failover walk down in quality order.
+      candidates.sort((a, b) => (b.height - a.height) || ((a.kind === "adaptive" ? 0 : 1) - (b.kind === "adaptive" ? 0 : 1)));
+      if (sd.hlsManifestUrl) candidates.push({ kind: "hls", videoUrl: sd.hlsManifestUrl, audioUrl: "", height: 0, fps: 0, bitrate: 0, codec: "", qualityLabel: "HLS HD" });
       if (!candidates.length) { lastError = "No playable formats"; continue; }
       const data = { ...candidates[0], candidates, hlsUrl: sd.hlsManifestUrl || "", client: client.clientName };
       _ytDirectCache.set(safeId, { ts: Date.now(), data });

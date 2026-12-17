@@ -234,6 +234,48 @@ html, body {
   transition: opacity 0.35s ease;
 }
 .video-hud-top { top: 0; }
+.vid-stream-menu {
+  position: absolute;
+  top: 64px;
+  right: 20px;
+  width: min(360px, calc(100vw - 40px));
+  max-height: calc(100vh - 170px);
+  overflow-y: auto;
+  background: rgba(13,17,23,0.97);
+  border: 1px solid #2b3446;
+  border-radius: 14px;
+  padding: 10px;
+  z-index: 60;
+  box-shadow: 0 18px 50px rgba(0,0,0,0.6);
+}
+.vid-stream-menu h4 {
+  margin: 8px 6px 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+.vid-stream-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  background: #161922;
+  color: #fff;
+  border: 1px solid #242938;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 4px 0;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.vid-stream-row:hover { border-color: #10b981; }
+.vid-stream-row.active { background: #12352c; border-color: #10b981; }
+.vid-stream-row small { color: #9ca3af; font-weight: 500; white-space: nowrap; }
+.vid-stream-row .sub { display: block; color: #9ca3af; font-size: 11px; font-weight: 500; margin-top: 2px; }
 .video-hud-bot { bottom: 0; }
 .skip-pill {
   position: absolute;
