@@ -11,11 +11,15 @@
     "ios": {
       "bundleIdentifier": "lat.bhavin.music",
       "supportsTablet": true,
-      "requireFullScreen": true,
+      "requireFullScreen": false,
       "infoPlist": {
         "UIBackgroundModes": ["audio"],
         "AppStoreID": "",
-        "NSLocalNetworkUsageDescription": "Allow $(PRODUCT_NAME) to reach music servers and network shares on your local network."
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Allow $(PRODUCT_NAME) to reach music servers and network shares on your local network.",
+        "NSSpeechRecognitionUsageDescription": "Allow $(PRODUCT_NAME) to transcribe your voice for instant global search."
       },
       "icon": {
         "dark": "./assets/images/ios-dark.png",

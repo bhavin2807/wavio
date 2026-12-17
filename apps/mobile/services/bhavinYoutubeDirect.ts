@@ -1,7 +1,10 @@
+import { Platform } from "react-native";
+
 /**
  * Ultra-fast Client-Side Direct YouTube 4K/1080p Stream Resolver (~210ms!)
  * Calls YouTube InnerTube directly from the user's own residential IP (never
- * datacenter/VPN bot-blocked!) and returns adaptive 2160p/1440p/1080p/720p
+ * datacenter/VPN bot-blocked!) and returns native Apple HLS on iOS (4K/1080p
+ * H.264/HEVC + AAC with AirPlay & PiP) or adaptive 2160p/1440p/1080p/720p
  * video + 128k AAC audio URLs for Android Media3 ExoPlayer MergingMediaSource.
  */
 
@@ -144,12 +147,36 @@ export async function resolveDirectYouTubeStream(
 
   const headersJson = JSON.stringify({ "User-Agent": IOS_UA });
 
+  // iOS AVPlayer natively decodes Apple HLS (up to 4K/1080p with AAC audio, AirPlay & PiP)
+  // and does NOT decode VP9/WebM, so prefer hlsUrl first on iPhone/iPad!
+  if (Platform.OS === "ios" && cached.hlsUrl) {
+    return {
+      videoId,
+      videoUrl: cached.hlsUrl,
+      audioUrl: "",
+      hlsUrl: cached.hlsUrl,
+      headersJson,
+      height: maxHeight >= 2160 ? 2160 : 1080,
+      qualityLabel: maxHeight >= 2160 ? "4K HLS" : "HD HLS",
+      durationSec: cached.durationSec,
+    };
+  }
+
+  // On iOS fallback to MP4 H.264/HEVC only (AVPlayer cannot decode VP9/WebM)
+  const platformVideos =
+    Platform.OS === "ios"
+      ? cached.videos.filter((v) =>
+          /video\/mp4.*(avc1|hvc1|hev1)/i.test(String(v.mimeType ?? "")),
+        )
+      : cached.videos;
+  const baseVideos = platformVideos.length > 0 ? platformVideos : cached.videos;
+
   // Prefer H.264/MP4 at <=1080p for guaranteed hardware decode & instant seek,
-  // and VP9/AV1/MP4 for 1440p/2160p 4K!
-  const capped = cached.videos.filter(
+  // and VP9/AV1/MP4 for 1440p/2160p 4K on Android!
+  const capped = baseVideos.filter(
     (v) => (v.height ?? 0) > 0 && (v.height ?? 0) <= maxHeight,
   );
-  const pool = capped.length > 0 ? capped : cached.videos;
+  const pool = capped.length > 0 ? capped : baseVideos;
 
   const rankVideo = (f: InnerTubeFormat): number => {
     const h = f.height ?? 0;

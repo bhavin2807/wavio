@@ -9,12 +9,16 @@ on:
       - "apps/mobile/modules/bhavin-webview/ios/**"
       - ".github/workflows/build-bhavin-ios.yml"
 
+concurrency:
+  group: build-bhavin-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_DISTRIBUTION: store
@@ -29,8 +33,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Select Xcode 26 / Swift 6.2 toolchain
+        run: |
+          ls -ld /Applications/Xcode*.app || true
+          BEST_XCODE=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$BEST_XCODE" ]; then
+            echo "Selecting Xcode: $BEST_XCODE"
+            sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
 
@@ -42,6 +57,9 @@ jobs:
       - name: Install JS dependencies
         run: bun install --frozen-lockfile
 
+      - name: TypeScript typecheck
+        run: bun run mobile:typecheck
+
       - name: Expo prebuild (iOS)
         working-directory: apps/mobile
         run: bunx expo prebuild --platform ios --non-interactive --no-install
@@ -50,7 +68,7 @@ jobs:
         working-directory: apps/mobile/ios
         run: pod install --repo-update
 
-      - name: Build Friends & Personal unsigned IPAs sequentially
+      - name: Build Friends & Personal sideloadable IPAs (reusing compiled Pods)
         working-directory: apps/mobile/ios
         env:
           PERSONAL_USER: ${{ secrets.BHAVIN_PERSONAL_USER }}
@@ -62,6 +80,8 @@ jobs:
           WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
           SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c "import sys,json; s=json.load(sys.stdin)['workspace']['schemes']; print(next((x for x in s if 'bhavin' in x.lower() or 'wavio' in x.lower()), s[0]))")
           echo "Building workspace=$WORKSPACE scheme=$SCHEME"
+          OUT_DIR="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$OUT_DIR"
 
           build_one() {
             local EDITION="$1"
@@ -69,6 +89,12 @@ jobs:
             local USER_VAL="$3"
             local PASS_VAL="$4"
             echo "=== Compiling iOS ($EDITION) -> $IPA_NAME ==="
+
+            # Clear Metro bundle cache & previous app JS bundle so edition env vars are always freshly inlined
+            rm -rf "${TMPDIR:-/tmp}"/metro-* "${TMPDIR:-/tmp}"/haste-map-*
+            rm -rf build-ios/Build/Products/Release-iphoneos/*.app/main.jsbundle
+
+            FORCE_BUNDLING=1 \
             EXPO_PUBLIC_BHAVIN_EDITION="$EDITION" \
             EXPO_PUBLIC_BHAVIN_AUTO_USER="$USER_VAL" \
             EXPO_PUBLIC_BHAVIN_AUTO_PASS="$PASS_VAL" \
@@ -77,19 +103,30 @@ jobs:
               -scheme "$SCHEME" \
               -configuration Release \
               -sdk iphoneos \
-              -derivedDataPath "build-$EDITION" \
+              -destination "generic/platform=iOS" \
+              -derivedDataPath "build-ios" \
+              ARCHS=arm64 \
+              ONLY_ACTIVE_ARCH=YES \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
-              ONLY_ACTIVE_ARCH=NO \
               build
-            APP_PATH=$(find "build-$EDITION/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
-            rm -rf ../../dist/Payload
-            mkdir -p ../../dist/Payload
-            cp -R "$APP_PATH" ../../dist/Payload/
-            (cd ../../dist && zip -qry "$IPA_NAME" Payload)
-            ls -lh "../../dist/$IPA_NAME"
+
+            APP_PATH=$(find "build-ios/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+            echo "App bundle: $APP_PATH"
+            ls -lh "$APP_PATH/main.jsbundle"
+
+            rm -rf "$OUT_DIR/Payload"
+            mkdir -p "$OUT_DIR/Payload"
+            cp -R "$APP_PATH" "$OUT_DIR/Payload/"
+            # Strip any empty code signature / provisioning artifacts for clean AltStore/Sideloadly/SideStore signing
+            rm -rf "$OUT_DIR/Payload"/*.app/_CodeSignature "$OUT_DIR/Payload"/*.app/embedded.mobileprovision
+            rm -f "$OUT_DIR/$IPA_NAME"
+            (cd "$OUT_DIR" && zip -qry "$IPA_NAME" Payload)
+            rm -rf "$OUT_DIR/Payload"
+            ls -lh "$OUT_DIR/$IPA_NAME"
           }
 
           build_one "friends" "Bhavin-iOS-6.2.0.ipa" "$FRIENDS_USER" "$FRIENDS_PASS"

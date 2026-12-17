@@ -55,7 +55,7 @@ jobs:
         run: gh release upload v6.2.0 Bhavin-*.exe --clobber -R "${{ github.repository }}"
 
   build-mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
