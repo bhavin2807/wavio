@@ -1,22 +1,27 @@
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Bookmark from "lucide-react-native/icons/bookmark";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
+import Circle from "lucide-react-native/icons/circle";
 import Clock from "lucide-react-native/icons/clock";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import Folder from "lucide-react-native/icons/folder";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
 import Globe from "lucide-react-native/icons/globe";
+import HardDrive from "lucide-react-native/icons/hard-drive";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Mic from "lucide-react-native/icons/mic";
 import Play from "lucide-react-native/icons/play";
 import RadioIcon from "lucide-react-native/icons/radio";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
+import Repeat from "lucide-react-native/icons/repeat";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
 import Save from "lucide-react-native/icons/save";
 import Search from "lucide-react-native/icons/search";
 import Sparkles from "lucide-react-native/icons/sparkles";
+import Square from "lucide-react-native/icons/square";
 import Star from "lucide-react-native/icons/star";
+import Trash2 from "lucide-react-native/icons/trash-2";
 import Tv from "lucide-react-native/icons/tv";
 import User from "lucide-react-native/icons/user";
 import Volume2 from "lucide-react-native/icons/volume-2";
@@ -52,7 +57,10 @@ import {
 } from "@/components/bhavin/BhavinWatchModals";
 import { TAB_BAR_CONTENT_HEIGHT } from "@/components/FloatingPlayer";
 import {
+  type BhavinLocalRecording,
   BhavinPlayerView,
+  deleteBhavinPvrRecording,
+  listBhavinPvrRecordings,
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
 import {
@@ -63,9 +71,13 @@ import {
   type BhavinCinemaRow,
   type BhavinCinemaStream,
   type BhavinCinemaSubtitle,
+  type BhavinDvrRecording,
+  type BhavinDvrSeriesRule,
   type BhavinEpgProgramme,
   type BhavinIptvChannel,
   type BhavinIptvGroup,
+  deleteBhavinDvr,
+  fetchBhavinDvrList,
   fetchCinemaHome,
   fetchCinemaMeta,
   fetchCinemaPerson,
@@ -73,9 +85,12 @@ import {
   fetchCinemaSubtitles,
   fetchIptvChannels,
   fetchIptvEpg,
+  fuzzyMatch,
   hydrateCinemaItems,
   parseCustomIptvM3u,
+  scheduleBhavinDvr,
   searchCinema,
+  stopBhavinDvr,
 } from "@/services/bhavinMediaHub";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { pause as pauseMusicPlayer } from "@/services/player";
@@ -87,7 +102,14 @@ import useBhavinSettings, {
   type BhavinNuvioProfileId,
 } from "@/stores/bhavinSettings";
 
-type WatchMode = "livetv" | "epg" | "sports" | "calendar" | "cinema" | "multiview";
+type WatchMode =
+  | "livetv"
+  | "epg"
+  | "sports"
+  | "calendar"
+  | "cinema"
+  | "multiview"
+  | "dvr";
 
 const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
 
@@ -293,6 +315,84 @@ export default function BhavinWatchTabScreen() {
     title?: string;
     subtitle?: string;
   }>({ visible: false });
+  const trailerOpenRef = useRef(false);
+  const autoPlayCancelledRef = useRef(false);
+
+  // Server Cloud DVR + Local Device PVR Recordings Library & Series Auto-Record State
+  const [dvrLoading, setDvrLoading] = useState(false);
+  const [serverRecordings, setServerRecordings] = useState<BhavinDvrRecording[]>(
+    [],
+  );
+  const [seriesRules, setSeriesRules] = useState<BhavinDvrSeriesRule[]>([]);
+  const [localRecordings, setLocalRecordings] = useState<
+    BhavinLocalRecording[]
+  >([]);
+  const [dvrToast, setDvrToast] = useState<string | null>(null);
+
+  const showDvrToast = useCallback((msg: string) => {
+    setDvrToast(msg);
+    setTimeout(() => {
+      setDvrToast((prev) => (prev === msg ? null : prev));
+    }, 4500);
+  }, []);
+
+  const loadDvrLibrary = useCallback(async () => {
+    setDvrLoading(true);
+    try {
+      const [cloud, local] = await Promise.all([
+        fetchBhavinDvrList(),
+        Promise.resolve(listBhavinPvrRecordings()),
+      ]);
+      setServerRecordings(cloud.recordings);
+      setSeriesRules(cloud.seriesRules);
+      setLocalRecordings(local);
+    } finally {
+      setDvrLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === "dvr") {
+      void loadDvrLibrary();
+    }
+  }, [mode, loadDvrLibrary]);
+
+  const handleScheduleDvr = useCallback(
+    async (
+      ch: BhavinIptvChannel,
+      title: string,
+      startTs?: number,
+      stopTs?: number,
+      series = false,
+    ) => {
+      const nowUnix = Math.floor(Date.now() / 1000);
+      const st = startTs && startTs > 0 ? startTs : nowUnix;
+      const en = stopTs && stopTs > st ? stopTs : st + 3600;
+      const res = await scheduleBhavinDvr({
+        title: title || ch.now?.title || ch.name,
+        channelId: ch.id,
+        channelName: ch.name,
+        startTs: st,
+        stopTs: en,
+        paddingMin: 3,
+        series,
+        streams: ch.streams.map((s) => ({ url: s.url })),
+      });
+      if (res.ok) {
+        showDvrToast(
+          series
+            ? `🔁 Auto-Series DVR set for "${title}" on ${ch.name}`
+            : res.status === "recording"
+              ? `⏺ Recording "${title}" on Server DVR (open ⏺ DVR tab to watch)`
+              : `⏰ Scheduled "${title}" on Server DVR`,
+        );
+        void loadDvrLibrary();
+      } else {
+        showDvrToast("Could not schedule DVR right now — check connection.");
+      }
+    },
+    [showDvrToast, loadDvrLibrary],
+  );
 
   // Actor Profile & Filmography Modal State (Official Nuvio Cast!)
   const [actorModalOpen, setActorModalOpen] = useState(false);
@@ -588,15 +688,16 @@ export default function BhavinWatchTabScreen() {
   }, [groups, iptvHiddenGroups, pinnedIptvGroups, preferredLanguages]);
 
   const filteredChannels = useMemo(() => {
-    const q = iptvQuery.trim().toLowerCase();
-    // Global search ALWAYS searches ALL 574+ visible channels & EPG titles regardless of active category/folder!
+    const q = iptvQuery.trim();
+    // Global typo-tolerant search ALWAYS searches ALL visible channels & EPG titles!
     if (q) {
       return visibleChannels
-        .filter((c) => {
-          const hay =
-            `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`.toLowerCase();
-          return hay.includes(q);
-        })
+        .filter((c) =>
+          fuzzyMatch(
+            `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
+            q,
+          ),
+        )
         .slice(0, 220);
     }
     let list = visibleChannels;
@@ -629,16 +730,17 @@ export default function BhavinWatchTabScreen() {
     iptvRecentIds,
   ]);
 
-  // EPG Search-filtered channels (searches channel name, group, Live Now & Up Next EPG titles across ALL 574+ channels!)
+  // EPG Typo-Tolerant Search-filtered channels (searches channel name, group, Live Now & Up Next EPG titles!)
   const epgFilteredChannels = useMemo(() => {
-    const q = epgQuery.trim().toLowerCase();
+    const q = epgQuery.trim();
     const withEpg = visibleChannels.filter((c) => c.now || c.next);
     if (!q) return withEpg.slice(0, 120);
     return withEpg
       .filter((c) =>
-        `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`
-          .toLowerCase()
-          .includes(q),
+        fuzzyMatch(
+          `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
+          q,
+        ),
       )
       .slice(0, 180);
   }, [visibleChannels, epgQuery]);
@@ -653,6 +755,8 @@ export default function BhavinWatchTabScreen() {
 
   const openChannelPlayer = useCallback(
     (ch: BhavinIptvChannel, matchOverlay?: BhavinLiveMatchOverlay) => {
+      trailerOpenRef.current = false;
+      setSmartTubeState({ visible: false });
       setPreviewChannel(null);
       recordIptvRecent(ch.id);
       const sources: BhavinPlayableSource[] = ch.streams.map((s) => ({
@@ -834,20 +938,23 @@ export default function BhavinWatchTabScreen() {
     });
   }, [cinemaRows, nuvioProfile]);
 
-  const runCinemaSearch = useCallback(async () => {
-    const q = cinemaQuery.trim();
-    if (!q) {
-      setCinemaSearchResults(null);
-      return;
-    }
-    setCinemaSearching(true);
-    try {
-      const res = await searchCinema(q);
-      setCinemaSearchResults(res);
-    } finally {
-      setCinemaSearching(false);
-    }
-  }, [cinemaQuery]);
+  const runCinemaSearch = useCallback(
+    async (overrideQuery?: string) => {
+      const q = (overrideQuery ?? cinemaQuery).trim();
+      if (!q) {
+        setCinemaSearchResults(null);
+        return;
+      }
+      setCinemaSearching(true);
+      try {
+        const res = await searchCinema(q);
+        setCinemaSearchResults(res);
+      } finally {
+        setCinemaSearching(false);
+      }
+    },
+    [cinemaQuery],
+  );
 
   const autoLaunchedStreamTargetRef = useRef<string>("");
 
@@ -915,11 +1022,14 @@ export default function BhavinWatchTabScreen() {
         const ranked = rankCinemaStreams(streams);
         setResolvedStreams(ranked);
         setResolvedSubtitles(subs);
-        // Nuvio Auto-Select Best Source (Hindi/Gujarati preferred + RD 4K!)
+        // Nuvio Auto-Select Best Source (Hindi/Gujarati preferred + Usenet / RD 4K!)
+        // Guarded against simultaneous Trailer playback or dismissed detail screen!
         if (
           cinemaAutoPlayMaxQuality &&
           autoPlayCtx &&
           ranked.length > 0 &&
+          !autoPlayCancelledRef.current &&
+          !trailerOpenRef.current &&
           autoLaunchedStreamTargetRef.current !== targetId
         ) {
           autoLaunchedStreamTargetRef.current = targetId;
@@ -927,11 +1037,11 @@ export default function BhavinWatchTabScreen() {
             url: s.url,
             label: [
               s.resolution,
+              s.isUsenet ? "⚡Usenet" : s.cached ? "RD⚡" : "",
               ...(s.languages ?? []).slice(0, 2),
               ...s.hdr,
               ...s.audio.filter((a) => !(s.languages ?? []).includes(a)),
               s.size,
-              s.cached ? "RD⚡" : "",
             ]
               .filter(Boolean)
               .join(" · "),
@@ -980,6 +1090,8 @@ export default function BhavinWatchTabScreen() {
   const openCinemaDetail = useCallback(
     async (card: BhavinCinemaCard) => {
       autoLaunchedStreamTargetRef.current = "";
+      autoPlayCancelledRef.current = false;
+      trailerOpenRef.current = false;
       setDetailCard(card);
       setDetailMeta(null);
       setSelectedEpisode(null);
@@ -1019,15 +1131,17 @@ export default function BhavinWatchTabScreen() {
   const launchCinemaStream = useCallback(
     (streams: BhavinCinemaStream[], idx: number) => {
       if (!detailCard || !streams[idx]) return;
+      trailerOpenRef.current = false;
+      setSmartTubeState({ visible: false });
       const playable: BhavinPlayableSource[] = streams.map((s) => ({
         url: s.url,
         label: [
           s.resolution,
+          s.isUsenet ? "⚡Usenet" : s.cached ? "RD⚡" : "",
           ...(s.languages ?? []).slice(0, 2),
           ...s.hdr,
           ...s.audio.filter((a) => !(s.languages ?? []).includes(a)),
           s.size,
-          s.cached ? "RD⚡" : "",
         ]
           .filter(Boolean)
           .join(" · "),
@@ -1118,10 +1232,10 @@ export default function BhavinWatchTabScreen() {
       url: s.url,
       label: [
         s.resolution,
+        s.isUsenet ? "⚡Usenet" : s.cached ? "RD⚡" : "",
         ...s.hdr,
         ...s.audio,
         s.size,
-        s.cached ? "RD⚡" : "",
       ]
         .filter(Boolean)
         .join(" · "),
@@ -1496,9 +1610,11 @@ export default function BhavinWatchTabScreen() {
           </View>
         )}
 
-        <View
-          style={{
-            flexDirection: "row",
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{
+            flexGrow: 1,
             backgroundColor: "#161922",
             borderRadius: 12,
             padding: 4,
@@ -1515,6 +1631,7 @@ export default function BhavinWatchTabScreen() {
               { id: "calendar", label: "Cal", Icon: Clock },
               { id: "cinema", label: "Cinema", Icon: Sparkles },
               { id: "multiview", label: "9×", Icon: LayoutGrid },
+              { id: "dvr", label: "DVR", Icon: Circle },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = mode === id;
@@ -1527,21 +1644,28 @@ export default function BhavinWatchTabScreen() {
                 }}
                 style={{
                   flex: 1,
+                  minWidth: 50,
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "center",
-                  gap: 4,
+                  gap: 3,
+                  paddingHorizontal: 7,
                   paddingVertical: 8,
                   borderRadius: 9,
                   backgroundColor: active ? "#10b981" : "transparent",
                 }}
               >
-                <Icon size={13} color={active ? "#000" : "#9ca3af"} />
+                <Icon
+                  size={12}
+                  color={
+                    active ? "#000" : id === "dvr" ? "#ef4444" : "#9ca3af"
+                  }
+                />
                 <Text
                   numberOfLines={1}
                   style={{
                     color: active ? "#000" : "#e5e7eb",
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: "800",
                   }}
                 >
@@ -1550,7 +1674,43 @@ export default function BhavinWatchTabScreen() {
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
+
+        {dvrToast && (
+          <Pressable
+            onPress={() => {
+              setDvrToast(null);
+              setMode("dvr");
+            }}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              backgroundColor: "#291217",
+              borderWidth: 1,
+              borderColor: "#ef4444",
+              borderRadius: 11,
+              paddingHorizontal: 11,
+              paddingVertical: 7,
+            }}
+          >
+            <Text
+              numberOfLines={2}
+              style={{
+                color: "#fecaca",
+                fontSize: 11,
+                fontWeight: "800",
+                flex: 1,
+              }}
+            >
+              {dvrToast}
+            </Text>
+            <Text style={{ color: "#10b981", fontSize: 10.5, fontWeight: "900" }}>
+              Open DVR →
+            </Text>
+          </Pressable>
+        )}
 
         {/* TiviMate Active EPG Programme Reminder Banner */}
         {dueReminder && (
@@ -2092,6 +2252,21 @@ export default function BhavinWatchTabScreen() {
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
+                          void handleScheduleDvr(
+                            ch,
+                            ch.now?.title || ch.name,
+                            ch.now?.start,
+                            ch.now?.stop,
+                            false,
+                          );
+                        }}
+                        hitSlop={8}
+                      >
+                        <Circle size={14} color="#ef4444" fill="#ef4444" />
+                      </Pressable>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
                           void openEpgGuide(ch);
                         }}
                         hitSlop={8}
@@ -2295,22 +2470,62 @@ export default function BhavinWatchTabScreen() {
                         >
                           {ch.now.title}
                         </Text>
-                        <View
-                          style={{
-                            height: 3.5,
-                            borderRadius: 2,
-                            backgroundColor: "#0a221c",
-                            overflow: "hidden",
-                          }}
-                        >
                           <View
                             style={{
-                              width: `${Math.round((ch.now.progress ?? 0.35) * 100)}%`,
-                              height: "100%",
-                              backgroundColor: "#10b981",
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              marginTop: 3,
                             }}
-                          />
-                        </View>
+                          >
+                            <View
+                              style={{
+                                flex: 1,
+                                height: 3.5,
+                                borderRadius: 2,
+                                backgroundColor: "#0a221c",
+                                overflow: "hidden",
+                                marginRight: 6,
+                              }}
+                            >
+                              <View
+                                style={{
+                                  width: `${Math.round((ch.now.progress ?? 0.35) * 100)}%`,
+                                  height: "100%",
+                                  backgroundColor: "#10b981",
+                                }}
+                              />
+                            </View>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                void handleScheduleDvr(
+                                  ch,
+                                  ch.now!.title,
+                                  ch.now!.start,
+                                  ch.now!.stop,
+                                  false,
+                                );
+                              }}
+                              hitSlop={6}
+                              style={{
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: "#dc2626",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: "#fff",
+                                  fontSize: 8.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                ⏺ Rec
+                              </Text>
+                            </Pressable>
+                          </View>
                       </Pressable>
                     )}
 
@@ -2398,6 +2613,72 @@ export default function BhavinWatchTabScreen() {
                           >
                             {nextProg.title}
                           </Text>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              gap: 4,
+                              marginTop: 3,
+                            }}
+                          >
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                void handleScheduleDvr(
+                                  ch,
+                                  nextProg.title,
+                                  nextProg.start,
+                                  nextProg.stop,
+                                  false,
+                                );
+                              }}
+                              hitSlop={5}
+                              style={{
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: "#7f1d1d",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: "#fecaca",
+                                  fontSize: 8.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                ⏺ Rec
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                void handleScheduleDvr(
+                                  ch,
+                                  nextProg.title,
+                                  nextProg.start,
+                                  nextProg.stop,
+                                  true,
+                                );
+                              }}
+                              hitSlop={5}
+                              style={{
+                                paddingHorizontal: 6,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                                backgroundColor: "#12352c",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: "#6ee7b7",
+                                  fontSize: 8.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                🔁 Series
+                              </Text>
+                            </Pressable>
+                          </View>
                         </Pressable>
                       );
                     })()}
@@ -2449,6 +2730,7 @@ export default function BhavinWatchTabScreen() {
                     );
                     if (spoken) {
                       setCinemaQuery(spoken);
+                      void runCinemaSearch(spoken);
                     }
                   }}
                   style={{ paddingHorizontal: 6, paddingVertical: 4 }}
@@ -3107,6 +3389,467 @@ export default function BhavinWatchTabScreen() {
         </View>
       )}
 
+      {/* ==================== MODE 5: TIVIMATE PREMIUM + NUVIO CLOUD & LOCAL DVR LIBRARY ==================== */}
+      {mode === "dvr" && (
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: bottomPad,
+            gap: 14,
+          }}
+        >
+          {/* Header Summary Card */}
+          <View
+            style={{
+              backgroundColor: "#141925",
+              borderRadius: 14,
+              padding: 13,
+              borderWidth: 1,
+              borderColor: "#ef4444",
+              gap: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+                <HardDrive size={17} color="#ef4444" />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: "#fff", fontSize: 14.5, fontWeight: "900" }}>
+                    Cloud DVR + Device PVR Library
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Scheduled & Series Auto-Record · Multi-Stream Failover · 25 GB Server Vault
+                  </Text>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => void loadDvrLibrary()}
+                style={{
+                  padding: 8,
+                  borderRadius: 999,
+                  backgroundColor: "#1e2636",
+                }}
+              >
+                {dvrLoading ? (
+                  <ActivityIndicator size="small" color="#10b981" />
+                ) : (
+                  <RefreshCw size={14} color="#10b981" />
+                )}
+              </Pressable>
+            </View>
+            <Text style={{ color: "#cbd5e1", fontSize: 11, lineHeight: 16 }}>
+              Tap <Text style={{ color: "#f87171", fontWeight: "900" }}>⏺ Rec</Text> on any Live TV channel, EPG show, or Full Guide to record on VPS 1 (keeps recording even when phone is off!), or tap{" "}
+              <Text style={{ color: "#6ee7b7", fontWeight: "900" }}>🔁 Series</Text> to auto-record every airing automatically.
+            </Text>
+          </View>
+
+          {/* Active & Scheduled Server Recordings */}
+          {(() => {
+            const activeRecs = serverRecordings.filter(
+              (r) => r.status === "recording" || r.status === "scheduled",
+            );
+            return (
+              <View style={{ gap: 8 }}>
+                <Text
+                  style={{
+                    color: "#f87171",
+                    fontSize: 11.5,
+                    fontWeight: "900",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  Active & Scheduled ({activeRecs.length})
+                </Text>
+                {activeRecs.length === 0 ? (
+                  <View
+                    style={{
+                      backgroundColor: "#161922",
+                      borderRadius: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderColor: "#232836",
+                    }}
+                  >
+                    <Text style={{ color: "#9ca3af", fontSize: 12 }}>
+                      No active or scheduled recordings yet. Tap ⏺ on any Live channel or EPG show!
+                    </Text>
+                  </View>
+                ) : (
+                  activeRecs.map((rec) => {
+                    const isLiveRec = rec.status === "recording";
+                    const mb = ((rec.bytes || 0) / (1024 * 1024)).toFixed(1);
+                    return (
+                      <View
+                        key={rec.id}
+                        style={{
+                          backgroundColor: isLiveRec ? "#2a1216" : "#181d29",
+                          borderRadius: 12,
+                          padding: 12,
+                          borderWidth: 1,
+                          borderColor: isLiveRec ? "#ef4444" : "#f59e0b",
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 10,
+                        }}
+                      >
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text
+                            style={{
+                              color: isLiveRec ? "#f87171" : "#fbbf24",
+                              fontSize: 10,
+                              fontWeight: "900",
+                            }}
+                          >
+                            {isLiveRec
+                              ? `● RECORDING LIVE · ${mb} MB`
+                              : `⏰ SCHEDULED · ${formatClockTime(rec.start_ts, iptvEpgOffsetHours)} – ${formatClockTime(rec.stop_ts, iptvEpgOffsetHours)}`}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: "#fff", fontSize: 13.5, fontWeight: "800" }}
+                          >
+                            {rec.title}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: "#9ca3af", fontSize: 11 }}
+                          >
+                            {rec.channel_name}
+                            {rec.series_rule_id ? " · 🔁 Auto-Series" : ""}
+                          </Text>
+                        </View>
+                        {isLiveRec ? (
+                          <Pressable
+                            onPress={async () => {
+                              await stopBhavinDvr(rec.id);
+                              showDvrToast(`Stopped recording "${rec.title}" — saved to Cloud DVR!`);
+                              setTimeout(() => void loadDvrLibrary(), 1200);
+                            }}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 4,
+                              paddingHorizontal: 10,
+                              paddingVertical: 7,
+                              borderRadius: 9,
+                              backgroundColor: "#dc2626",
+                            }}
+                          >
+                            <Square size={11} color="#fff" fill="#fff" />
+                            <Text style={{ color: "#fff", fontSize: 11, fontWeight: "900" }}>
+                              Stop
+                            </Text>
+                          </Pressable>
+                        ) : (
+                          <Pressable
+                            onPress={async () => {
+                              await deleteBhavinDvr(rec.id);
+                              void loadDvrLibrary();
+                            }}
+                            style={{
+                              padding: 8,
+                              borderRadius: 9,
+                              backgroundColor: "#262c3d",
+                            }}
+                          >
+                            <Trash2 size={14} color="#f87171" />
+                          </Pressable>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            );
+          })()}
+
+          {/* Series Auto-Recording Rules */}
+          <View style={{ gap: 8 }}>
+            <Text
+              style={{
+                color: "#10b981",
+                fontSize: 11.5,
+                fontWeight: "900",
+                textTransform: "uppercase",
+              }}
+            >
+              Series Auto-Record Rules ({seriesRules.length})
+            </Text>
+            {seriesRules.length === 0 ? (
+              <Text style={{ color: "#6b7280", fontSize: 11.5 }}>
+                Tap "🔁 Series" on any show in EPG to auto-record every episode or match automatically.
+              </Text>
+            ) : (
+              seriesRules.map((rule) => (
+                <View
+                  key={rule.id}
+                  style={{
+                    backgroundColor: "#122420",
+                    borderRadius: 12,
+                    padding: 11,
+                    borderWidth: 1,
+                    borderColor: "#10b981",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+                    <Repeat size={15} color="#10b981" />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}
+                      >
+                        {rule.keyword}
+                      </Text>
+                      <Text style={{ color: "#a7f3d0", fontSize: 10.5 }}>
+                        {rule.channel_name || "Any matching channel"} · ±{rule.padding_min}m pad
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={async () => {
+                      await deleteBhavinDvr(rule.id);
+                      void loadDvrLibrary();
+                    }}
+                    style={{
+                      padding: 7,
+                      borderRadius: 8,
+                      backgroundColor: "#1f2937",
+                    }}
+                  >
+                    <Trash2 size={14} color="#f87171" />
+                  </Pressable>
+                </View>
+              ))
+            )}
+          </View>
+
+          {/* Completed Server Cloud DVR Recordings */}
+          {(() => {
+            const doneRecs = serverRecordings.filter(
+              (r) => r.status === "completed" || r.status === "failed",
+            );
+            return (
+              <View style={{ gap: 8 }}>
+                <Text
+                  style={{
+                    color: "#38bdf8",
+                    fontSize: 11.5,
+                    fontWeight: "900",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  Server Cloud DVR Library ({doneRecs.length})
+                </Text>
+                {doneRecs.length === 0 ? (
+                  <Text style={{ color: "#6b7280", fontSize: 11.5 }}>
+                    Completed Server DVR recordings appear here — playable on Phone, TV, Firestick, iPhone, Windows & Mac!
+                  </Text>
+                ) : (
+                  doneRecs.map((rec) => {
+                    const mb = ((rec.bytes || 0) / (1024 * 1024)).toFixed(1);
+                    const canPlay = rec.status === "completed" && Boolean(rec.playUrl);
+                    return (
+                      <Pressable
+                        key={rec.id}
+                        disabled={!canPlay}
+                        onPress={() => {
+                          if (!rec.playUrl) return;
+                          trailerOpenRef.current = false;
+                          setSmartTubeState({ visible: false });
+                          setPlayerState({
+                            visible: true,
+                            title: rec.title,
+                            subtitle: `Cloud DVR · ${rec.channel_name} · ${mb} MB`,
+                            isLive: false,
+                            sources: [
+                              {
+                                url: rec.playUrl,
+                                label: `Cloud DVR · ${mb} MB`,
+                                subtitle: rec.channel_name,
+                                quality: "DVR",
+                              },
+                            ],
+                            initialSourceIdx: 0,
+                            startPositionMs: 0,
+                            externalSubtitles: [],
+                          });
+                        }}
+                        style={{
+                          backgroundColor: "#161922",
+                          borderRadius: 12,
+                          padding: 12,
+                          borderWidth: 1,
+                          borderColor: canPlay ? "#263348" : "#3f1f24",
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 10,
+                        }}
+                      >
+                        <View
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: 10,
+                            backgroundColor: canPlay ? "#12352c" : "#2f181c",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Play
+                            size={16}
+                            color={canPlay ? "#10b981" : "#f87171"}
+                            fill={canPlay ? "#10b981" : "none"}
+                          />
+                        </View>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: "#fff", fontSize: 13.5, fontWeight: "800" }}
+                          >
+                            {rec.title}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: "#9ca3af", fontSize: 11 }}
+                          >
+                            {rec.channel_name} · {mb} MB ·{" "}
+                            {rec.status === "completed"
+                              ? "Ready to Play"
+                              : rec.error_msg || "Failed"}
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={async (e) => {
+                            e.stopPropagation();
+                            await deleteBhavinDvr(rec.id);
+                            void loadDvrLibrary();
+                          }}
+                          style={{
+                            padding: 8,
+                            borderRadius: 8,
+                            backgroundColor: "#1f2534",
+                          }}
+                        >
+                          <Trash2 size={14} color="#f87171" />
+                        </Pressable>
+                      </Pressable>
+                    );
+                  })
+                )}
+              </View>
+            );
+          })()}
+
+          {/* On-Device Local PVR Recordings (Movies/BhavinPVR/*.ts) */}
+          <View style={{ gap: 8 }}>
+            <Text
+              style={{
+                color: "#a78bfa",
+                fontSize: 11.5,
+                fontWeight: "900",
+                textTransform: "uppercase",
+              }}
+            >
+              On-Device PVR Recordings ({localRecordings.length})
+            </Text>
+            {localRecordings.length === 0 ? (
+              <Text style={{ color: "#6b7280", fontSize: 11.5 }}>
+                Recordings captured with the live player REC button are saved to Movies/BhavinPVR and appear right here for offline playback!
+              </Text>
+            ) : (
+              localRecordings.map((lrec) => {
+                const mb = (lrec.bytes / (1024 * 1024)).toFixed(1);
+                return (
+                  <Pressable
+                    key={lrec.path}
+                    onPress={() => {
+                      trailerOpenRef.current = false;
+                      setSmartTubeState({ visible: false });
+                      setPlayerState({
+                        visible: true,
+                        title: lrec.name.replace(/\.ts$/i, ""),
+                        subtitle: `Device PVR · ${mb} MB`,
+                        isLive: false,
+                        sources: [
+                          {
+                            url: lrec.uri,
+                            label: `Local PVR · ${mb} MB`,
+                            subtitle: "Movies/BhavinPVR",
+                            quality: "PVR",
+                          },
+                        ],
+                        initialSourceIdx: 0,
+                        startPositionMs: 0,
+                        externalSubtitles: [],
+                      });
+                    }}
+                    style={{
+                      backgroundColor: "#161922",
+                      borderRadius: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderColor: "#2e2744",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 10,
+                        backgroundColor: "#241942",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Play size={16} color="#a78bfa" fill="#a78bfa" />
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}
+                      >
+                        {lrec.name.replace(/\.ts$/i, "")}
+                      </Text>
+                      <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                        {mb} MB · {new Date(lrec.modifiedMs).toLocaleString()}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        deleteBhavinPvrRecording(lrec.path);
+                        setLocalRecordings(listBhavinPvrRecordings());
+                      }}
+                      style={{
+                        padding: 8,
+                        borderRadius: 8,
+                        backgroundColor: "#1f2534",
+                      }}
+                    >
+                      <Trash2 size={14} color="#f87171" />
+                    </Pressable>
+                  </Pressable>
+                );
+              })
+            )}
+          </View>
+        </ScrollView>
+      )}
+
       {/* ==================== EPG TIMELINE MODAL ==================== */}
       <Modal
         visible={epgModalChannel != null}
@@ -3196,6 +3939,72 @@ export default function BhavinWatchTabScreen() {
                         {p.desc}
                       </Text>
                     ) : null}
+                    {epgModalChannel && (
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          gap: 6,
+                          marginTop: 6,
+                        }}
+                      >
+                        <Pressable
+                          onPress={() => {
+                            void handleScheduleDvr(
+                              epgModalChannel,
+                              p.title,
+                              p.start,
+                              p.stop,
+                              false,
+                            );
+                          }}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: "#7f1d1d",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#fecaca",
+                              fontSize: 10.5,
+                              fontWeight: "900",
+                            }}
+                          >
+                            ⏺ {p.isLive ? "Record Now" : "Schedule DVR"}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            void handleScheduleDvr(
+                              epgModalChannel,
+                              p.title,
+                              p.start,
+                              p.stop,
+                              true,
+                            );
+                          }}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: 999,
+                            backgroundColor: "#12352c",
+                            borderWidth: 1,
+                            borderColor: "#10b981",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#6ee7b7",
+                              fontSize: 10.5,
+                              fontWeight: "900",
+                            }}
+                          >
+                            🔁 Auto-Series
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
                 ))}
               </ScrollView>
@@ -3242,26 +4051,43 @@ export default function BhavinWatchTabScreen() {
                 <X size={20} color="#fff" />
               </Pressable>
             </View>
-            <TextInput
-              value={multiPickerQuery}
-              onChangeText={setMultiPickerQuery}
-              placeholder="Filter 576+ channels..."
-              placeholderTextColor="#6b7280"
+            <View
               style={{
+                flexDirection: "row",
+                alignItems: "center",
                 backgroundColor: "#181d28",
-                color: "#fff",
                 borderRadius: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 9,
-                fontSize: 13,
+                paddingHorizontal: 10,
               }}
-            />
+            >
+              <TextInput
+                value={multiPickerQuery}
+                onChangeText={setMultiPickerQuery}
+                placeholder="Filter 576+ channels (typos ok)..."
+                placeholderTextColor="#6b7280"
+                style={{
+                  flex: 1,
+                  color: "#fff",
+                  paddingVertical: 9,
+                  fontSize: 13,
+                }}
+              />
+              <Pressable
+                onPress={async () => {
+                  const spoken = await startBhavinVoiceSearch(
+                    "Speak channel name...",
+                  );
+                  if (spoken) setMultiPickerQuery(spoken);
+                }}
+                style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+              >
+                <Mic size={16} color="#10b981" />
+              </Pressable>
+            </View>
             <ScrollView contentContainerStyle={{ gap: 8 }}>
               {visibleChannels
                 .filter((c) =>
-                  `${c.name} ${c.group}`
-                    .toLowerCase()
-                    .includes(multiPickerQuery.trim().toLowerCase()),
+                  fuzzyMatch(`${c.name} ${c.group}`, multiPickerQuery),
                 )
                 .slice(0, 100)
                 .map((c) => (
@@ -3312,7 +4138,10 @@ export default function BhavinWatchTabScreen() {
         visible={detailCard != null}
         animationType="slide"
         presentationStyle="fullScreen"
-        onRequestClose={() => setDetailCard(null)}
+        onRequestClose={() => {
+          autoPlayCancelledRef.current = true;
+          setDetailCard(null);
+        }}
       >
         <View
           style={{
@@ -3342,7 +4171,10 @@ export default function BhavinWatchTabScreen() {
               {detailMeta?.name || detailCard?.name}
             </Text>
             <Pressable
-              onPress={() => setDetailCard(null)}
+              onPress={() => {
+                autoPlayCancelledRef.current = true;
+                setDetailCard(null);
+              }}
               style={{
                 padding: 8,
                 borderRadius: 999,
@@ -3497,14 +4329,17 @@ export default function BhavinWatchTabScreen() {
                   </Pressable>
                   {detailMeta?.trailers?.[0]?.ytId && (
                     <Pressable
-                      onPress={() =>
+                      onPress={() => {
+                        trailerOpenRef.current = true;
+                        autoPlayCancelledRef.current = true;
+                        setPlayerState((p) => ({ ...p, visible: false }));
                         setSmartTubeState({
                           visible: true,
                           videoId: detailMeta.trailers![0]!.ytId,
                           title: `${detailMeta.name} · ${detailMeta.trailers![0]!.name}`,
                           subtitle: "Official Trailer · SmartTube In-App",
-                        })
-                      }
+                        });
+                      }}
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
@@ -3935,7 +4770,28 @@ export default function BhavinWatchTabScreen() {
                           {st.resolution}
                         </Text>
                       </View>
-                      {st.cached && (
+                      {st.isUsenet ? (
+                        <View
+                          style={{
+                            backgroundColor: "#2e1065",
+                            paddingHorizontal: 6,
+                            paddingVertical: 2,
+                            borderRadius: 5,
+                            borderWidth: 1,
+                            borderColor: "#a855f7",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#e9d5ff",
+                              fontSize: 10,
+                              fontWeight: "900",
+                            }}
+                          >
+                            ⚡ USENET
+                          </Text>
+                        </View>
+                      ) : st.cached ? (
                         <View
                           style={{
                             backgroundColor: "#12352c",
@@ -3954,7 +4810,7 @@ export default function BhavinWatchTabScreen() {
                             ⚡ INSTANT RD
                           </Text>
                         </View>
-                      )}
+                      ) : null}
                       {st.hdr.map((h) => (
                         <View
                           key={h}
@@ -4253,7 +5109,10 @@ export default function BhavinWatchTabScreen() {
         highlightQuery={smartTubeState.highlightQuery}
         title={smartTubeState.title}
         subtitle={smartTubeState.subtitle}
-        onClose={() => setSmartTubeState({ visible: false })}
+        onClose={() => {
+          trailerOpenRef.current = false;
+          setSmartTubeState({ visible: false });
+        }}
       />
 
       {/* ==================== UNIFIED NATIVE MEDIA3 PLAYER MODAL ==================== */}

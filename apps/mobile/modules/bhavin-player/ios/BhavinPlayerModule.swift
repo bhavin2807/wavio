@@ -437,6 +437,14 @@ public class BhavinPlayerModule: Module {
       return ["active": false, "bytes": 0.0, "durationSec": 0, "path": ""]
     }
 
+    Function("listRecordings") { () -> String in
+      return "[]"
+    }
+
+    Function("deleteRecording") { (_ path: String) -> Bool in
+      return false
+    }
+
     View(BhavinIosMediaPlayerView.self) {
       Events("onPlayerEvent")
 

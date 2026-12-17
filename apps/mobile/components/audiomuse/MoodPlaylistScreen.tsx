@@ -2,6 +2,7 @@ import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Drama from "lucide-react-native/icons/drama";
+import Mic from "lucide-react-native/icons/mic";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -38,6 +39,7 @@ import {
   type SimilaritySeed,
 } from "@/services/audioMuse/similar";
 import type { AudioMuseMoodCentroid } from "@/services/audioMuse/types";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
 import type { Child } from "@/services/openSubsonic/types";
 import useBhavinSettings from "@/stores/bhavinSettings";
@@ -94,6 +96,7 @@ export default function MoodPlaylistScreen() {
 
   const [mode, setMode] = useState<SeedMode>("mood");
   const [mood, setMood] = useState<string | null>(null);
+  const [customMoodPrompt, setCustomMoodPrompt] = useState("");
   const [centroidIndex, setCentroidIndex] = useState<number | null>(null);
   const [anchorId, setAnchorId] = useState<number | null>(null);
   // Held as text so the field can be emptied while typing; the clamp runs on
@@ -217,7 +220,10 @@ export default function MoodPlaylistScreen() {
     setCountText(String(clampSimilarResults(Number(countText))));
   };
 
-  const canGenerate = activeMode === "anchor" ? anchorId !== null : Boolean(mood);
+  const canGenerate =
+    activeMode === "anchor"
+      ? anchorId !== null
+      : Boolean(mood || customMoodPrompt.trim());
 
   const handleGenerate = async () => {
     if (isGenerating || !canGenerate) return;
@@ -231,8 +237,11 @@ export default function MoodPlaylistScreen() {
     const reqCount = clampSimilarResults(Number(countText));
 
     const runDeepSeekMood = async () => {
+      const custom = customMoodPrompt.trim();
       const styleText = selectedCentroid ? ` (${centroidLabel(selectedCentroid)})` : "";
-      const moodPrompt = `${selectedMoodLabel || mood || heading}${styleText} mood playlist`;
+      const moodPrompt = custom
+        ? `${custom}${mood ? ` · ${selectedMoodLabel || mood}` : ""} mood playlist`
+        : `${selectedMoodLabel || mood || heading}${styleText} mood playlist`;
       const aiMix = await generateBhavinAiPromptMix(moodPrompt, {
         mode: "mood",
         count: Math.min(30, reqCount),
@@ -248,7 +257,7 @@ export default function MoodPlaylistScreen() {
     };
 
     try {
-      if (seed && !usingFallbackMoods) {
+      if (seed && !usingFallbackMoods && !customMoodPrompt.trim()) {
         const tracks = await findSimilarToSeed({
           seed,
           numResults: reqCount,
@@ -372,6 +381,31 @@ export default function MoodPlaylistScreen() {
 
             {activeMode === "mood" ? (
               <>
+                <HStack className="items-center gap-x-2 mt-2">
+                  <Input className="flex-1 border border-primary-600 bg-primary-600 data-[focus=true]:border-emerald-500 rounded-md px-3 py-1">
+                    <InputField
+                      value={customMoodPrompt}
+                      onChangeText={setCustomMoodPrompt}
+                      className="text-md text-white"
+                      placeholder="Speak or type any mood (e.g. Rainy Gujarati drive)..."
+                      placeholderTextColor={primary50}
+                      editable={!isGenerating}
+                      onSubmitEditing={handleGenerate}
+                    />
+                  </Input>
+                  <FadeOutScaleDown
+                    disabled={isGenerating}
+                    onPress={async () => {
+                      const spoken = await startBhavinVoiceSearch(
+                        "Speak your mood or vibe for AI playlist...",
+                      );
+                      if (spoken) setCustomMoodPrompt(spoken);
+                    }}
+                    className="items-center justify-center w-11 h-11 rounded-full bg-primary-600 border border-emerald-500"
+                  >
+                    <Mic size={18} color="#10b981" />
+                  </FadeOutScaleDown>
+                </HStack>
                 <SettingsSelectRow
                   label={t("app.audiomuse.mood.moodLabel")}
                   description={t("app.audiomuse.mood.moodDescription")}

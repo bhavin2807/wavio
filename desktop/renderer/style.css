@@ -222,6 +222,7 @@ html, body {
   justify-content: space-between;
   gap: 10px;
   z-index: 52;
+  transition: opacity 0.35s ease;
 }
 .video-hud-top { top: 0; }
 .video-hud-bot { bottom: 0; }

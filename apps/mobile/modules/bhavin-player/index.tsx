@@ -64,7 +64,17 @@ type BhavinPlayerNativeMod = {
     durationSec?: number;
     path?: string;
   };
+  listRecordings?(): string;
+  deleteRecording?(path: string): boolean;
 };
+
+export interface BhavinLocalRecording {
+  name: string;
+  path: string;
+  uri: string;
+  bytes: number;
+  modifiedMs: number;
+}
 
 const NativePlayerModule =
   Platform.OS === "android" || Platform.OS === "ios"
@@ -139,6 +149,25 @@ export function getBhavinPvrStatus(): {
     };
   } catch {
     return { active: false, bytes: 0, durationSec: 0, path: "" };
+  }
+}
+
+export function listBhavinPvrRecordings(): BhavinLocalRecording[] {
+  try {
+    const raw = NativePlayerModule?.listRecordings?.();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BhavinLocalRecording[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function deleteBhavinPvrRecording(path: string): boolean {
+  try {
+    return Boolean(NativePlayerModule?.deleteRecording?.(path));
+  } catch {
+    return false;
   }
 }
 

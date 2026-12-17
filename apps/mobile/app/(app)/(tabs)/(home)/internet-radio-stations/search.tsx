@@ -7,6 +7,7 @@ import { useForm, useSelector } from "@tanstack/react-form";
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ChevronDownIcon from "lucide-react-native/icons/chevron-down";
+import Mic from "lucide-react-native/icons/mic";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import X from "lucide-react-native/icons/x";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -43,6 +44,7 @@ import {
 } from "@/hooks/radioBrowser/useRadioBrowser";
 import useDebounce from "@/hooks/useDebounce";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { RadioBrowserStation } from "@/services/radioBrowser/types";
 import { loadingData } from "@/utils/loadingData";
 import { goBackOrHome } from "@/utils/navigation";
@@ -192,6 +194,17 @@ function InternetRadioStationsSearchScreen() {
                   enterKeyHint="search"
                   autoFocus
                 />
+                <InputSlot
+                  className="pr-3"
+                  onPress={async () => {
+                    const spoken = await startBhavinVoiceSearch(
+                      "Speak radio station, city, or genre...",
+                    );
+                    if (spoken) form.setFieldValue("query", spoken);
+                  }}
+                >
+                  <Mic size={20} color="#10b981" />
+                </InputSlot>
                 <InputSlot className="pr-3" onPress={handleSearchClearPress}>
                   <InputIcon as={X} size="xl" />
                 </InputSlot>

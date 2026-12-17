@@ -4,6 +4,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import type { FuseResult } from "fuse.js";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
+import Mic from "lucide-react-native/icons/mic";
 import X from "lucide-react-native/icons/x";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,6 +30,7 @@ import { usePlaylists } from "@/hooks/backend/usePlaylists";
 import useDebounce from "@/hooks/useDebounce";
 import { useScopedRadioFavorites } from "@/hooks/useRadioFavorites";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import { useFeatureEnabled } from "@/services/features";
 import type {
   AlbumID3,
@@ -215,6 +217,17 @@ export default function LibrarySearchScreen() {
                   enterKeyHint="search"
                   autoFocus
                 />
+                <InputSlot
+                  className="pr-3"
+                  onPress={async () => {
+                    const spoken = await startBhavinVoiceSearch(
+                      "Speak album, artist, or playlist...",
+                    );
+                    if (spoken) form.setFieldValue("query", spoken);
+                  }}
+                >
+                  <Mic size={20} color="#10b981" />
+                </InputSlot>
                 <InputSlot className="pr-3" onPress={handleSearchClearPress}>
                   <InputIcon as={X} size="xl" />
                 </InputSlot>

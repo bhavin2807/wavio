@@ -25,6 +25,7 @@ import {
   Dimensions,
   Linking,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   Text,
@@ -176,6 +177,11 @@ export default function BhavinNativePlayerModal({
   const [isBuffering, setIsBuffering] = useState(true);
   const [positionMs, setPositionMs] = useState(startPositionMs);
   const [durationMs, setDurationMs] = useState(0);
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const scrubBarWidthRef = useRef(0);
+  const scrubMsRef = useRef<number | null>(null);
+  const slateSkippedUrlRef = useRef<string>("");
+  const [hudTick, setHudTick] = useState(0);
   const [videoInfo, setVideoInfo] = useState("");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [speed, setSpeed] = useState(1.0);
@@ -338,8 +344,8 @@ export default function BhavinNativePlayerModal({
       const res = stopBhavinPvrRecording();
       setIsRecording(false);
       const mb = (res.bytes / (1024 * 1024)).toFixed(1);
-      setStatusBanner(`PVR Saved (${mb} MB · ${res.durationSec}s)`);
-      setTimeout(() => setStatusBanner(null), 4000);
+      setStatusBanner(`PVR Saved (${mb} MB · ${res.durationSec}s) · Watch in TV & Film → DVR`);
+      setTimeout(() => setStatusBanner(null), 5000);
     } else if (activeSource?.url) {
       const ok = startBhavinPvrRecording(activeSource.url, headersJson, title);
       if (ok) {
@@ -510,6 +516,56 @@ export default function BhavinNativePlayerModal({
     [autoBackup, sources, sourceIdx, switchSource, isLive, onChannelStep, title],
   );
 
+  // Auto-hide full-screen HUD in 5 seconds (stays visible while dragging scrub bar or drawer is open)
+  useEffect(() => {
+    if (!visible || !showHud || drawer !== "none" || scrubMs !== null) return;
+    const timer = setTimeout(() => setShowHud(false), 5000);
+    return () => clearTimeout(timer);
+  }, [visible, showHud, drawer, scrubMs, hudTick]);
+
+  // Smooth draggable + tappable timeline scrubber for Nuvio 4K Movies & DVR Recordings
+  const scrubPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (ev) => {
+          const w = scrubBarWidthRef.current;
+          const dur = durRef.current;
+          if (w <= 0 || dur <= 0) return;
+          const frac = Math.max(0, Math.min(1, ev.nativeEvent.locationX / w));
+          const target = Math.round(frac * dur);
+          scrubMsRef.current = target;
+          setScrubMs(target);
+        },
+        onPanResponderMove: (ev) => {
+          const w = scrubBarWidthRef.current;
+          const dur = durRef.current;
+          if (w <= 0 || dur <= 0) return;
+          const frac = Math.max(0, Math.min(1, ev.nativeEvent.locationX / w));
+          const target = Math.round(frac * dur);
+          scrubMsRef.current = target;
+          setScrubMs(target);
+        },
+        onPanResponderRelease: () => {
+          const target = scrubMsRef.current;
+          scrubMsRef.current = null;
+          setScrubMs(null);
+          setHudTick((t) => t + 1);
+          if (typeof target === "number" && target >= 0) {
+            posRef.current = target;
+            setPositionMs(target);
+            sendCmd(`seek:${target}`);
+          }
+        },
+        onPanResponderTerminate: () => {
+          scrubMsRef.current = null;
+          setScrubMs(null);
+        },
+      }),
+    [sendCmd],
+  );
+
   // Live buffering stall watchdog (9s): auto-switches backup/channel if a portal hangs silently
   useEffect(() => {
     if (!visible || !isLive || !isBuffering || !activeSource?.url) return;
@@ -560,6 +616,19 @@ export default function BhavinNativePlayerModal({
             failCountRef.current = 0;
             consecutiveChannelFailsRef.current = 0;
           }
+          // Auto-detect & skip ElfHosted/Debrid "infringing_file" error slate videos (10-95s clip on a feature movie/episode)
+          if (
+            !isLive &&
+            Boolean(imdbId) &&
+            d > 4000 &&
+            d < 95000 &&
+            sources.length > 1 &&
+            activeSource?.url &&
+            slateSkippedUrlRef.current !== activeSource.url
+          ) {
+            slateSkippedUrlRef.current = activeSource.url;
+            triggerAutoFailover("Debrid infringing_file slate skipped");
+          }
         } else if (msg.type === "tracks") {
           setAudioTracks(msg.audio ?? []);
           setVideoTracks(msg.video ?? []);
@@ -592,6 +661,9 @@ export default function BhavinNativePlayerModal({
       showFrameRate,
       triggerAutoFailover,
       isLive,
+      imdbId,
+      sources.length,
+      activeSource?.url,
       nextEpisodeAutoPlay,
       upNextDismissed,
       onPlayNextEpisode,
@@ -604,9 +676,10 @@ export default function BhavinNativePlayerModal({
     );
   }, []);
 
+  const displayPosMs = scrubMs !== null ? scrubMs : positionMs;
   const progressRatio =
     !isLive && durationMs > 0
-      ? Math.max(0, Math.min(1, positionMs / durationMs))
+      ? Math.max(0, Math.min(1, displayPosMs / durationMs))
       : 0;
 
   return (
@@ -1330,28 +1403,30 @@ export default function BhavinNativePlayerModal({
                 gap: 10,
               }}
             >
-              {/* Seek Bar for Cinema VOD */}
+              {/* Full Draggable & Tappable Timeline Scrubber for Cinema VOD & DVR Recordings */}
               {!isLive && durationMs > 0 && (
-                <View style={{ gap: 4 }}>
+                <View style={{ gap: 2 }}>
                   <View
                     style={{
                       flexDirection: "row",
                       justifyContent: "space-between",
+                      alignItems: "center",
                     }}
                   >
                     <Text
                       style={{
-                        color: "#fff",
-                        fontSize: 11,
-                        fontWeight: "700",
+                        color: scrubMs !== null ? "#10b981" : "#fff",
+                        fontSize: 12,
+                        fontWeight: "900",
                       }}
                     >
-                      {formatMs(positionMs)}
+                      {formatMs(displayPosMs)}
+                      {scrubMs !== null ? "  (Dragging — release to jump)" : ""}
                     </Text>
                     <Text
                       style={{
                         color: "#9ca3af",
-                        fontSize: 11,
+                        fontSize: 11.5,
                         fontWeight: "700",
                       }}
                     >
@@ -1359,18 +1434,45 @@ export default function BhavinNativePlayerModal({
                     </Text>
                   </View>
                   <View
+                    onLayout={(e) => {
+                      scrubBarWidthRef.current = e.nativeEvent.layout.width;
+                    }}
+                    {...scrubPanResponder.panHandlers}
                     style={{
-                      height: 6,
-                      borderRadius: 3,
-                      backgroundColor: "rgba(255,255,255,0.22)",
-                      overflow: "hidden",
+                      height: 34,
+                      justifyContent: "center",
+                      position: "relative",
                     }}
                   >
                     <View
+                      pointerEvents="none"
                       style={{
-                        width: `${Math.round(progressRatio * 100)}%`,
-                        height: "100%",
+                        height: scrubMs !== null ? 9 : 6,
+                        borderRadius: 5,
+                        backgroundColor: "rgba(255,255,255,0.24)",
+                        overflow: "hidden",
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: `${(progressRatio * 100).toFixed(2)}%`,
+                          height: "100%",
+                          backgroundColor: "#10b981",
+                        }}
+                      />
+                    </View>
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: `${(progressRatio * 100).toFixed(2)}%`,
+                        marginLeft: scrubMs !== null ? -11 : -8,
+                        width: scrubMs !== null ? 22 : 16,
+                        height: scrubMs !== null ? 22 : 16,
+                        borderRadius: 11,
                         backgroundColor: "#10b981",
+                        borderWidth: 2.5,
+                        borderColor: "#fff",
                       }}
                     />
                   </View>

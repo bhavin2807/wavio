@@ -1,11 +1,13 @@
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import { useForm, useSelector } from "@tanstack/react-form";
+import Mic from "lucide-react-native/icons/mic";
 import X from "lucide-react-native/icons/x";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Uniwind } from "uniwind";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
 import { Box } from "@/components/ui/box";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 
 export default function SheetSearchInput({
   onChangeText,
@@ -43,6 +45,17 @@ export default function SheetSearchInput({
           />
         )}
       </form.Field>
+      <FadeOutScaleDown
+        className="pl-2"
+        onPress={async () => {
+          const spoken = await startBhavinVoiceSearch(
+            placeholder ?? "Speak to search...",
+          );
+          if (spoken) form.setFieldValue("query", spoken);
+        }}
+      >
+        <Mic size={18} color="#10b981" />
+      </FadeOutScaleDown>
       {query.length > 0 && (
         <FadeOutScaleDown
           className="pl-2"

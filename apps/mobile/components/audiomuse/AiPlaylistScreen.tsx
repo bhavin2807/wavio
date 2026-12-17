@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
+import Mic from "lucide-react-native/icons/mic";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +23,7 @@ import {
   generateChatPlaylist,
 } from "@/services/audioMuse/chat";
 import { generateBhavinAiPromptMix } from "@/services/bhavinAi";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { Child } from "@/services/openSubsonic/types";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import type { QueueSource } from "@/stores/queue";
@@ -180,18 +182,32 @@ export default function AiPlaylistScreen() {
             <Text className="text-primary-100 text-sm">
               {t("app.audiomuse.prompt.description")}
             </Text>
-            <Input className="border border-primary-600 bg-primary-600 data-[focus=true]:border-emerald-500 rounded-md px-4 py-2">
-              <InputField
-                value={prompt}
-                onChangeText={setPrompt}
-                className="text-md text-white"
-                placeholder={t("app.audiomuse.prompt.placeholder")}
-                placeholderTextColor={primary50}
-                multiline
-                editable={!isGenerating}
-                onSubmitEditing={handleGenerate}
-              />
-            </Input>
+            <HStack className="items-center gap-x-2">
+              <Input className="flex-1 border border-primary-600 bg-primary-600 data-[focus=true]:border-emerald-500 rounded-md px-4 py-2">
+                <InputField
+                  value={prompt}
+                  onChangeText={setPrompt}
+                  className="text-md text-white"
+                  placeholder={t("app.audiomuse.prompt.placeholder")}
+                  placeholderTextColor={primary50}
+                  multiline
+                  editable={!isGenerating}
+                  onSubmitEditing={handleGenerate}
+                />
+              </Input>
+              <FadeOutScaleDown
+                disabled={isGenerating}
+                onPress={async () => {
+                  const spoken = await startBhavinVoiceSearch(
+                    "Speak your AI playlist mood, artist, language, or vibe...",
+                  );
+                  if (spoken) setPrompt(spoken);
+                }}
+                className="items-center justify-center w-12 h-12 rounded-full bg-primary-600 border border-emerald-500"
+              >
+                <Mic size={20} color="#10b981" />
+              </FadeOutScaleDown>
+            </HStack>
             <FadeOutScaleDown
               onPress={handleGenerate}
               disabled={isGenerating || !prompt.trim()}

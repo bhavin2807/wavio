@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
+import Mic from "lucide-react-native/icons/mic";
 import Search from "lucide-react-native/icons/search";
 import X from "lucide-react-native/icons/x";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -36,6 +37,7 @@ import { useAlbumSort } from "@/hooks/useAlbumSort";
 import useDebounce from "@/hooks/useDebounce";
 import { useIsOnline } from "@/hooks/useIsOnline";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { AlbumID3 } from "@/services/openSubsonic/types";
 import { createSearchMatcher, toSearchHaystack } from "@/services/searchText";
 import useApp from "@/stores/app";
@@ -300,6 +302,17 @@ export default function AllAlbumsScreen() {
                 onBlur={field.handleBlur}
                 enterKeyHint="search"
               />
+              <InputSlot
+                className="pr-3"
+                onPress={async () => {
+                  const spoken = await startBhavinVoiceSearch(
+                    "Speak album or artist name...",
+                  );
+                  if (spoken) form.setFieldValue("query", spoken);
+                }}
+              >
+                <Mic size={18} color="#10b981" />
+              </InputSlot>
               {query ? (
                 <InputSlot className="pr-3" onPress={handleSearchClearPress}>
                   <InputIcon as={X} />

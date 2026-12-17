@@ -6,6 +6,7 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import Mic from "lucide-react-native/icons/mic";
 import Minus from "lucide-react-native/icons/minus";
 import Play from "lucide-react-native/icons/play";
 import Plus from "lucide-react-native/icons/plus";
@@ -53,6 +54,7 @@ import {
   BHAVIN_EQ_LABELS,
   getActiveBhavinAudioOutput,
 } from "@/modules/bhavin-dsp";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import {
   nuvioCloudSignIn,
   nuvioCloudSyncNow,
@@ -989,25 +991,48 @@ export default function BhavinSuperHubScreen() {
                 AI Mood & Prompt Playlist Generator
               </Text>
             </View>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <TextInput
-                value={promptInput}
-                onChangeText={setPromptInput}
-                onSubmitEditing={() => void handleCreatePromptMix()}
-                placeholder="e.g. Rainy drive Arijit, Gujarati Garba, 90s Kumar Sanu..."
-                placeholderTextColor="#6b7280"
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <View
                 style={{
                   flex: 1,
+                  flexDirection: "row",
+                  alignItems: "center",
                   backgroundColor: "#0e1015",
-                  color: "#fff",
                   borderRadius: 10,
-                  paddingHorizontal: 12,
-                  paddingVertical: 9,
-                  fontSize: 13,
+                  paddingHorizontal: 10,
                   borderWidth: 1,
                   borderColor: "#252b3b",
                 }}
-              />
+              >
+                <TextInput
+                  value={promptInput}
+                  onChangeText={setPromptInput}
+                  onSubmitEditing={() => void handleCreatePromptMix()}
+                  placeholder="Speak or type: Rainy drive Arijit, Gujarati Garba, 90s..."
+                  placeholderTextColor="#6b7280"
+                  style={{
+                    flex: 1,
+                    color: "#fff",
+                    paddingVertical: 9,
+                    fontSize: 13,
+                  }}
+                />
+                <Pressable
+                  disabled={promptLoading}
+                  onPress={async () => {
+                    const spoken = await startBhavinVoiceSearch(
+                      "Speak your AI playlist mood, artist, or vibe...",
+                    );
+                    if (spoken) {
+                      setPromptInput(spoken);
+                      void handleCreatePromptMix(spoken);
+                    }
+                  }}
+                  style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+                >
+                  <Mic size={17} color="#10b981" />
+                </Pressable>
+              </View>
               <Pressable
                 onPress={() => void handleCreatePromptMix()}
                 disabled={promptLoading || !promptInput.trim()}
@@ -1015,6 +1040,7 @@ export default function BhavinSuperHubScreen() {
                   backgroundColor: "#10b981",
                   borderRadius: 10,
                   paddingHorizontal: 14,
+                  paddingVertical: 10,
                   justifyContent: "center",
                   alignItems: "center",
                   opacity: promptLoading || !promptInput.trim() ? 0.55 : 1,
@@ -1266,6 +1292,17 @@ export default function BhavinSuperHubScreen() {
                     paddingHorizontal: 8,
                   }}
                 />
+                <Pressable
+                  onPress={async () => {
+                    const spoken = await startBhavinVoiceSearch(
+                      "Speak server or app name...",
+                    );
+                    if (spoken) setQuery(spoken);
+                  }}
+                  style={{ paddingHorizontal: 5, paddingVertical: 4 }}
+                >
+                  <Mic size={16} color="#10b981" />
+                </Pressable>
               </View>
               <Pressable
                 onPress={() => void checkAllStatus()}
@@ -1473,6 +1510,17 @@ export default function BhavinSuperHubScreen() {
                 paddingHorizontal: 8,
               }}
             />
+            <Pressable
+              onPress={async () => {
+                const spoken = await startBhavinVoiceSearch(
+                  "Speak setting name (EQ, VPN, DVR, Audio, Nuvio)...",
+                );
+                if (spoken) setSettingsSearch(spoken);
+              }}
+              style={{ paddingHorizontal: 5, paddingVertical: 4 }}
+            >
+              <Mic size={16} color="#10b981" />
+            </Pressable>
           </View>
 
           {/* Connected Systems Status Dashboard (Zero Setup Clutter) */}
@@ -1503,11 +1551,11 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v6.0 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    All Systems Ready (v6.4 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
-                  SmartTube Highlights/Trailers · ERDB Rated Cinema & Actors · Real-LLM AI · TiviMate 1+5 / 20 Saved Multi · Symfonium DSP.
+                  Cloud DVR + Series Auto-Rec · Usenet 4K · Draggable Timeline · Mic Everywhere · Typo-Safe Search · Symfonium DSP.
                 </Text>
               </View>
               <Pressable

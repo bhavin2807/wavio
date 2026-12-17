@@ -1,4 +1,4 @@
-/* Bhavin Desktop & iOS PWA Super-App v6.3 — Windows (.exe + Bundled VLC), MacBook (.dmg) & iPhone/iPad (PWA)
+/* Bhavin Desktop & iOS PWA Super-App v6.4 — Windows (.exe + Bundled VLC), MacBook (.dmg) & iPhone/iPad (PWA)
  * Bundled Hardware VLC Engine, Auto-Scrolling Synced Lyrics, Instant -10s/+10s Music & Video Seek,
  * Direct 210ms YouTube 4K/1080p Engine, Zero-Freeze IPTV & 9x Multiview, Instant ERDB Cinema & Voxtral Mic STT!
  */
@@ -82,6 +82,162 @@ function fmtTime(sec) {
 function fmtClock(unixSec) {
   const off = Number(state.prefs.epgOffsetHours || 0);
   return new Date((unixSec + off * 3600) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function editDistAtMost(a, b, maxD) {
+  if (Math.abs(a.length - b.length) > maxD) return false;
+  if (a === b) return true;
+  const n = a.length, m = b.length;
+  let prev = Array.from({ length: m + 1 }, (_, j) => j);
+  let curr = new Array(m + 1);
+  for (let i = 1; i <= n; i++) {
+    curr[0] = i;
+    let rowMin = i;
+    for (let j = 1; j <= m; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const v = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxD) return false;
+    [prev, curr] = [curr, prev];
+  }
+  return prev[m] <= maxD;
+}
+
+function fuzzyMatch(haystack, rawQuery) {
+  const q = String(rawQuery || "").trim().toLowerCase();
+  if (!q) return true;
+  const h = String(haystack || "").toLowerCase();
+  if (h.includes(q)) return true;
+  const qc = q.replace(/[^a-z0-9]+/g, "");
+  const hc = h.replace(/[^a-z0-9]+/g, "");
+  if (qc.length >= 3 && hc.includes(qc)) return true;
+  const toks = q.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+  if (!toks.length) return false;
+  const words = h.split(/[^a-z0-9]+/).filter(Boolean);
+  return toks.every((tok) => {
+    if (h.includes(tok)) return true;
+    const maxErr = tok.length >= 7 ? 2 : tok.length >= 4 ? 1 : 0;
+    if (!maxErr) return false;
+    return words.some((w) => editDistAtMost(tok, w, maxErr) || (w.startsWith(tok.slice(0, 3)) && editDistAtMost(tok, w.slice(0, tok.length + maxErr), maxErr)));
+  });
+}
+
+let _voiceActiveRec = null;
+let _voiceActiveStream = null;
+let _voiceAutoStopTimer = null;
+
+function bindVoiceButton(btnEl, inputEl, onResult) {
+  if (!btnEl || !inputEl) return;
+  const defaultPlaceholder = inputEl.placeholder || "";
+  const resetUi = (hint = "") => {
+    btnEl.textContent = "🎙";
+    inputEl.placeholder = hint || defaultPlaceholder;
+    if (_voiceAutoStopTimer) { clearTimeout(_voiceAutoStopTimer); _voiceAutoStopTimer = null; }
+    if (_voiceActiveStream) {
+      try { _voiceActiveStream.getTracks().forEach((t) => t.stop()); } catch {}
+      _voiceActiveStream = null;
+    }
+    _voiceActiveRec = null;
+  };
+  btnEl.onclick = async () => {
+    if (_voiceActiveRec && _voiceActiveRec.state === "recording") {
+      try { _voiceActiveRec.stop(); } catch {}
+      return;
+    }
+    if (navigator.mediaDevices?.getUserMedia && typeof window.MediaRecorder !== "undefined") {
+      try {
+        stopAllMedia("");
+        btnEl.textContent = "🔴";
+        inputEl.placeholder = "🎙 Listening... speak now (tap 🔴 to finish)";
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        _voiceActiveStream = stream;
+        const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]
+          .find((m) => MediaRecorder.isTypeSupported(m)) || "";
+        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        _voiceActiveRec = rec;
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        rec.onstop = async () => {
+          const blob = new Blob(chunks, { type: mime || "audio/webm" });
+          if (_voiceActiveStream) {
+            try { _voiceActiveStream.getTracks().forEach((t) => t.stop()); } catch {}
+            _voiceActiveStream = null;
+          }
+          _voiceActiveRec = null;
+          if (_voiceAutoStopTimer) { clearTimeout(_voiceAutoStopTimer); _voiceAutoStopTimer = null; }
+          if (blob.size < 400) {
+            resetUi("No voice heard — tap 🎙 and speak clearly");
+            setTimeout(() => { inputEl.placeholder = defaultPlaceholder; }, 3000);
+            return;
+          }
+          btnEl.textContent = "⏳";
+          inputEl.placeholder = "Transcribing with Voxtral AI...";
+          try {
+            const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
+            const qs = new URLSearchParams({ u: state.auth?.username || "", p: state.auth?.password || "" });
+            const headers = { "Content-Type": blob.type || "audio/webm" };
+            if (state.auth?.maToken) headers.Authorization = `Bearer ${state.auth.maToken}`;
+            const r = await fetch(`${base}/bhavin/stt?${qs.toString()}`, { method: "POST", headers, body: blob });
+            const d = await r.json();
+            const txt = (d?.text || "").trim();
+            resetUi();
+            if (txt) {
+              inputEl.value = txt;
+              onResult(txt);
+            } else {
+              inputEl.placeholder = "Could not hear clearly — try again";
+              setTimeout(() => { inputEl.placeholder = defaultPlaceholder; }, 3000);
+            }
+          } catch {
+            resetUi("Voice transcription unavailable — type instead");
+            setTimeout(() => { inputEl.placeholder = defaultPlaceholder; }, 3000);
+          }
+        };
+        rec.start();
+        _voiceAutoStopTimer = setTimeout(() => {
+          if (rec.state === "recording") { try { rec.stop(); } catch {} }
+        }, 5500);
+        return;
+      } catch {
+        resetUi("Allow microphone access in OS settings");
+        setTimeout(() => { inputEl.placeholder = defaultPlaceholder; }, 4000);
+      }
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { inputEl.focus(); return; }
+    const rec = new SR();
+    rec.lang = "en-IN";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    btnEl.textContent = "🔴";
+    rec.onresult = (ev) => {
+      const txt = (ev.results?.[0]?.[0]?.transcript || "").trim();
+      if (txt) { inputEl.value = txt; onResult(txt); }
+    };
+    rec.onend = () => { btnEl.textContent = "🎙"; };
+    rec.onerror = () => { btnEl.textContent = "🎙"; };
+    try { rec.start(); } catch { btnEl.textContent = "🎙"; }
+  };
+}
+
+async function scheduleCloudDvrDesktop(ch, title, startTs, stopTs, series = false) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return bhavinApi("/bhavin/dvr/schedule", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: title || ch.now?.title || ch.name,
+      channelId: ch.id,
+      channelName: ch.name,
+      startTs: startTs || nowSec,
+      stopTs: stopTs || ((startTs || nowSec) + 3600),
+      paddingMin: 3,
+      series: Boolean(series),
+      streams: ch.streams || [],
+    }),
+  });
 }
 
 // ---- WebAudio 10-Band Symfonium DSP Engine + Live Plexamp FFT Visualizer ----
@@ -1281,22 +1437,25 @@ async function renderView() {
 
   else if (state.view === "livetv") {
     const groups = ["ALL", ...state.groups.map((g) => g.name)];
-    const q = (state.tvSearch || "").trim().toLowerCase();
+    const q = (state.tvSearch || "").trim();
     const list = state.channels.filter((c) => {
       if (q) {
-        return `${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`.toLowerCase().includes(q);
+        return fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, q);
       }
       if (state.selectedGroup !== "ALL" && c.group !== state.selectedGroup) return false;
       return true;
     }).slice(0, 220);
     root.innerHTML = `
-      <div style="display:flex;gap:10px;margin-bottom:10px;">
-        <input id="tv-filter" class="field" style="max-width:380px;" placeholder="Filter ${state.channels.length} channels or shows..." value="${state.tvSearch}" />
+      <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">
+        <input id="tv-filter" class="field" style="max-width:380px;" placeholder="Filter ${state.channels.length} channels or shows (typos ok)..." value="${state.tvSearch}" />
+        <button id="tv-filter-mic" class="btn secondary" title="Voice search Live TV">🎙</button>
+        <span id="tv-dvr-msg" style="font-size:11.5px;color:#6ee7b7;font-weight:700;"></span>
       </div>
       <div class="chips" id="tv-chips">${groups.slice(0, 22).map((g) => `<button class="chip ${g === state.selectedGroup ? "active" : ""}" data-g="${g}">${g}</button>`).join("")}</div>
       <div class="channel-list" id="tv-list"></div>
     `;
     $("tv-filter").oninput = (e) => { state.tvSearch = e.target.value; renderView(); };
+    bindVoiceButton($("tv-filter-mic"), $("tv-filter"), (txt) => { state.tvSearch = txt; renderView(); });
     $("tv-chips").querySelectorAll("[data-g]").forEach((b) => { b.onclick = () => { state.selectedGroup = b.dataset.g; renderView(); }; });
     $("tv-list").innerHTML = list.map((ch, idx) => `
       <div class="channel-row" data-idx="${idx}">
@@ -1305,8 +1464,19 @@ async function renderView() {
           <div style="font-weight:800;font-size:13px;">${ch.name} <span class="badge">${ch.quality || "HD"}</span>${ch.backupCount ? `<span class="badge">+${ch.backupCount} bkp</span>` : ""}</div>
           <div style="font-size:11px;color:#10b981;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ch.now?.title || ch.group}</div>
         </div>
-        <button class="btn">▶</button>
+        <div style="display:flex;gap:6px;">
+          <button class="btn secondary" data-tvrec="${idx}" title="Record on Server Cloud DVR" style="color:#f87171;">⏺ Rec</button>
+          <button class="btn">▶</button>
+        </div>
       </div>`).join("");
+    $("tv-list").querySelectorAll("[data-tvrec]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const ch = list[Number(btn.dataset.tvrec)];
+        const r = await scheduleCloudDvrDesktop(ch, ch.now?.title || ch.name, ch.now?.start, ch.now?.stop, false);
+        $("tv-dvr-msg").textContent = r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}" — open ⏺ Cloud DVR tab!` : "DVR failed";
+      };
+    });
     $("tv-list").querySelectorAll("[data-idx]").forEach((el) => {
       el.onclick = () => {
         const ch = list[Number(el.dataset.idx)];
@@ -1316,27 +1486,141 @@ async function renderView() {
   }
 
   else if (state.view === "epg") {
-    const eq = (state.epgSearch || "").trim().toLowerCase();
+    const eq = (state.epgSearch || "").trim();
     const withEpg = state.channels
-      .filter((c) => (c.now || c.next) && (!eq || `${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`.toLowerCase().includes(eq)))
+      .filter((c) => (c.now || c.next) && (!eq || fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, eq)))
       .slice(0, 120);
     root.innerHTML = `
-      <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
         <h2 class="section-title" style="margin:0;">📅 TiviMate 2D Cable EPG (${withEpg.length} live)</h2>
-        <input id="epg-filter" class="field" style="max-width:340px;" placeholder="Search EPG shows, sports, movies or channels..." value="${state.epgSearch || ""}" />
+        <input id="epg-filter" class="field" style="max-width:340px;" placeholder="Search EPG shows, sports, movies (typos ok)..." value="${state.epgSearch || ""}" />
+        <button id="epg-filter-mic" class="btn secondary" title="Voice search EPG">🎙</button>
+        <span id="epg-dvr-msg" style="font-size:11.5px;color:#6ee7b7;font-weight:700;"></span>
       </div>` + withEpg.map((ch, i) => `
       <div class="epg-row">
         <div class="epg-ch" data-epg="${i}">${ch.name}<div style="font-size:10px;color:#6b7280;margin-top:3px;">${ch.group}</div></div>
         <div class="epg-slots">
-          ${ch.now ? `<div class="epg-now" data-epg="${i}"><div style="font-size:10px;color:#10b981;font-weight:800;">● LIVE · ${fmtClock(ch.now.start)}–${fmtClock(ch.now.stop)}</div><div style="font-weight:800;font-size:12.5px;margin-top:3px;">${ch.now.title}</div></div>` : ""}
-          ${ch.next ? `<div class="epg-next"><div style="font-size:10px;color:#9ca3af;">UP NEXT · ${fmtClock(ch.next.start)}</div><div style="font-weight:700;font-size:12px;margin-top:3px;">${ch.next.title}</div></div>` : ""}
+          ${ch.now ? `<div class="epg-now" data-epg="${i}"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><span style="font-size:10px;color:#10b981;font-weight:800;">● LIVE · ${fmtClock(ch.now.start)}–${fmtClock(ch.now.stop)}</span><button class="btn secondary" style="padding:2px 7px;font-size:10px;color:#f87171;" data-epgrec-now="${i}">⏺ Rec</button></div><div style="font-weight:800;font-size:12.5px;margin-top:3px;">${ch.now.title}</div></div>` : ""}
+          ${ch.next ? `<div class="epg-next"><div style="display:flex;justify-content:space-between;align-items:center;gap:4px;"><span style="font-size:10px;color:#9ca3af;">UP NEXT · ${fmtClock(ch.next.start)}</span><span style="display:flex;gap:4px;"><button class="btn secondary" style="padding:2px 6px;font-size:10px;color:#f87171;" data-epgrec-next="${i}">⏺ Rec</button><button class="btn secondary" style="padding:2px 6px;font-size:10px;color:#6ee7b7;" data-epgser-next="${i}">🔁 Series</button></span></div><div style="font-weight:700;font-size:12px;margin-top:3px;">${ch.next.title}</div></div>` : ""}
         </div>
       </div>`).join("");
     $("epg-filter").oninput = (e) => { state.epgSearch = e.target.value; renderView(); };
+    bindVoiceButton($("epg-filter-mic"), $("epg-filter"), (txt) => { state.epgSearch = txt; renderView(); });
+    root.querySelectorAll("[data-epgrec-now]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const ch = withEpg[Number(btn.dataset.epgrecNow)];
+        const r = await scheduleCloudDvrDesktop(ch, ch.now.title, ch.now.start, ch.now.stop, false);
+        $("epg-dvr-msg").textContent = r?.ok ? `⏺ Recording "${ch.now.title}" in Cloud DVR!` : "DVR error";
+      };
+    });
+    root.querySelectorAll("[data-epgrec-next]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const ch = withEpg[Number(btn.dataset.epgrecNext)];
+        const r = await scheduleCloudDvrDesktop(ch, ch.next.title, ch.next.start, ch.next.stop, false);
+        $("epg-dvr-msg").textContent = r?.ok ? `⏰ Scheduled "${ch.next.title}" in Cloud DVR!` : "DVR error";
+      };
+    });
+    root.querySelectorAll("[data-epgser-next]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const ch = withEpg[Number(btn.dataset.epgserNext)];
+        const r = await scheduleCloudDvrDesktop(ch, ch.next.title, ch.next.start, ch.next.stop, true);
+        $("epg-dvr-msg").textContent = r?.ok ? `🔁 Series Auto-Record enabled for "${ch.next.title}"!` : "DVR error";
+      };
+    });
     root.querySelectorAll("[data-epg]").forEach((el) => {
       el.onclick = () => {
         const ch = withEpg[Number(el.dataset.epg)];
         openVideoModal({ title: ch.name, subtitle: ch.now?.title || ch.group, isLive: true, sources: ch.streams, channelIdx: state.channels.indexOf(ch) });
+      };
+    });
+  }
+
+  else if (state.view === "dvr") {
+    root.innerHTML = `<div class="panel-box"><div style="color:#10b981;font-weight:800;">Loading Cloud DVR Library &amp; Series Rules...</div></div>`;
+    const dvr = await bhavinApi("/bhavin/dvr/list").catch(() => ({ recordings: [], seriesRules: [] }));
+    const recs = dvr?.recordings || [];
+    const rules = dvr?.seriesRules || [];
+    const activeRecs = recs.filter((r) => r.status === "recording" || r.status === "scheduled");
+    const doneRecs = recs.filter((r) => r.status === "completed" || r.status === "failed");
+    root.innerHTML = `
+      <div class="panel-box" style="border-color:#ef4444;margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <div style="color:#f87171;font-size:11px;font-weight:900;">TIVIMATE PREMIUM + NUVIO SERVER CLOUD DVR (25 GB VAULT)</div>
+            <h2 style="margin:4px 0 4px;">Scheduled Recordings, Series Auto-Record &amp; Library</h2>
+            <div style="font-size:12px;color:#9ca3af;">Click ⏺ Rec or 🔁 Series in Live TV or Cable EPG. Multi-stream failover runs on VPS 1 even when PC is off!</div>
+          </div>
+          <button id="dvr-refresh" class="btn secondary">🔄 Refresh</button>
+        </div>
+      </div>
+      <h3 class="section-title" style="color:#f87171;">Active &amp; Scheduled (${activeRecs.length})</h3>
+      <div class="channel-list" style="margin-bottom:14px;">${
+        activeRecs.length ? activeRecs.map((r) => {
+          const mb = ((r.bytes || 0) / (1024 * 1024)).toFixed(1);
+          const live = r.status === "recording";
+          return `<div class="channel-row" style="border-color:${live ? "#ef4444" : "#f59e0b"};">
+            <div class="info">
+              <div style="font-weight:800;font-size:13px;">${live ? `● RECORDING (${mb} MB)` : `⏰ ${fmtClock(r.start_ts)}–${fmtClock(r.stop_ts)}`} · ${r.title}</div>
+              <div style="font-size:11px;color:#9ca3af;">${r.channel_name}${r.series_rule_id ? " · 🔁 Auto-Series" : ""}</div>
+            </div>
+            ${live ? `<button class="btn danger" data-dvrstop="${r.id}">⏹ Stop</button>` : `<button class="btn secondary" data-dvrdel="${r.id}">🗑 Cancel</button>`}
+          </div>`;
+        }).join("") : `<div style="color:#9ca3af;font-size:12.5px;">No active or scheduled recordings. Click ⏺ Rec on any channel or EPG show!</div>`
+      }</div>
+      <h3 class="section-title" style="color:#10b981;">Series Auto-Record Rules (${rules.length})</h3>
+      <div class="channel-list" style="margin-bottom:14px;">${
+        rules.length ? rules.map((ru) => `
+          <div class="channel-row" style="border-color:#10b981;">
+            <div class="info">
+              <div style="font-weight:800;font-size:13px;">🔁 ${ru.keyword}</div>
+              <div style="font-size:11px;color:#a7f3d0;">${ru.channel_name || "Any matching channel"} · ±${ru.padding_min || 5}m pad</div>
+            </div>
+            <button class="btn secondary" data-dvrdel="${ru.id}">🗑 Remove</button>
+          </div>`).join("") : `<div style="color:#9ca3af;font-size:12.5px;">No series auto-record rules yet — click 🔁 Series on any upcoming EPG show!</div>`
+      }</div>
+      <h3 class="section-title" style="color:#38bdf8;">Completed Recordings (${doneRecs.length})</h3>
+      <div class="channel-list">${
+        doneRecs.length ? doneRecs.map((r, i) => {
+          const mb = ((r.bytes || 0) / (1024 * 1024)).toFixed(1);
+          const ok = r.status === "completed" && r.playUrl;
+          return `<div class="channel-row">
+            <div class="info">
+              <div style="font-weight:800;font-size:13px;">${r.title} <span class="badge">${mb} MB</span></div>
+              <div style="font-size:11px;color:#9ca3af;">${r.channel_name} · ${ok ? "Ready to Play" : (r.error_msg || "Failed")}</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              ${ok ? `<button class="btn secondary" data-dvrvlc="${i}">↗ VLC</button><button class="btn" data-dvrplay="${i}">▶ Play</button>` : ""}
+              <button class="btn secondary" data-dvrdel="${r.id}">🗑</button>
+            </div>
+          </div>`;
+        }).join("") : `<div style="color:#9ca3af;font-size:12.5px;">Completed recordings appear here and play across Windows, Mac, Android, TV &amp; iPhone!</div>`
+      }</div>`;
+    $("dvr-refresh").onclick = () => renderView();
+    root.querySelectorAll("[data-dvrstop]").forEach((b) => {
+      b.onclick = async () => {
+        await bhavinApi("/bhavin/dvr/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.dvrstop }) });
+        setTimeout(() => renderView(), 900);
+      };
+    });
+    root.querySelectorAll("[data-dvrdel]").forEach((b) => {
+      b.onclick = async () => {
+        await bhavinApi(`/bhavin/dvr/${encodeURIComponent(b.dataset.dvrdel)}`, { method: "DELETE" });
+        renderView();
+      };
+    });
+    root.querySelectorAll("[data-dvrplay]").forEach((b) => {
+      b.onclick = () => {
+        const r = doneRecs[Number(b.dataset.dvrplay)];
+        if (r?.playUrl) openVideoModal({ title: r.title, subtitle: `Cloud DVR · ${r.channel_name}`, isLive: false, sources: [{ url: r.playUrl, label: "Cloud DVR" }] });
+      };
+    });
+    root.querySelectorAll("[data-dvrvlc]").forEach((b) => {
+      b.onclick = () => {
+        const r = doneRecs[Number(b.dataset.dvrvlc)];
+        if (r?.playUrl) openStreamExternal(r.playUrl, r.title);
       };
     });
   }
@@ -1636,7 +1920,8 @@ async function renderView() {
           <span id="jam-status" style="color:#10b981;font-size:12px;align-self:center;font-weight:800;">${state.jamCode ? `Active Jam: ${state.jamCode}` : ""}</span>
         </div>
         <div style="display:flex;gap:8px;">
-          <input id="ai-prompt" class="field" placeholder="Custom AI Prompt: e.g. Rainy drive Arijit, Gujarati Garba, 90s Kumar Sanu..." />
+          <input id="ai-prompt" class="field" placeholder="Speak or type AI Prompt: e.g. Rainy drive Arijit, Gujarati Garba, 90s Kumar Sanu..." />
+          <button id="ai-prompt-mic" class="btn secondary" title="Speak AI Playlist Prompt">🎙</button>
           <button id="ai-gen" class="btn">Generate &amp; Play</button>
         </div>
       </div>
@@ -1686,16 +1971,22 @@ async function renderView() {
     root.querySelectorAll("[data-mix]").forEach((el) => {
       el.onclick = () => playTrackList(mixes[Number(el.dataset.mix)].tracks || [], 0);
     });
-    $("ai-gen").onclick = async () => {
+    const runAiPromptGen = async () => {
       const p = $("ai-prompt").value.trim();
       if (!p) return;
+      $("dj-msg").textContent = `✨ DeepSeek-V3.2 curating "${p}"...`;
       const res = await bhavinApi("/bhavin/ai-playlists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: p, langs: getPreferredLangs() }),
       });
-      if (res?.mix?.tracks?.length) playTrackList(res.mix.tracks, 0);
+      if (res?.mix?.tracks?.length) {
+        $("dj-msg").textContent = `▶ Playing ${res.mix.title || p} (${res.mix.tracks.length} Hi-Res tracks)`;
+        playTrackList(res.mix.tracks, 0);
+      }
     };
+    $("ai-gen").onclick = runAiPromptGen;
+    bindVoiceButton($("ai-prompt-mic"), $("ai-prompt"), () => { void runAiPromptGen(); });
   }
 
   else if (state.view === "dsp") {
@@ -1909,7 +2200,7 @@ async function playCinemaCard(card) {
       url: s.url,
       label: [
         ...(s.languages || []).map((l) => (/hindi|gujarati|kannada|bhojpuri/i.test(l) ? `🇮🇳 ${l}` : l)),
-        s.cached ? "⚡RD" : "",
+        s.isUsenet ? "⚡Usenet" : s.cached ? "⚡RD" : "",
         s.resolution,
         ...(s.hdr || []),
         ...(s.audio || []).map((a) => `🔊 ${a}`),
@@ -1980,7 +2271,7 @@ async function performLogin(url, username, password) {
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
   $("nav-servers").style.display = isAdmin() ? "flex" : "none";
-  $("edition-badge").textContent = `v6.3 · ${isAdmin() ? "Personal" : "Super-App"}`;
+  $("edition-badge").textContent = `v6.4 · ${isAdmin() ? "Personal" : "Super-App"}`;
   await loadAllData();
 }
 
@@ -2019,113 +2310,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("global-search-btn").onclick = () => { state.view = "search"; renderView(); };
   $("global-search").onkeydown = (e) => { if (e.key === "Enter") { state.view = "search"; renderView(); } };
   if ($("voice-search-btn")) {
-    let activeRec = null;
-    let activeStream = null;
-    let autoStopTimer = null;
-    const defaultPlaceholder = $("global-search").placeholder;
-
-    const resetMicUi = (hint = "") => {
-      $("voice-search-btn").textContent = "🎙";
-      $("global-search").placeholder = hint || defaultPlaceholder;
-      if (autoStopTimer) { clearTimeout(autoStopTimer); autoStopTimer = null; }
-      if (activeStream) {
-        try { activeStream.getTracks().forEach((t) => t.stop()); } catch {}
-        activeStream = null;
-      }
-      activeRec = null;
-    };
-
-    $("voice-search-btn").onclick = async () => {
-      // Tap again while recording to finish & transcribe immediately
-      if (activeRec && activeRec.state === "recording") {
-        try { activeRec.stop(); } catch {}
-        return;
-      }
-
-      if (navigator.mediaDevices?.getUserMedia && typeof window.MediaRecorder !== "undefined") {
-        try {
-          stopAllMedia("");
-          $("voice-search-btn").textContent = "🔴";
-          $("global-search").placeholder = "🎙 Listening... speak now (tap 🔴 to search)";
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          activeStream = stream;
-          const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]
-            .find((m) => MediaRecorder.isTypeSupported(m)) || "";
-          const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-          activeRec = rec;
-          const chunks = [];
-          rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
-          rec.onstop = async () => {
-            const blob = new Blob(chunks, { type: mime || "audio/webm" });
-            if (activeStream) {
-              try { activeStream.getTracks().forEach((t) => t.stop()); } catch {}
-              activeStream = null;
-            }
-            activeRec = null;
-            if (autoStopTimer) { clearTimeout(autoStopTimer); autoStopTimer = null; }
-            if (blob.size < 400) {
-              resetMicUi("No voice heard — tap 🎙 and speak clearly");
-              setTimeout(() => { $("global-search").placeholder = defaultPlaceholder; }, 3000);
-              return;
-            }
-            $("voice-search-btn").textContent = "⏳";
-            $("global-search").placeholder = "Transcribing with Voxtral AI...";
-            try {
-              const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
-              const qs = new URLSearchParams({
-                u: state.auth?.username || "",
-                p: state.auth?.password || "",
-              });
-              const headers = { "Content-Type": blob.type || "audio/webm" };
-              if (state.auth?.maToken) headers.Authorization = `Bearer ${state.auth.maToken}`;
-              const r = await fetch(`${base}/bhavin/stt?${qs.toString()}`, {
-                method: "POST",
-                headers,
-                body: blob,
-              });
-              const d = await r.json();
-              const txt = (d?.text || "").trim();
-              resetMicUi();
-              if (txt) {
-                $("global-search").value = txt;
-                state.view = "search";
-                renderView();
-              } else {
-                $("global-search").placeholder = "Could not hear clearly — try again";
-                setTimeout(() => { $("global-search").placeholder = defaultPlaceholder; }, 3000);
-              }
-            } catch {
-              resetMicUi("Voice transcription unavailable — type to search");
-              setTimeout(() => { $("global-search").placeholder = defaultPlaceholder; }, 3000);
-            }
-          };
-          rec.start();
-          autoStopTimer = setTimeout(() => {
-            if (rec.state === "recording") { try { rec.stop(); } catch {} }
-          }, 5500);
-          return;
-        } catch {
-          resetMicUi("Allow microphone access in OS settings to use voice search");
-          setTimeout(() => { $("global-search").placeholder = defaultPlaceholder; }, 4000);
-        }
-      }
-
-      // Browser fallback (Safari / Chrome)
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { $("global-search").focus(); return; }
-      const rec = new SR();
-      rec.lang = "en-IN";
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      $("voice-search-btn").textContent = "🔴";
-      rec.onresult = (ev) => {
-        const txt = ev.results?.[0]?.[0]?.transcript || "";
-        if (txt) { $("global-search").value = txt; state.view = "search"; renderView(); }
-      };
-      rec.onend = () => { $("voice-search-btn").textContent = "🎙"; };
-      rec.onerror = () => { $("voice-search-btn").textContent = "🎙"; };
-      try { rec.start(); } catch { $("voice-search-btn").textContent = "🎙"; }
-    };
+    bindVoiceButton($("voice-search-btn"), $("global-search"), () => {
+      state.view = "search";
+      renderView();
+    });
   }
   if ($("lang-cycle-btn")) {
     $("lang-cycle-btn").onclick = async () => {
@@ -2273,9 +2461,43 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("vid-next-src").onclick = () => { if (state.vidCtx) startMainSource((state.vidCtx.idx + 1) % state.vidCtx.sources.length, "Switched backup"); };
   $("vid-pip").onclick = () => { try { vEl.requestPictureInPicture(); } catch {} };
   $("vid-fs").onclick = () => { try { $("video-modal").requestFullscreen(); } catch {} };
+  // Auto-hide Video Modal HUD after 5s of mouse inactivity
+  let _vidHudTimer = null;
+  const _showVidHud = () => {
+    const topH = document.querySelector(".video-hud-top");
+    const botH = document.querySelector(".video-hud-bot");
+    if (topH) topH.style.opacity = "1";
+    if (botH) botH.style.opacity = "1";
+    if (_vidHudTimer) clearTimeout(_vidHudTimer);
+    _vidHudTimer = setTimeout(() => {
+      if ($("video-modal")?.classList.contains("open") && !vEl.paused) {
+        if (topH) topH.style.opacity = "0";
+        if (botH) botH.style.opacity = "0";
+      }
+    }, 5000);
+  };
+  $("video-modal").addEventListener("mousemove", _showVidHud);
+  $("video-modal").addEventListener("click", _showVidHud);
+
+  // Automatic ElfHosted infringing_file / DMCA 20s error slate detection -> instant Usenet/backup failover!
+  vEl.onloadedmetadata = () => {
+    const ctx = state.vidCtx;
+    const dur = getVidDur();
+    if (ctx && !ctx.isLive && ctx.imdbId && dur > 4 && dur < 95 && ctx.sources.length > 1 && ctx.failCount < ctx.sources.length - 1) {
+      ctx.failCount += 1;
+      const next = (ctx.idx + 1) % ctx.sources.length;
+      startMainSource(next, `Skipped DMCA slate (${Math.round(dur)}s) → Auto-backup #${next + 1}`);
+    }
+  };
   vEl.ontimeupdate = () => {
     const dur = getVidDur();
     if (!state.vidCtx?.isLive && dur > 0) {
+      if (state.vidCtx?.imdbId && dur > 4 && dur < 95 && state.vidCtx.sources.length > 1 && state.vidCtx.failCount < state.vidCtx.sources.length - 1) {
+        state.vidCtx.failCount += 1;
+        const next = (state.vidCtx.idx + 1) % state.vidCtx.sources.length;
+        startMainSource(next, `Skipped error slate → Auto-backup #${next + 1}`);
+        return;
+      }
       $("vid-seek").value = String(Math.min(100, Math.round((vEl.currentTime / dur) * 100)));
       $("vid-time").textContent = `${fmtTime(vEl.currentTime)} / ${fmtTime(dur)}`;
       const ms = vEl.currentTime * 1000;

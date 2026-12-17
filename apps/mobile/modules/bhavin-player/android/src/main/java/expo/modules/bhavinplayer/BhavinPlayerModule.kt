@@ -1182,6 +1182,36 @@ class BhavinPlayerModule : Module() {
       )
     }
 
+    Function("listRecordings") {
+      val ctx = appContext.reactContext ?: return@Function "[]"
+      val baseDir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: ctx.filesDir
+      val pvrDir = File(baseDir, "BhavinPVR")
+      val files = pvrDir.listFiles()?.filter { it.isFile && it.length() > 1024L }
+        ?.sortedByDescending { it.lastModified() }
+        ?: emptyList()
+      val arr = JSONArray()
+      for (f in files) {
+        arr.put(
+          JSONObject()
+            .put("name", f.name)
+            .put("path", f.absolutePath)
+            .put("uri", Uri.fromFile(f).toString())
+            .put("bytes", f.length())
+            .put("modifiedMs", f.lastModified())
+        )
+      }
+      arr.toString()
+    }
+
+    Function("deleteRecording") { path: String ->
+      try {
+        val f = File(path)
+        if (f.exists() && f.absolutePath.contains("BhavinPVR")) f.delete() else false
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
     OnDestroy {
       stopPvrInternal()
       pendingVoicePromise?.resolve("")

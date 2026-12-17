@@ -138,11 +138,11 @@ jobs:
           path: dist/${{ matrix.apk_filename }}
           retention-days: 30
 
-      - name: Publish clean Friends & Android TV / Firestick APKs to GitHub Release v6.3.0
+      - name: Publish clean Friends & Android TV / Firestick APKs to GitHub Release v6.4.0
         if: matrix.edition == 'friends'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/Bhavin-Friends.apk dist/Bhavin.apk
           cp dist/Bhavin-Friends.apk dist/Bhavin-AndroidTV-Firestick.apk
-          gh release upload v6.3.0 dist/Bhavin-Friends.apk dist/Bhavin-AndroidTV-Firestick.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"
+          gh release upload v6.4.0 dist/Bhavin-Friends.apk dist/Bhavin-AndroidTV-Firestick.apk dist/Bhavin.apk --clobber -R "${{ github.repository }}"

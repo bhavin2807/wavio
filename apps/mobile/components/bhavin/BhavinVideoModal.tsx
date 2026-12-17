@@ -94,6 +94,14 @@ export default function BhavinVideoModal({
   const [playerCmd, setPlayerCmd] = useState<string>("");
   const [jsCommand, setJsCommand] = useState<string>("");
   const [showHud, setShowHud] = useState(true);
+  const [hudTouchTick, setHudTouchTick] = useState(0);
+
+  // Auto-hide landscape HUD panel after 5 seconds (tap anywhere on screen to bring it back)
+  useEffect(() => {
+    if (!visible || !isLandscape || !showHud) return;
+    const timer = setTimeout(() => setShowHud(false), 5000);
+    return () => clearTimeout(timer);
+  }, [visible, isLandscape, showHud, hudTouchTick]);
 
   const cmdSeqRef = useRef(0);
   const nativeSeqRef = useRef(0);
@@ -803,10 +811,28 @@ export default function BhavinVideoModal({
             />
           ) : null}
 
-          {/* Landscape overlay HUD */}
-          {isLandscape && (
+          {/* Landscape full-screen tap catcher (toggles HUD & restarts 5s auto-hide timer) */}
+          {isLandscape && !showHud && (
             <Pressable
-              onPress={() => setShowHud((v) => !v)}
+              onPress={() => {
+                setShowHud(true);
+                setHudTouchTick((t) => t + 1);
+              }}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: "transparent",
+              }}
+            />
+          )}
+
+          {/* Landscape overlay HUD (auto-hides in 5s) */}
+          {isLandscape && showHud && (
+            <Pressable
+              onPress={() => setShowHud(false)}
               style={{
                 position: "absolute",
                 top: 0,
@@ -818,7 +844,7 @@ export default function BhavinVideoModal({
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                backgroundColor: showHud ? "rgba(0,0,0,0.62)" : "transparent",
+                backgroundColor: "rgba(0,0,0,0.62)",
               }}
             >
               {showHud ? (

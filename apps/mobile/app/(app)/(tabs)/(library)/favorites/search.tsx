@@ -3,6 +3,7 @@ import { useForm, useSelector } from "@tanstack/react-form";
 import { useRouter } from "expo-router";
 import type { FuseResult } from "fuse.js";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
+import Mic from "lucide-react-native/icons/mic";
 import X from "lucide-react-native/icons/x";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,6 +22,7 @@ import { useStarred2 } from "@/hooks/backend/useLists";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
 import { useTrackListPress } from "@/hooks/useTrackListPress";
 import { useTrackSort } from "@/hooks/useTrackSort";
+import { startBhavinVoiceSearch } from "@/modules/bhavin-player";
 import type { Child } from "@/services/openSubsonic/types";
 import { createSearchIndex } from "@/services/searchIndex";
 import useApp from "@/stores/app";
@@ -119,6 +121,17 @@ export default function FavoritesSearch() {
                     enterKeyHint="search"
                     autoFocus
                   />
+                  <InputSlot
+                    className="pr-3"
+                    onPress={async () => {
+                      const spoken = await startBhavinVoiceSearch(
+                        "Speak favourite song name...",
+                      );
+                      if (spoken) form.setFieldValue("query", spoken);
+                    }}
+                  >
+                    <Mic size={20} color="#10b981" />
+                  </InputSlot>
                   <InputSlot className="pr-3" onPress={handleSearchClearPress}>
                     <InputIcon as={X} size="xl" />
                   </InputSlot>

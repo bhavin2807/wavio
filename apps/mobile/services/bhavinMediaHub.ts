@@ -144,10 +144,109 @@ export interface BhavinCinemaStream {
   languages?: string[];
   size: string;
   cached: boolean;
+  isUsenet?: boolean;
   viaMediaFlow?: boolean;
   source: string;
   headers: Record<string, string>;
   filename: string;
+}
+
+export interface BhavinDvrRecording {
+  id: string;
+  title: string;
+  channel_id: string;
+  channel_name: string;
+  start_ts: number;
+  stop_ts: number;
+  padding_min: number;
+  status: "scheduled" | "recording" | "completed" | "failed" | string;
+  file_path?: string;
+  bytes: number;
+  series_rule_id?: string;
+  error_msg?: string;
+  created_at?: number;
+  playUrl?: string;
+}
+
+export interface BhavinDvrSeriesRule {
+  id: string;
+  keyword: string;
+  channel_id?: string;
+  channel_name?: string;
+  padding_min: number;
+  enabled: number;
+  created_at?: number;
+}
+
+export interface BhavinDvrListResponse {
+  recordings: BhavinDvrRecording[];
+  seriesRules: BhavinDvrSeriesRule[];
+}
+
+function editDistanceAtMost(a: string, b: string, maxDist: number): boolean {
+  if (Math.abs(a.length - b.length) > maxDist) return false;
+  if (a === b) return true;
+  const n = a.length;
+  const m = b.length;
+  let prev = new Array<number>(m + 1);
+  let curr = new Array<number>(m + 1);
+  for (let j = 0; j <= m; j += 1) prev[j] = j;
+  for (let i = 1; i <= n; i += 1) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= m; j += 1) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const v = Math.min(
+        prev[j]! + 1,
+        curr[j - 1]! + 1,
+        prev[j - 1]! + cost,
+      );
+      curr[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxDist) return false;
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[m]! <= maxDist;
+}
+
+/**
+ * Typo-tolerant search matcher ("minor mistake on search allowed") for Live TV,
+ * EPG, Cinema, Podcasts & Settings. Allows missing spaces and 1-2 character typos.
+ */
+export function fuzzyMatch(haystack: string, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const h = haystack.toLowerCase();
+  if (h.includes(q)) return true;
+  const qCompact = q.replace(/[^a-z0-9]+/g, "");
+  const hCompact = h.replace(/[^a-z0-9]+/g, "");
+  if (qCompact.length >= 3 && hCompact.includes(qCompact)) return true;
+
+  const qTokens = q
+    .split(/[^a-z0-9]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  if (!qTokens.length) return false;
+  const hWords = h
+    .split(/[^a-z0-9]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  return qTokens.every((tok) => {
+    if (h.includes(tok)) return true;
+    const maxErr = tok.length >= 7 ? 2 : tok.length >= 4 ? 1 : 0;
+    if (maxErr === 0) return false;
+    return hWords.some((w) => {
+      if (w.startsWith(tok.slice(0, 3)) && editDistanceAtMost(tok, w.slice(0, tok.length + maxErr), maxErr)) {
+        return true;
+      }
+      return editDistanceAtMost(tok, w, maxErr);
+    });
+  });
 }
 
 /**
@@ -397,4 +496,82 @@ export async function fetchCinemaSubtitles(
     params: { type, id },
   });
   return rsp.data?.subtitles ?? [];
+}
+
+export async function fetchBhavinDvrList(): Promise<BhavinDvrListResponse> {
+  const headers = await authHeaders();
+  if (!headers) return { recordings: [], seriesRules: [] };
+  try {
+    const rsp = await axios.get<{
+      ok: boolean;
+      recordings?: BhavinDvrRecording[];
+      seriesRules?: BhavinDvrSeriesRule[];
+    }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/list`, {
+      headers,
+      timeout: 12000,
+    });
+    return {
+      recordings: rsp.data?.recordings ?? [],
+      seriesRules: rsp.data?.seriesRules ?? [],
+    };
+  } catch {
+    return { recordings: [], seriesRules: [] };
+  }
+}
+
+export async function scheduleBhavinDvr(params: {
+  title: string;
+  channelId: string;
+  channelName: string;
+  startTs?: number;
+  stopTs?: number;
+  durationMin?: number;
+  paddingMin?: number;
+  series?: boolean;
+  streams?: { url: string }[];
+}): Promise<{ ok: boolean; id?: string; status?: string }> {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false };
+  try {
+    const rsp = await axios.post<{
+      ok: boolean;
+      id?: string;
+      status?: string;
+    }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/schedule`, params, {
+      headers,
+      timeout: 12000,
+    });
+    return { ok: Boolean(rsp.data?.ok), id: rsp.data?.id, status: rsp.data?.status };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function stopBhavinDvr(id: string): Promise<boolean> {
+  const headers = await authHeaders();
+  if (!headers) return false;
+  try {
+    const rsp = await axios.post<{ ok: boolean }>(
+      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/stop`,
+      { id },
+      { headers, timeout: 10000 },
+    );
+    return Boolean(rsp.data?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteBhavinDvr(id: string): Promise<boolean> {
+  const headers = await authHeaders();
+  if (!headers) return false;
+  try {
+    const rsp = await axios.delete<{ ok: boolean }>(
+      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/${encodeURIComponent(id)}`,
+      { headers, timeout: 10000 },
+    );
+    return Boolean(rsp.data?.ok);
+  } catch {
+    return false;
+  }
 }
