@@ -26,6 +26,13 @@ final class BhavinIosMediaPlayerView: ExpoView {
   private var lastSyncHardSeekAt: TimeInterval = 0
   private var lastSyncDriftMs: Int = 0
   private var pendingLoadWork: DispatchWorkItem?
+  private var preferredAudioLangs: [String] = []
+  private var subtitleUrl: String?
+  private var subtitleCues: [(start: Double, end: Double, text: String)] = []
+  private let subtitleLabel = UILabel()
+  private var subtitleSize = "medium"
+  private var subtitleColor = "white"
+  private var subtitleOpacity = 55
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -33,6 +40,15 @@ final class BhavinIosMediaPlayerView: ExpoView {
     clipsToBounds = true
     playerLayer.videoGravity = .resizeAspectFill
     layer.addSublayer(playerLayer)
+    subtitleLabel.numberOfLines = 0
+    subtitleLabel.textAlignment = .center
+    subtitleLabel.textColor = .white
+    subtitleLabel.font = .boldSystemFont(ofSize: 17)
+    subtitleLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+    subtitleLabel.layer.cornerRadius = 6
+    subtitleLabel.clipsToBounds = true
+    subtitleLabel.isHidden = true
+    addSubview(subtitleLabel)
 
     let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
     addGestureRecognizer(pinch)
@@ -72,6 +88,7 @@ final class BhavinIosMediaPlayerView: ExpoView {
     CATransaction.setDisableActions(true)
     playerLayer.setAffineTransform(.identity)
     playerLayer.frame = bounds
+    subtitleLabel.frame = CGRect(x: 16, y: max(0, bounds.height - 92), width: max(0, bounds.width - 32), height: 64)
     if zoomScale > 1.01 {
       playerLayer.setAffineTransform(CGAffineTransform(scaleX: zoomScale, y: zoomScale))
     }
@@ -207,6 +224,8 @@ final class BhavinIosMediaPlayerView: ExpoView {
             self.audioPlayer?.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
           }
           self.syncPairedAudio(force: true)
+          self.applyPreferredAudio()
+          self.emitTracks()
           self.emitJson(["type": "state", "state": "ready"])
         case .failed:
           let nsErr = it.error as NSError?
@@ -230,6 +249,7 @@ final class BhavinIosMediaPlayerView: ExpoView {
       let posMs = posSec.isFinite ? max(0, Int(posSec * 1000.0)) : 0
       let durSec = CMTimeGetSeconds(curItem.duration)
       let durMs = durSec.isFinite && durSec > 0 ? Int(durSec * 1000.0) : 0
+      self.updateSubtitle(at: posSec)
       let natSize = curItem.presentationSize
       self.emitJson([
         "type": "progress",
@@ -245,6 +265,88 @@ final class BhavinIosMediaPlayerView: ExpoView {
 
     av.play()
     audioPlayer?.play()
+  }
+
+  private func trackItems(_ characteristic: AVMediaCharacteristic, groupIndex: Int) -> [[String: Any]] {
+    guard let item = player?.currentItem,
+          let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: characteristic) else { return [] }
+    let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+    return group.options.enumerated().map { idx, opt in
+      [
+        "groupIndex": groupIndex,
+        "trackIndex": idx,
+        "language": opt.locale?.identifier ?? "",
+        "label": opt.displayName,
+        "selected": opt == selected,
+      ]
+    }
+  }
+  private func emitTracks() {
+    emitJson([
+      "type": "tracks",
+      "audio": trackItems(.audible, groupIndex: 0),
+      "video": [],
+      "subtitles": trackItems(.legible, groupIndex: 1),
+    ])
+  }
+  private func applyPreferredAudio() {
+    guard !preferredAudioLangs.isEmpty, let item = player?.currentItem,
+          let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
+    for lang in preferredAudioLangs {
+      if let opt = group.options.first(where: { ($0.locale?.identifier ?? "").lowercased().hasPrefix(lang.lowercased()) }) {
+        item.select(opt, in: group)
+        return
+      }
+    }
+  }
+  func setPreferredAudioLangs(_ langs: String?) {
+    preferredAudioLangs = (langs ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    applyPreferredAudio()
+  }
+  func setSubtitleUrl(_ url: String?) {
+    subtitleUrl = url
+    subtitleCues = []
+    subtitleLabel.isHidden = true
+    guard let url, let uri = URL(string: url) else { return }
+    URLSession.shared.dataTask(with: uri) { [weak self] data, _, _ in
+      guard let self, let data, let text = String(data: data, encoding: .utf8) else { return }
+      let cues = Self.parseSubtitles(text)
+      DispatchQueue.main.async { if self.subtitleUrl == url { self.subtitleCues = cues } }
+    }.resume()
+  }
+  private static func parseSubtitles(_ text: String) -> [(start: Double, end: Double, text: String)] {
+    func secs(_ raw: String) -> Double {
+      let parts = raw.replacingOccurrences(of: ",", with: ".").split(separator: ":").map { Double($0) ?? 0 }
+      return parts.reversed().enumerated().reduce(0) { $0 + $1.element * pow(60, Double($1.offset)) }
+    }
+    var out: [(Double, Double, String)] = []
+    for block in text.components(separatedBy: "\n\n") {
+      let lines = block.split(separator: "\n").map(String.init)
+      guard let timing = lines.first(where: { $0.contains("-->") }) else { continue }
+      let sides = timing.components(separatedBy: "-->")
+      guard sides.count == 2 else { continue }
+      let start = secs(sides[0].trimmingCharacters(in: .whitespaces))
+      let end = secs(String(sides[1].trimmingCharacters(in: .whitespaces).split(separator: " ").first ?? "0"))
+      let body = lines.filter { !$0.contains("-->") && Int($0) == nil && $0 != "WEBVTT" }
+        .joined(separator: "\n")
+        .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+      if !body.isEmpty { out.append((start, end, body)) }
+    }
+    return out
+  }
+  private func updateSubtitle(at sec: Double) {
+    guard !subtitleCues.isEmpty else { subtitleLabel.isHidden = true; return }
+    let cue = subtitleCues.first { sec >= $0.start && sec <= $0.end }
+    subtitleLabel.text = cue?.text
+    subtitleLabel.isHidden = cue == nil
+  }
+  func setSubtitleStyle(size: String?, color: String?, opacity: Int?) {
+    if let size { subtitleSize = size }
+    if let color { subtitleColor = color }
+    if let opacity { subtitleOpacity = opacity }
+    subtitleLabel.font = .boldSystemFont(ofSize: subtitleSize == "small" ? 14 : subtitleSize == "large" ? 21 : subtitleSize == "xlarge" ? 25 : 17)
+    subtitleLabel.textColor = subtitleColor == "yellow" ? .yellow : subtitleColor == "cyan" ? .cyan : .white
+    subtitleLabel.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(subtitleOpacity) / 100.0)
   }
 
   func setSourceUrl(_ url: String?) {
@@ -400,6 +502,16 @@ final class BhavinIosMediaPlayerView: ExpoView {
           av.rate = clamped
           self.audioPlayer?.rate = clamped
         }
+      case "selectAudio", "selectSubtitle":
+        let characteristic: AVMediaCharacteristic = parts.first == "selectAudio" ? .audible : .legible
+        guard let item = av.currentItem,
+              let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: characteristic) else { return }
+        if parts.count > 1 && parts[1] == "off" {
+          item.select(nil, in: group)
+        } else if parts.count > 2, let idx = Int(parts[2]), group.options.indices.contains(idx) {
+          item.select(group.options[idx], in: group)
+        }
+        self.emitTracks()
       default:
         break
       }
@@ -474,15 +586,15 @@ public class BhavinPlayerModule: Module {
       Prop("startPositionMs") { (view: BhavinIosMediaPlayerView, ms: Double) in
         view.setStartPositionMs(ms)
       }
-      Prop("subtitleUrl") { (_ view: BhavinIosMediaPlayerView, _ url: String?) in }
-      Prop("subtitleSize") { (_ view: BhavinIosMediaPlayerView, _ size: String?) in }
-      Prop("subtitleColor") { (_ view: BhavinIosMediaPlayerView, _ color: String?) in }
-      Prop("subtitleBgOpacity") { (_ view: BhavinIosMediaPlayerView, _ opacity: Int) in }
+      Prop("subtitleUrl") { (view: BhavinIosMediaPlayerView, url: String?) in view.setSubtitleUrl(url) }
+      Prop("subtitleSize") { (view: BhavinIosMediaPlayerView, size: String?) in view.setSubtitleStyle(size: size, color: nil, opacity: nil) }
+      Prop("subtitleColor") { (view: BhavinIosMediaPlayerView, color: String?) in view.setSubtitleStyle(size: nil, color: color, opacity: nil) }
+      Prop("subtitleBgOpacity") { (view: BhavinIosMediaPlayerView, opacity: Int) in view.setSubtitleStyle(size: nil, color: nil, opacity: opacity) }
       Prop("aspectMode") { (view: BhavinIosMediaPlayerView, mode: String?) in
         view.setAspectMode(mode)
       }
-      Prop("preferHindiAudio") { (_ view: BhavinIosMediaPlayerView, _ enabled: Bool) in }
-      Prop("preferredAudioLangs") { (_ view: BhavinIosMediaPlayerView, _ langs: String?) in }
+      Prop("preferHindiAudio") { (view: BhavinIosMediaPlayerView, enabled: Bool) in if enabled { view.setPreferredAudioLangs("hi,hin") } }
+      Prop("preferredAudioLangs") { (view: BhavinIosMediaPlayerView, langs: String?) in view.setPreferredAudioLangs(langs) }
       Prop("pinchZoomEnabled") { (view: BhavinIosMediaPlayerView, enabled: Bool) in
         view.setPinchZoom(enabled)
       }
