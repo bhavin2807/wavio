@@ -38,36 +38,50 @@ const MIME_MAP = {
 };
 
 /**
- * Serves desktop renderer over http://127.0.0.1:<port> (a Chromium Secure Context)
- * so Windows & macOS Microphone (navigator.mediaDevices.getUserMedia + MediaRecorder),
- * WebAudio DSP, and persistent localStorage work 100% natively!
+ * Serves desktop renderer over a FIXED loopback origin http://127.0.0.1:47821
+ * (a Chromium Secure Context) so Windows & macOS Microphone
+ * (navigator.mediaDevices.getUserMedia + MediaRecorder), WebAudio DSP,
+ * AND persistent localStorage (auto-login, VPN mode, presets) survive restarts!
  */
 function startLocalRendererServer() {
+  const baseDir = path.resolve(__dirname);
+  const candidatePorts = [47821, 47822, 47823, 47824, 0];
+
   return new Promise((resolve) => {
-    const baseDir = path.resolve(__dirname);
-    const srv = http.createServer((req, res) => {
-      try {
-        const cleanPath = decodeURIComponent((req.url || "/").split("?")[0]);
-        const rel = cleanPath === "/" ? "/renderer/index.html" : cleanPath;
-        const full = path.resolve(baseDir, "." + rel);
-        if (!full.startsWith(baseDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
-          res.writeHead(404);
-          res.end("Not found");
-          return;
+    const tryPort = (idx) => {
+      const port = candidatePorts[idx] ?? 0;
+      const srv = http.createServer((req, res) => {
+        try {
+          const cleanPath = decodeURIComponent((req.url || "/").split("?")[0]);
+          const rel = cleanPath === "/" ? "/renderer/index.html" : cleanPath;
+          const full = path.resolve(baseDir, "." + rel);
+          if (!full.startsWith(baseDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+            res.writeHead(404);
+            res.end("Not found");
+            return;
+          }
+          const ext = path.extname(full).toLowerCase();
+          res.writeHead(200, { "Content-Type": MIME_MAP[ext] || "application/octet-stream" });
+          fs.createReadStream(full).pipe(res);
+        } catch {
+          res.writeHead(500);
+          res.end("Server error");
         }
-        const ext = path.extname(full).toLowerCase();
-        res.writeHead(200, { "Content-Type": MIME_MAP[ext] || "application/octet-stream" });
-        fs.createReadStream(full).pipe(res);
-      } catch {
-        res.writeHead(500);
-        res.end("Server error");
-      }
-    });
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      localServerPort = typeof addr === "object" && addr ? addr.port : 0;
-      resolve(localServerPort);
-    });
+      });
+      srv.once("error", () => {
+        if (idx + 1 < candidatePorts.length) {
+          tryPort(idx + 1);
+        } else {
+          resolve(0);
+        }
+      });
+      srv.listen(port, "127.0.0.1", () => {
+        const addr = srv.address();
+        localServerPort = typeof addr === "object" && addr ? addr.port : 0;
+        resolve(localServerPort);
+      });
+    };
+    tryPort(0);
   });
 }
 
@@ -263,13 +277,14 @@ ipcMain.handle("bhavin:openVlcWall", (_ev, items = [], layout = "4") => {
     const x = wa.x + col * cellW;
     const y = wa.y + row * cellH;
     const args = [
+      "--intf=dummy",
+      "--dummy-quiet",
       "--no-one-instance",
       "--avcodec-hw=any",
-      "--network-caching=1500",
-      "--live-caching=1200",
+      "--network-caching=2000",
+      "--live-caching=1800",
       "--http-reconnect",
       "--no-video-title-show",
-      "--no-embedded-video",
       "--no-video-deco",
       `--video-x=${x}`,
       `--video-y=${y}`,

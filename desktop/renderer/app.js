@@ -689,7 +689,12 @@ function syncScrollingLyrics(curSec, durSec) {
 
 function playTrackList(tracks, idx = 0) {
   if (!tracks.length) return;
-  stopAllMedia("music");
+  const keepMusicVid = Boolean(state.vidCtx?.isMusicVideo && $("video-modal")?.classList.contains("open"));
+  if (!keepMusicVid) stopAllMedia("music");
+  else {
+    cleanupMultiview();
+    stopYtAudio();
+  }
   state.queue = tracks;
   state.qIdx = idx;
   const tr = tracks[idx];
@@ -708,6 +713,7 @@ function playTrackList(tracks, idx = 0) {
   $("audio-seek").value = "0";
   $("audio-time").textContent = `0:00 / ${fmtTime(state.audioDurationSec)}`;
   void loadLyricsForTrack(tr);
+  if (keepMusicVid) void openMusicVideoForCurrentTrack();
 }
 
 // ---- Zero-Freeze Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + Direct-First/VPN Fallback) ----
@@ -816,13 +822,13 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
         { type: "mpegts", isLive: true, url },
         {
           enableWorker: true,
-          enableStashBuffer: !isMultiview,
-          stashInitialSize: isMultiview ? 64 : 384,
+          enableStashBuffer: true,
+          stashInitialSize: isMultiview ? 128 : 384,
           autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: isMultiview ? 6 : 25,
-          autoCleanupMinBackwardDuration: 3,
-          liveBufferLatencyChasing: true,
-          liveMaxLatencyChasing: isMultiview ? 3.0 : 3.5,
+          autoCleanupMaxBackwardDuration: isMultiview ? 12 : 25,
+          autoCleanupMinBackwardDuration: 4,
+          liveBufferLatencyChasing: !isMultiview,
+          liveMaxLatencyChasing: 4.5,
           fixAudioTimestampGap: true,
         },
       );
@@ -839,11 +845,12 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       videoEl.onerror = () => failOnce("Video stream error");
     }
 
-    // Stall watchdog for live IPTV & Multiview so frozen tiles recover or switch backup automatically
+    // Stall watchdog for live IPTV & Multiview: soft buffer-edge nudge FIRST, then clean backup failover
     if (isLive || isMultiview) {
       let lastTime = -1;
       let stuckMs = 0;
-      const maxStuck = isMultiview ? 4500 : 7500;
+      let nudges = 0;
+      const maxStuck = isMultiview ? 9000 : 8000;
       watchdog = setInterval(() => {
         if (destroyed || failed) return;
         if (videoEl.paused || videoEl.ended) {
@@ -851,11 +858,23 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
           return;
         }
         const cur = Number(videoEl.currentTime || 0);
-        if (cur > 0 && Math.abs(cur - lastTime) > 0.05) {
+        if (cur > 0 && Math.abs(cur - lastTime) > 0.04) {
           lastTime = cur;
           stuckMs = 0;
+          nudges = 0;
         } else {
           stuckMs += 1500;
+          if (stuckMs >= 4500 && nudges < 2 && videoEl.buffered && videoEl.buffered.length) {
+            try {
+              const edge = videoEl.buffered.end(videoEl.buffered.length - 1);
+              if (edge - cur > 0.4) {
+                videoEl.currentTime = Math.max(0, edge - 0.35);
+                videoEl.play().catch(() => {});
+                nudges += 1;
+                return;
+              }
+            } catch {}
+          }
           if (stuckMs >= maxStuck) {
             failOnce("Stalled");
           }
@@ -1699,7 +1718,13 @@ async function renderView() {
       <div class="chips" id="tv-chips">${groups.slice(0, 22).map((g) => `<button class="chip ${g === state.selectedGroup ? "active" : ""}" data-g="${g}">${g}</button>`).join("")}</div>
       <div class="channel-list" id="tv-list"></div>
     `;
-    $("tv-filter").oninput = (e) => { state.tvSearch = e.target.value; renderView(); };
+    $("tv-filter").oninput = (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      state.tvSearch = e.target.value;
+      renderView();
+      const inp = $("tv-filter");
+      if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {} }
+    };
     bindVoiceButton($("tv-filter-mic"), $("tv-filter"), (txt) => { state.tvSearch = txt; renderView(); });
     $("tv-chips").querySelectorAll("[data-g]").forEach((b) => { b.onclick = () => { state.selectedGroup = b.dataset.g; renderView(); }; });
     $("tv-list").innerHTML = list.map((ch, idx) => `
@@ -1774,7 +1799,13 @@ async function renderView() {
             </div>`).join("")}
         </div>
       </div>`).join("");
-    $("epg-filter").oninput = (e) => { state.epgSearch = e.target.value; renderView(); };
+    $("epg-filter").oninput = (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      state.epgSearch = e.target.value;
+      renderView();
+      const inp = $("epg-filter");
+      if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {} }
+    };
     bindVoiceButton($("epg-filter-mic"), $("epg-filter"), (txt) => { state.epgSearch = txt; renderView(); });
     root.querySelectorAll("[data-epgrec]").forEach((btn) => {
       btn.onclick = async (e) => {
