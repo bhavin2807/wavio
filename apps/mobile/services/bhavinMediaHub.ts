@@ -166,6 +166,18 @@ export interface BhavinDvrRecording {
   error_msg?: string;
   created_at?: number;
   playUrl?: string;
+  storage?: string;
+  teledrive_msg_id?: number;
+}
+
+export interface BhavinEpgGridChannel {
+  id: string;
+  name: string;
+  group: string;
+  logo: string;
+  tvgId: string;
+  streams: BhavinIptvStreamSource[];
+  schedule: BhavinEpgProgramme[];
 }
 
 export interface BhavinDvrSeriesRule {
@@ -331,6 +343,7 @@ export async function fetchIptvChannels(params?: {
 export async function fetchIptvEpg(
   tvgId: string,
   name: string,
+  hours = 24,
 ): Promise<BhavinEpgProgramme[]> {
   const headers = await authHeaders();
   if (!headers) return [];
@@ -341,9 +354,30 @@ export async function fetchIptvEpg(
   }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/iptv/epg`, {
     headers,
     timeout: 10000,
-    params: { tvgId, tvg_id: tvgId, name },
+    params: { tvgId, tvg_id: tvgId, name, hours },
   });
   return rsp.data?.programs ?? rsp.data?.programmes ?? [];
+}
+
+export async function fetchIptvEpgGrid(
+  hours = 24,
+  q?: string,
+): Promise<BhavinEpgGridChannel[]> {
+  const headers = await authHeaders();
+  if (!headers) return [];
+  try {
+    const rsp = await axios.get<{
+      ok: boolean;
+      channels?: BhavinEpgGridChannel[];
+    }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/iptv/epg-grid`, {
+      headers,
+      timeout: 15000,
+      params: { hours, q: q || undefined, limit: 160 },
+    });
+    return rsp.data?.channels ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export async function parseCustomIptvM3u(

@@ -5,6 +5,7 @@ const {
   withAndroidManifest,
   withAndroidStyles,
   withDangerousMod,
+  withMainActivity,
 } = require("expo/config-plugins");
 
 function crc32(buf) {
@@ -110,6 +111,32 @@ const withAndroidTv = (config) => {
       return cfg;
     },
   ]);
+
+  config = withMainActivity(config, (cfg) => {
+    let src = cfg.modResults.contents || "";
+    if (!src.includes("BhavinTvRemoteHelper")) {
+      const hook = `
+  override fun onResume() {
+    super.onResume()
+    expo.modules.bhavinplayer.BhavinTvRemoteHelper.attachIfTv(this)
+  }
+
+  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (expo.modules.bhavinplayer.BhavinTvRemoteHelper.handleKeyEvent(this, event)) {
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
+}
+`;
+      const lastBrace = src.lastIndexOf("}");
+      if (lastBrace !== -1) {
+        src = src.slice(0, lastBrace) + hook;
+      }
+      cfg.modResults.contents = src;
+    }
+    return cfg;
+  });
 
   return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;

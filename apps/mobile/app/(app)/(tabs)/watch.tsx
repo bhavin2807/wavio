@@ -85,6 +85,7 @@ import {
   fetchCinemaSubtitles,
   fetchIptvChannels,
   fetchIptvEpg,
+  fetchIptvEpgGrid,
   fuzzyMatch,
   hydrateCinemaItems,
   parseCustomIptvM3u,
@@ -302,6 +303,24 @@ export default function BhavinWatchTabScreen() {
   const [folderModalChannel, setFolderModalChannel] =
     useState<BhavinIptvChannel | null>(null);
   const [epgQuery, setEpgQuery] = useState("");
+  const [epgGrid24h, setEpgGrid24h] = useState<
+    Record<string, BhavinEpgProgramme[]>
+  >({});
+  const [epgGridLoading, setEpgGridLoading] = useState(false);
+
+  useEffect(() => {
+    if (mode !== "epg" || Object.keys(epgGrid24h).length > 0) return;
+    setEpgGridLoading(true);
+    void fetchIptvEpgGrid(24)
+      .then((rows) => {
+        const map: Record<string, BhavinEpgProgramme[]> = {};
+        for (const r of rows) {
+          if (r.id && r.schedule?.length) map[r.id] = r.schedule;
+        }
+        setEpgGrid24h(map);
+      })
+      .finally(() => setEpgGridLoading(false));
+  }, [mode, epgGrid24h]);
   const [showLangPicker, setShowLangPicker] = useState(false);
   const [categoryBuilderOpen, setCategoryBuilderOpen] = useState(false);
   const [multiHideOpen, setMultiHideOpen] = useState(false);
@@ -2354,13 +2373,14 @@ export default function BhavinWatchTabScreen() {
               }}
             >
               <Text style={{ color: "#10b981", fontSize: 11.5, fontWeight: "800" }}>
-                CABLE EPG GUIDE · {epgFilteredChannels.length} CHANNELS
+                24-HOUR CABLE EPG · {epgFilteredChannels.length} CHANNELS
+                {epgGridLoading ? " · Loading 24h..." : ""}
                 {iptvEpgOffsetHours !== 0
                   ? ` (${iptvEpgOffsetHours > 0 ? "+" : ""}${iptvEpgOffsetHours}h)`
                   : ""}
               </Text>
               <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                Tap any show to zap live
+                Scroll right for full 24h · ⏺ Rec / 🔁 Series
               </Text>
             </View>
           </View>
@@ -2682,6 +2702,153 @@ export default function BhavinWatchTabScreen() {
                         </Pressable>
                       );
                     })()}
+                    {/* Full 24-Hour Horizontal EPG Slots beyond Up Next */}
+                    {(epgGrid24h[ch.id] ?? [])
+                      .filter(
+                        (p) =>
+                          !p.isLive &&
+                          (!ch.next || p.start !== ch.next.start),
+                      )
+                      .slice(0, 22)
+                      .map((prog, pidx) => {
+                        const remId = `${ch.id}:${prog.start}`;
+                        const isReminded = iptvReminders.some(
+                          (r) => r.id === remId,
+                        );
+                        return (
+                          <Pressable
+                            key={`24h-${ch.id}-${prog.start}-${pidx}`}
+                            onPress={() => void openEpgGuide(ch)}
+                            style={{
+                              width: 176,
+                              backgroundColor: isReminded
+                                ? "#261e0c"
+                                : "#161b27",
+                              borderRadius: 9,
+                              padding: 8,
+                              borderWidth: 1,
+                              borderColor: isReminded ? "#f59e0b" : "#252c3e",
+                              justifyContent: "space-between",
+                              gap: 4,
+                            }}
+                          >
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <Text style={{ color: "#9ca3af", fontSize: 9 }}>
+                                {formatClockTime(prog.start, iptvEpgOffsetHours)}–
+                                {formatClockTime(prog.stop, iptvEpgOffsetHours)}
+                              </Text>
+                              <Pressable
+                                onPress={(e) => {
+                                  e.stopPropagation();
+                                  toggleIptvReminder({
+                                    id: remId,
+                                    channelId: ch.id,
+                                    channelName: ch.name,
+                                    title: prog.title,
+                                    startSec: prog.start,
+                                  });
+                                }}
+                                hitSlop={5}
+                                style={{
+                                  paddingHorizontal: 5,
+                                  paddingVertical: 1.5,
+                                  borderRadius: 999,
+                                  backgroundColor: isReminded
+                                    ? "#f59e0b"
+                                    : "#252c3e",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: isReminded ? "#000" : "#e5e7eb",
+                                    fontSize: 8,
+                                    fontWeight: "900",
+                                  }}
+                                >
+                                  {isReminded ? "Set" : "Remind"}
+                                </Text>
+                              </Pressable>
+                            </View>
+                            <Text
+                              numberOfLines={2}
+                              style={{
+                                color: "#e5e7eb",
+                                fontSize: 10.5,
+                                fontWeight: "700",
+                              }}
+                            >
+                              {prog.title}
+                            </Text>
+                            <View style={{ flexDirection: "row", gap: 4 }}>
+                              <Pressable
+                                onPress={(e) => {
+                                  e.stopPropagation();
+                                  void handleScheduleDvr(
+                                    ch,
+                                    prog.title,
+                                    prog.start,
+                                    prog.stop,
+                                    false,
+                                  );
+                                }}
+                                hitSlop={4}
+                                style={{
+                                  paddingHorizontal: 6,
+                                  paddingVertical: 2,
+                                  borderRadius: 999,
+                                  backgroundColor: "#7f1d1d",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: "#fecaca",
+                                    fontSize: 8,
+                                    fontWeight: "900",
+                                  }}
+                                >
+                                  ⏺ Rec
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={(e) => {
+                                  e.stopPropagation();
+                                  void handleScheduleDvr(
+                                    ch,
+                                    prog.title,
+                                    prog.start,
+                                    prog.stop,
+                                    true,
+                                  );
+                                }}
+                                hitSlop={4}
+                                style={{
+                                  paddingHorizontal: 6,
+                                  paddingVertical: 2,
+                                  borderRadius: 999,
+                                  backgroundColor: "#12352c",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: "#6ee7b7",
+                                    fontSize: 8,
+                                    fontWeight: "900",
+                                  }}
+                                >
+                                  🔁 Series
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
                   </ScrollView>
                 </Pressable>
               ))}
@@ -3422,10 +3589,10 @@ export default function BhavinWatchTabScreen() {
                 <HardDrive size={17} color="#ef4444" />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: "#fff", fontSize: 14.5, fontWeight: "900" }}>
-                    Cloud DVR + Device PVR Library
+                    TeleDrive Cloud DVR + Device PVR
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    Scheduled & Series Auto-Record · Multi-Stream Failover · 25 GB Server Vault
+                    Auto-Archives to TeleDrive (/Bhavin-DVR) · Never Uses Google Drive · Series Auto-Rec
                   </Text>
                 </View>
               </View>
@@ -3724,9 +3891,13 @@ export default function BhavinWatchTabScreen() {
                             style={{ color: "#9ca3af", fontSize: 11 }}
                           >
                             {rec.channel_name} · {mb} MB ·{" "}
-                            {rec.status === "completed"
-                              ? "Ready to Play"
-                              : rec.error_msg || "Failed"}
+                            {rec.storage === "teledrive"
+                              ? "☁️ Saved on TeleDrive"
+                              : rec.storage === "uploading_teledrive"
+                                ? "⬆ Archiving to TeleDrive..."
+                                : rec.status === "completed"
+                                  ? "Ready to Play"
+                                  : rec.error_msg || "Failed"}
                           </Text>
                         </View>
                         <Pressable

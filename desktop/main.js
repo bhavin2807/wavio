@@ -1,6 +1,7 @@
-const { app, BrowserWindow, session, shell, ipcMain } = require("electron");
+const { app, BrowserWindow, session, shell, ipcMain, screen } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 
 // Enable hardware HEVC/H.264/VP9 GPU decoding, zero-copy video, and background playback
@@ -20,6 +21,56 @@ let customUserAgent =
 const IOS_YT_UA =
   "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
+let localServerPort = 0;
+let vlcWallProcs = [];
+
+const MIME_MAP = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".json": "application/json",
+  ".woff2": "font/woff2",
+};
+
+/**
+ * Serves desktop renderer over http://127.0.0.1:<port> (a Chromium Secure Context)
+ * so Windows & macOS Microphone (navigator.mediaDevices.getUserMedia + MediaRecorder),
+ * WebAudio DSP, and persistent localStorage work 100% natively!
+ */
+function startLocalRendererServer() {
+  return new Promise((resolve) => {
+    const baseDir = path.resolve(__dirname);
+    const srv = http.createServer((req, res) => {
+      try {
+        const cleanPath = decodeURIComponent((req.url || "/").split("?")[0]);
+        const rel = cleanPath === "/" ? "/renderer/index.html" : cleanPath;
+        const full = path.resolve(baseDir, "." + rel);
+        if (!full.startsWith(baseDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+          res.writeHead(404);
+          res.end("Not found");
+          return;
+        }
+        const ext = path.extname(full).toLowerCase();
+        res.writeHead(200, { "Content-Type": MIME_MAP[ext] || "application/octet-stream" });
+        fs.createReadStream(full).pipe(res);
+      } catch {
+        res.writeHead(500);
+        res.end("Server error");
+      }
+    });
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      localServerPort = typeof addr === "object" && addr ? addr.port : 0;
+      resolve(localServerPort);
+    });
+  });
+}
+
 function loadBuildConfig() {
   try {
     const p = path.join(__dirname, "build-config.json");
@@ -33,6 +84,15 @@ function loadBuildConfig() {
     autoUser: "",
     autoPass: "",
   };
+}
+
+function closeAllVlcWallProcs() {
+  for (const child of vlcWallProcs) {
+    try {
+      child.kill();
+    } catch {}
+  }
+  vlcWallProcs = [];
 }
 
 function createWindow() {
@@ -70,6 +130,9 @@ function createWindow() {
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
     return allowedPerms.has(permission);
   });
+  if (typeof session.defaultSession.setDevicePermissionHandler === "function") {
+    session.defaultSession.setDevicePermissionHandler(() => true);
+  }
 
   // Inject YouTube iOS UA for direct 4K InnerTube/googlevideo & IPTV UA for raw HTTP live portals
   session.defaultSession.webRequest.onBeforeSendHeaders(
@@ -99,7 +162,11 @@ function createWindow() {
     return { action: "deny" };
   });
 
-  win.loadFile(path.join(__dirname, "renderer/index.html"));
+  if (localServerPort > 0) {
+    win.loadURL(`http://127.0.0.1:${localServerPort}/renderer/index.html`);
+  } else {
+    win.loadFile(path.join(__dirname, "renderer/index.html"));
+  }
 }
 
 ipcMain.handle("bhavin:getBuildConfig", () => loadBuildConfig());
@@ -146,7 +213,7 @@ ipcMain.handle("bhavin:openInVlc", (_ev, url, opts = {}) => {
     try {
       const args = [
         "--avcodec-hw=any",
-        "--network-caching=1200",
+        "--network-caching=1400",
         "--file-caching=1000",
         "--http-reconnect",
         "--no-video-title-show",
@@ -171,13 +238,75 @@ ipcMain.handle("bhavin:openInVlc", (_ev, url, opts = {}) => {
   return false;
 });
 
-app.whenReady().then(() => {
+ipcMain.handle("bhavin:closeVlcWall", () => {
+  closeAllVlcWallProcs();
+  return true;
+});
+
+ipcMain.handle("bhavin:openVlcWall", (_ev, items = [], layout = "4") => {
+  const bin = findVlcBinary();
+  if (!bin || !Array.isArray(items) || !items.length) return false;
+  closeAllVlcWallProcs();
+
+  const wa = screen.getPrimaryDisplay().workArea;
+  const count = Math.min(items.length, layout === "9" ? 9 : layout === "6" || layout === "1+5" ? 6 : layout === "2" ? 2 : 4);
+  const cols = layout === "2" ? 2 : layout === "4" ? 2 : 3;
+  const rows = layout === "2" ? 1 : layout === "4" ? 2 : layout === "9" ? 3 : 2;
+  const cellW = Math.max(320, Math.floor(wa.width / cols));
+  const cellH = Math.max(200, Math.floor(wa.height / rows));
+
+  for (let i = 0; i < count; i++) {
+    const it = items[i];
+    if (!it || typeof it.url !== "string" || !/^https?:\/\//i.test(it.url)) continue;
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = wa.x + col * cellW;
+    const y = wa.y + row * cellH;
+    const args = [
+      "--no-one-instance",
+      "--avcodec-hw=any",
+      "--network-caching=1500",
+      "--live-caching=1200",
+      "--http-reconnect",
+      "--no-video-title-show",
+      "--no-embedded-video",
+      "--no-video-deco",
+      `--video-x=${x}`,
+      `--video-y=${y}`,
+      `--width=${cellW}`,
+      `--height=${cellH}`,
+      `--meta-title=${it.title || `Tile ${i + 1}`}`,
+    ];
+    if (it.muted) args.push("--no-audio");
+    if (it.url.startsWith("http://") && !it.url.includes("bhavin.lat")) {
+      args.push(`--http-user-agent=${customUserAgent}`);
+    }
+    args.push(it.url);
+    try {
+      const child = spawn(bin, args, {
+        detached: false,
+        stdio: "ignore",
+        cwd: path.dirname(bin),
+      });
+      vlcWallProcs.push(child);
+    } catch {}
+  }
+  return vlcWallProcs.length > 0;
+});
+
+app.whenReady().then(async () => {
+  await startLocalRendererServer();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
+app.on("before-quit", () => {
+  closeAllVlcWallProcs();
+});
+
 app.on("window-all-closed", () => {
+  closeAllVlcWallProcs();
   if (process.platform !== "darwin") app.quit();
 });

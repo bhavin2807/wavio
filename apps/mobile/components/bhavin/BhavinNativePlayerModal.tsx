@@ -595,6 +595,7 @@ export default function BhavinNativePlayerModal({
           code?: string;
           message?: string;
           state?: string;
+          key?: string;
         };
         if (msg.type === "progress") {
           const p = msg.positionMs ?? 0;
@@ -646,6 +647,30 @@ export default function BhavinNativePlayerModal({
             autoPlayedNextRef.current = true;
             onPlayNextEpisode();
           }
+        } else if (msg.type === "tv_key" && msg.key) {
+          setHudTick((t) => t + 1);
+          if (msg.key === "channel_up" && isLive && onChannelStep) {
+            onChannelStep(-1);
+          } else if (msg.key === "channel_down" && isLive && onChannelStep) {
+            onChannelStep(1);
+          } else if (msg.key === "play_pause") {
+            sendCmd(isPlaying ? "pause" : "play");
+            setShowHud(true);
+          } else if (msg.key === "ff" && !isLive) {
+            const target = Math.min(durRef.current || posRef.current + 15000, posRef.current + 15000);
+            posRef.current = target;
+            setPositionMs(target);
+            sendCmd(`seek:${target}`);
+            setShowHud(true);
+          } else if (msg.key === "rew" && !isLive) {
+            const target = Math.max(0, posRef.current - 15000);
+            posRef.current = target;
+            setPositionMs(target);
+            sendCmd(`seek:${target}`);
+            setShowHud(true);
+          } else if (msg.key === "menu") {
+            setShowHud((v) => !v);
+          }
         } else if (msg.type === "error") {
           const errLabel =
             msg.httpStatus && msg.httpStatus > 0
@@ -667,6 +692,9 @@ export default function BhavinNativePlayerModal({
       nextEpisodeAutoPlay,
       upNextDismissed,
       onPlayNextEpisode,
+      isPlaying,
+      sendCmd,
+      onChannelStep,
     ],
   );
 

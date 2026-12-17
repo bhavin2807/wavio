@@ -34,18 +34,19 @@
         <img src="../assets/icon.png" />
         <div>
           <h1>Bhavin</h1>
-          <small id="edition-badge">v6.4 Super-App</small>
+          <small id="edition-badge">v6.5 Super-App</small>
         </div>
       </div>
       <button class="nav-btn active" data-view="music">🎵 Indian Music &amp; Hi-Res</button>
+      <button class="nav-btn" data-view="playlists">🎶 Playlists</button>
       <button class="nav-btn" data-view="lyrics">🎤 Synced Lyrics</button>
       <button class="nav-btn" data-view="search">🔎 Global Search</button>
-      <button class="nav-btn" data-view="livetv">📺 Live TV (576+ ch)</button>
-      <button class="nav-btn" data-view="epg">📅 Cable EPG Grid</button>
+      <button class="nav-btn" data-view="livetv">📺 Live TV (1,246+ ch)</button>
+      <button class="nav-btn" data-view="epg">📅 24h Cable EPG Grid</button>
       <button class="nav-btn" data-view="sports">🏆 Live Sports Hub</button>
       <button class="nav-btn" data-view="multiview">⊞ 9× Studio Multiview</button>
-      <button class="nav-btn" data-view="dvr">⏺ Cloud DVR &amp; Series</button>
-      <button class="nav-btn" data-view="cinema">🎬 4K Cinema (Usenet+RD)</button>
+      <button class="nav-btn" data-view="dvr">⏺ TeleDrive Cloud DVR</button>
+      <button class="nav-btn" data-view="cinema">🎬 4K Cinema (MediaFlow)</button>
       <button class="nav-btn" data-view="ai">🎙️ AI DJ &amp; Host a Jam</button>
       <button class="nav-btn" data-view="dsp">🎚 10-Band AutoEQ DSP</button>
       <button class="nav-btn" data-view="sync">☁️ Nuvio Cloud Sync</button>
@@ -64,6 +65,7 @@
         <button id="voice-search-btn" class="btn secondary" title="Speak to Search">🎙</button>
         <button id="global-search-btn" class="btn">Search All</button>
         <button id="lang-cycle-btn" class="btn secondary" title="Switch Language Profile">🌐 GU+HI</button>
+        <button id="vpn-toggle-btn" class="btn" title="PrivadoVPN HTTP Stream Tunnel on VPS 1">🛡 VPN: HTTP</button>
         <button id="vlc-default-btn" class="btn secondary" style="display:none;" title="Toggle Bundled Hardware VLC as Default Video Player">🎬 Player: Built-in</button>
         <button id="quick-sync-btn" class="btn secondary">☁️ Nuvio Sync</button>
       </header>
@@ -83,6 +85,7 @@
     <button id="audio-play" class="btn" title="Play / Pause">▶</button>
     <button id="audio-fwd" class="btn secondary" title="Forward 10 seconds">+10s</button>
     <button id="audio-next" class="btn secondary" title="Next Track">⏭</button>
+    <button id="audio-video" class="btn" title="Watch Synced Music Video with Hi-Res FLAC Audio">🎬 Video</button>
     <button id="audio-lyrics" class="btn secondary" title="Auto-Scrolling Synced Lyrics">🎤 Lyrics</button>
     <button id="audio-dna" class="btn secondary" title="SongDNA, Qobuz Liner Notes &amp; X-Ray">🧬 DNA</button>
     <span id="signal-pill" title="Roon Signal Path" style="font-size:10px;font-weight:800;padding:4px 9px;border-radius:999px;background:#1f1530;color:#c084fc;border:1px solid #a855f7;white-space:nowrap;">★ Bit-Perfect</span>
@@ -101,6 +104,8 @@
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
         <span id="vid-toast" style="font-size:11px;color:#6ee7b7;font-weight:700;"></span>
+        <button id="vid-audio-mode" class="btn" style="display:none;" title="Toggle Hi-Res FLAC Audio vs YouTube Audio">🔊 Hi-Res FLAC</button>
+        <button id="vid-ver-btn" class="btn secondary" style="display:none;" title="Switch Music Video Version">Video 1/5</button>
         <button id="vid-next-src" class="btn secondary">Switch Backup</button>
         <button id="vid-ext" class="btn secondary" title="Open stream in VLC / External Player">↗ VLC</button>
         <button id="vid-pip" class="btn secondary">PiP</button>

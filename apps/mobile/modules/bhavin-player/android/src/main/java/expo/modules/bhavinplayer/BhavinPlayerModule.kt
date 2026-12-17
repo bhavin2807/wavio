@@ -1016,8 +1016,28 @@ class BhavinNativeMediaPlayerView(
     }
   }
 
+  private val tvKeyListener = object : BhavinTvRemoteHelper.PlayerKeyListener {
+    override fun onTvKey(action: String): Boolean {
+      if (liteMode || ultraLite) return false
+      post {
+        onPlayerEvent(
+          mapOf(
+            "data" to JSONObject()
+              .put("type", "tv_key")
+              .put("key", action)
+              .toString()
+          )
+        )
+      }
+      return true
+    }
+  }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    if (!liteMode && !ultraLite) {
+      BhavinTvRemoteHelper.activePlayerListener = tvKeyListener
+    }
     if (aspectMode != "fit") {
       applyCutoutFullscreen(true)
     }
@@ -1049,6 +1069,9 @@ class BhavinNativeMediaPlayerView(
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    if (BhavinTvRemoteHelper.activePlayerListener === tvKeyListener) {
+      BhavinTvRemoteHelper.activePlayerListener = null
+    }
     releasePlayerOnly()
   }
 }

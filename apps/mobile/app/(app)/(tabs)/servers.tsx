@@ -1551,11 +1551,11 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    All Systems Ready (v6.4 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
+                    All Systems Ready (v6.5 {IS_PERSONAL_EDITION ? "Personal" : "Friends"})
                   </Text>
                 </View>
                 <Text style={{ color: "#a7f3d0", fontSize: 11 }}>
-                  Cloud DVR + Series Auto-Rec · Usenet 4K · Draggable Timeline · Mic Everywhere · Typo-Safe Search · Symfonium DSP.
+                  Android TV D-Pad Remote · 100% MediaFlow Proxy · TeleDrive Cloud DVR · 24h EPG · 1,246+ Live Channels · Symfonium DSP.
                 </Text>
               </View>
               <Pressable
