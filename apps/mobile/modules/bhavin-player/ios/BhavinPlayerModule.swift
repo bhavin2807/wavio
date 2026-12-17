@@ -173,10 +173,40 @@ final class BhavinIosMediaPlayerView: ExpoView {
     }
   }
 
+  /// Emit the real AVPlayer failure (domain/code + HTTP status/comment from
+  /// the item error log) so JS can show/act on it instead of a bare code.
+  private func emitPlayerError(item: AVPlayerItem?, error: Error?, code: String) {
+    let nsErr = error as NSError?
+    var httpStatus = 0
+    var comment = ""
+    if let event = item?.errorLog()?.events.last {
+      if event.errorStatusCode > 0 { httpStatus = event.errorStatusCode }
+      comment = event.errorComment ?? ""
+    }
+    var message = error?.localizedDescription ?? "Playback error"
+    if let nsErr {
+      message += " [\(nsErr.domain) \(nsErr.code)]"
+    }
+    if !comment.isEmpty && !message.contains(comment) {
+      message += " \(comment)"
+    }
+    emitJson([
+      "type": "error",
+      "code": code,
+      "httpStatus": httpStatus,
+      "message": message,
+    ])
+  }
+
   private func loadCurrent() {
     guard let urlStr = currentUrl, !urlStr.isEmpty else { return }
-    let encoded = urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? urlStr
-    guard let uri = URL(string: encoded) ?? URL(string: urlStr) else {
+    // Try the URL verbatim first: percent-encoding the whole string
+    // double-encodes existing %XX escapes in signed panel URLs (% -> %25),
+    // which makes every such channel fail. Only encode as a fallback for
+    // URLs containing raw spaces/illegal characters, preserving %.
+    let fallbackAllowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%#"))
+    let encoded = urlStr.addingPercentEncoding(withAllowedCharacters: fallbackAllowed) ?? urlStr
+    guard let uri = URL(string: urlStr) ?? URL(string: encoded) else {
       emitJson(["type": "error", "code": "BAD_URL", "message": "Invalid stream URL"])
       return
     }
@@ -185,8 +215,10 @@ final class BhavinIosMediaPlayerView: ExpoView {
 
     var headers = parseHeaders()
     if headers["User-Agent"] == nil {
+      // Identical to the Android player's live UA: panels whitelist that
+      // exact string and reject AVPlayer's default / unknown UAs.
       headers["User-Agent"] = isLiveMode
-        ? "IPTVSmartersPro/3.1.5.1 (iOS) BhavinPlayer/6.2"
+        ? "IPTVSmartersPro/3.1.5.1 (Linux;Android 14) ExoPlayerLib/2.19.1"
         : "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) BhavinPlayer/6.2"
     }
 
@@ -196,7 +228,8 @@ final class BhavinIosMediaPlayerView: ExpoView {
       item.preferredPeakBitRate = 1_400_000
       item.preferredForwardBufferDuration = 3.0
     } else if isLiveMode {
-      item.preferredForwardBufferDuration = 2.0
+      item.preferredForwardBufferDuration = 4.0
+      item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
     }
 
     let av = AVPlayer(playerItem: item)
@@ -234,13 +267,7 @@ final class BhavinIosMediaPlayerView: ExpoView {
           self.emitTracks()
           self.emitJson(["type": "state", "state": "ready"])
         case .failed:
-          let nsErr = it.error as NSError?
-          self.emitJson([
-            "type": "error",
-            "code": "AVPLAYER_ERR",
-            "httpStatus": nsErr?.code ?? 0,
-            "message": it.error?.localizedDescription ?? "Playback error"
-          ])
+          self.emitPlayerError(item: it, error: it.error, code: "AVPLAYER_ERR")
         default:
           break
         }
@@ -254,7 +281,11 @@ final class BhavinIosMediaPlayerView: ExpoView {
     }
     NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] note in
       let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-      self?.emitJson(["type": "error", "code": "FAILED_TO_END", "message": err?.localizedDescription ?? "Playback failed"])
+      self?.emitPlayerError(item: item, error: err, code: "FAILED_TO_END")
+    }
+    NotificationCenter.default.removeObserver(self, name: .AVPlayerItemPlaybackStalled, object: nil)
+    NotificationCenter.default.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in
+      self?.emitJson(["type": "state", "state": "stalled"])
     }
 
     let interval = CMTime(seconds: 0.35, preferredTimescale: 600)
@@ -386,11 +417,17 @@ final class BhavinIosMediaPlayerView: ExpoView {
   }
 
   func setLive(_ live: Bool) {
+    // Prop order is not guaranteed: if url loaded before isLive arrived,
+    // reload so live buffer/UA/stall config actually applies.
+    if live == isLiveMode { return }
     isLiveMode = live
+    if currentUrl != nil { scheduleLoad() }
   }
 
   func setLite(_ lite: Bool) {
+    if lite == isLiteMode { return }
     isLiteMode = lite
+    if currentUrl != nil { scheduleLoad() }
   }
 
   func setMuted(_ muted: Bool) {

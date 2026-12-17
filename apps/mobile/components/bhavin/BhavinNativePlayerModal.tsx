@@ -44,7 +44,10 @@ import {
 } from "@/modules/bhavin-player";
 import { setImmersiveFullscreen } from "@/modules/bhavin-webview";
 import {
+  BHAVIN_IPTV_USER_AGENT,
   type BhavinCinemaSubtitle,
+  describeStreamRoute,
+  iosHlsVariantUrl,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
 import { fetchIntroDbSegments, type IntroDbSegments } from "@/services/introDb";
@@ -177,6 +180,10 @@ export default function BhavinNativePlayerModal({
   const autoPlayedNextRef = useRef(false);
 
   const [sourceIdx, setSourceIdx] = useState(initialSourceIdx);
+  // iOS live route retry chain index (HLS/direct/VPN variants of one source).
+  const [routeIdx, setRouteIdx] = useState(0);
+  const routeIdxRef = useRef(0);
+  const routeSuccessShownRef = useRef(false);
   const [aspectMode, setAspectMode] =
     useState<BhavinPlayerAspectMode>(defaultAspect);
   const [showHud, setShowHud] = useState(true);
@@ -227,6 +234,9 @@ export default function BhavinNativePlayerModal({
       // ignore
     }
     setSourceIdx(initialSourceIdx);
+    setRouteIdx(0);
+    routeIdxRef.current = 0;
+    routeSuccessShownRef.current = false;
     setAspectMode(defaultAspect);
     setDrawer("none");
     setShowHud(true);
@@ -300,16 +310,42 @@ export default function BhavinNativePlayerModal({
   }, [visible]);
 
   const activeSource = sources[sourceIdx] ?? sources[0] ?? null;
-  const effectivePlayUrl = useMemo(() => {
+  // Ordered playback routes for the active source. Android/ExoPlayer plays
+  // the raw stream (incl. MPEG-TS) so it keeps the single existing route.
+  // iOS/AVPlayer cannot play raw TS and panels often whitelist only the
+  // Android player's UA, so iOS tries: HLS variant (respecting VPN mode) →
+  // original (respecting VPN mode) → HLS via VPN proxy → HLS direct →
+  // original direct. Deduped, capped, advanced on error/stall before the
+  // existing backup-source / next-channel failover.
+  const playRoutes = useMemo<string[]>(() => {
     const raw = activeSource?.url ?? "";
-    if (!raw || !isLive) return raw;
-    return wrapBhavinVpnStreamUrl(
+    if (!raw) return [];
+    if (!isLive) return [raw];
+    const wrap = (u: string) =>
+      wrapBhavinVpnStreamUrl(
+        u,
+        vpnMode,
+        vpnAllowLan,
+        authUsername,
+        authPassword,
+      );
+    if (Platform.OS !== "ios") return [wrap(raw)];
+    const hls = iosHlsVariantUrl(raw);
+    const forceVpn = (u: string) =>
+      wrapBhavinVpnStreamUrl(
+        u,
+        "all_streams",
+        vpnAllowLan,
+        authUsername,
+        authPassword,
+      );
+    const candidates = [
+      ...(hls ? [wrap(hls)] : []),
+      wrap(raw),
+      ...(hls ? [forceVpn(hls), hls] : [forceVpn(raw)]),
       raw,
-      vpnMode,
-      vpnAllowLan,
-      authUsername,
-      authPassword,
-    );
+    ];
+    return [...new Set(candidates.filter(Boolean))];
   }, [
     activeSource?.url,
     isLive,
@@ -318,14 +354,18 @@ export default function BhavinNativePlayerModal({
     authUsername,
     authPassword,
   ]);
+  const effectivePlayUrl =
+    playRoutes[Math.min(routeIdx, Math.max(0, playRoutes.length - 1))] ?? "";
   const usingPrivadoVpn =
     isLive &&
     Boolean(effectivePlayUrl) &&
     effectivePlayUrl !== activeSource?.url;
   const headersJson = useMemo(() => {
     const merged: Record<string, string> = { ...(activeSource?.headers ?? {}) };
-    if (isLive && customUserAgent.trim() && !merged["User-Agent"]) {
-      merged["User-Agent"] = customUserAgent.trim();
+    if (isLive && !merged["User-Agent"]) {
+      // Always present the UA panels accept from the working Android player
+      // (or the user's custom UA) — AVPlayer's default UA gets blocked.
+      merged["User-Agent"] = customUserAgent.trim() || BHAVIN_IPTV_USER_AGENT;
     }
     return JSON.stringify(merged);
   }, [activeSource?.headers, isLive, customUserAgent]);
@@ -514,6 +554,9 @@ export default function BhavinNativePlayerModal({
         setResumeOffsetMs(posRef.current);
       }
       setSourceIdx(nextIdx);
+      setRouteIdx(0);
+      routeIdxRef.current = 0;
+      routeSuccessShownRef.current = false;
       setIsBuffering(true);
       setDrawer("none");
       setStatusBanner(
@@ -526,6 +569,22 @@ export default function BhavinNativePlayerModal({
 
   const triggerAutoFailover = useCallback(
     (errLabel: string) => {
+      // Layer 0 (iOS live): same source, next route (HLS/direct/VPN variant)
+      // before touching backup sources — format/UA blocks are route-specific.
+      if (
+        Platform.OS === "ios" &&
+        isLive &&
+        routeIdxRef.current + 1 < playRoutes.length
+      ) {
+        const nextRoute = routeIdxRef.current + 1;
+        routeIdxRef.current = nextRoute;
+        setRouteIdx(nextRoute);
+        setIsBuffering(true);
+        setStatusBanner(
+          `${errLabel} — trying route ${nextRoute + 1}/${playRoutes.length}: ${describeStreamRoute(playRoutes[nextRoute] ?? "")}…`,
+        );
+        return;
+      }
       // Layer 1: Try all remaining verified backups of the current channel/movie first
       if (
         autoBackup &&
@@ -543,7 +602,14 @@ export default function BhavinNativePlayerModal({
 
       // Layer 2: For Live TV, if every backup of this channel failed (401 or other error),
       // automatically switch to the next live channel (capped at 10 consecutive skips).
-      if (isLive && onChannelStep && consecutiveChannelFailsRef.current < 10) {
+      // iOS: stay on the channel with the error visible instead of skipping
+      // away — systemic route failures would otherwise burn through channels.
+      if (
+        Platform.OS !== "ios" &&
+        isLive &&
+        onChannelStep &&
+        consecutiveChannelFailsRef.current < 10
+      ) {
         consecutiveChannelFailsRef.current += 1;
         keepBannerOnNextResetRef.current = true;
         setStatusBanner(
@@ -568,6 +634,7 @@ export default function BhavinNativePlayerModal({
       isLive,
       onChannelStep,
       title,
+      playRoutes,
     ],
   );
 
@@ -638,6 +705,8 @@ export default function BhavinNativePlayerModal({
     isBuffering,
     activeSource?.url,
     sourceIdx,
+    // Restart the stall timer for each iOS route attempt.
+    effectivePlayUrl,
     triggerAutoFailover,
   ]);
 
@@ -682,11 +751,23 @@ export default function BhavinNativePlayerModal({
           if (msg.isPlaying) {
             failCountRef.current = 0;
             consecutiveChannelFailsRef.current = 0;
+            if (
+              Platform.OS === "ios" &&
+              isLive &&
+              routeIdxRef.current > 0 &&
+              !routeSuccessShownRef.current
+            ) {
+              routeSuccessShownRef.current = true;
+              setStatusBanner(
+                `Playing ✓ via ${describeStreamRoute(effectivePlayUrl)} (route ${routeIdxRef.current + 1}/${playRoutes.length})`,
+              );
+              setTimeout(() => setStatusBanner(null), 4000);
+            }
           }
           // Auto-detect & skip ElfHosted/Debrid "infringing_file" error slate videos (10-95s clip on a feature movie/episode)
           if (
             !isLive &&
-            Boolean(imdbId) &&
+            imdbId &&
             d > 4000 &&
             d < 95000 &&
             sources.length > 1 &&
@@ -740,12 +821,19 @@ export default function BhavinNativePlayerModal({
           } else if (msg.key === "menu") {
             setShowHud((v) => !v);
           }
+        } else if (msg.type === "state" && msg.state === "stalled") {
+          if (isLive) {
+            setStatusBanner(
+              `Buffering… (${describeStreamRoute(effectivePlayUrl)})`,
+            );
+          }
         } else if (msg.type === "error") {
+          const detail = (msg.message || "").trim();
           const errLabel =
             msg.httpStatus && msg.httpStatus > 0
-              ? `Error ${msg.httpStatus}`
-              : msg.code || msg.message || "Stream error";
-          triggerAutoFailover(errLabel);
+              ? `HTTP ${msg.httpStatus}${detail ? ` ${detail}` : ""}`
+              : detail || msg.code || "Stream error";
+          triggerAutoFailover(errLabel.slice(0, 110));
         }
       } catch {
         // ignore
@@ -764,6 +852,8 @@ export default function BhavinNativePlayerModal({
       isPlaying,
       sendCmd,
       onChannelStep,
+      effectivePlayUrl,
+      playRoutes.length,
     ],
   );
 

@@ -66,6 +66,7 @@ import {
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
 import {
+  BHAVIN_IPTV_USER_AGENT,
   type BhavinCinemaCard,
   type BhavinCinemaEpisode,
   type BhavinCinemaMeta,
@@ -90,6 +91,7 @@ import {
   fetchIptvEpgGrid,
   fuzzyMatch,
   hydrateCinemaItems,
+  iosHlsVariantUrl,
   parseCustomIptvM3u,
   scheduleBhavinDvr,
   searchCinema,
@@ -195,17 +197,25 @@ export default function BhavinWatchTabScreen() {
   const vpnMode = useBhavinSettings((s) => s.vpnMode);
   const setVpnMode = useBhavinSettings((s) => s.setVpnMode);
   const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
+  const iptvCustomUserAgent = useBhavinSettings((s) => s.iptvCustomUserAgent);
+  // Preview/multiview players need the same panel-accepted UA as fullscreen.
+  const liveHeadersJson = JSON.stringify({
+    "User-Agent": iptvCustomUserAgent.trim() || BHAVIN_IPTV_USER_AGENT,
+  });
   const wrapLiveUrl = useCallback(
-    (u?: string) =>
-      u
-        ? wrapBhavinVpnStreamUrl(
-            u,
-            vpnMode,
-            vpnAllowLan,
-            authUsername,
-            authPassword,
-          )
-        : u,
+    (u?: string) => {
+      if (!u) return u;
+      // AVPlayer cannot play raw MPEG-TS: preview/multiview on iOS start
+      // from the panel's HLS variant of the same channel.
+      const first = Platform.OS === "ios" ? (iosHlsVariantUrl(u) ?? u) : u;
+      return wrapBhavinVpnStreamUrl(
+        first,
+        vpnMode,
+        vpnAllowLan,
+        authUsername,
+        authPassword,
+      );
+    },
     [vpnMode, vpnAllowLan, authUsername, authPassword],
   );
   const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
@@ -1398,6 +1408,7 @@ export default function BhavinWatchTabScreen() {
           <BhavinPlayerView
             style={{ flex: 1, width: "100%", height: "100%" }}
             url={streamUrl}
+            headersJson={liveHeadersJson}
             isLive
             liteMode={activeMultiCount >= 3 && activeMultiCount <= 6}
             ultraLite={activeMultiCount >= 7}
@@ -2039,6 +2050,7 @@ export default function BhavinWatchTabScreen() {
                     previewChannel.streams[previewStreamIdx]?.url ??
                       previewChannel.streams[0]?.url,
                   )}
+                  headersJson={liveHeadersJson}
                   isLive
                   aspectMode="fit"
                   pinchZoomEnabled={false}

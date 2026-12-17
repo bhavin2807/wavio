@@ -306,6 +306,63 @@ export function wrapBhavinVpnStreamUrl(
   return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/vpn-stream?${qs.toString()}`;
 }
 
+/**
+ * User-Agent the Android player sends for Live TV (BhavinPlayerModule.kt).
+ * IPTV panels commonly whitelist this exact string and reject unknown
+ * players, so iOS must present the identical UA for the same channels.
+ */
+export const BHAVIN_IPTV_USER_AGENT =
+  "IPTVSmartersPro/3.1.5.1 (Linux;Android 14) ExoPlayerLib/2.19.1";
+
+/**
+ * AVPlayer cannot play raw MPEG-TS, which is what Xtream-style panels serve
+ * by default (`/live/user/pass/123.ts` or extensionless `/live/user/pass/123`).
+ * The same panels serve HLS for the identical path with a `.m3u8` extension,
+ * so derive that variant for iOS. Returns null when no HLS variant applies
+ * (already HLS, MP4/VOD file, non-http, etc.).
+ */
+export function iosHlsVariantUrl(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  const lower = rawUrl.toLowerCase();
+  if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+    return null;
+  }
+  const [beforeHash, ...hashParts] = rawUrl.split("#");
+  const hash = hashParts.length ? `#${hashParts.join("#")}` : "";
+  const qIdx = beforeHash.indexOf("?");
+  const path = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash;
+  let query = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : "";
+  const pathLower = path.toLowerCase();
+  if (pathLower.endsWith(".m3u8")) return null;
+  // output=ts / type=ts style panels: ask for HLS output instead.
+  if (/(^|&)(output|type)=ts(&|$)/i.test(query)) {
+    query = query.replace(/((?:^|&)(?:output|type)=)ts(?=&|$)/i, "$1m3u8");
+    return `${path}${query ? `?${query}` : ""}${hash}`;
+  }
+  if (pathLower.endsWith(".ts")) {
+    return `${path.slice(0, -3)}.m3u8${query ? `?${query}` : ""}${hash}`;
+  }
+  // Extensionless Xtream live path: /live/<user>/<pass>/<streamId>
+  if (/\/live\/[^/]+\/[^/]+\/[^/.]+$/i.test(path)) {
+    return `${path}.m3u8${query ? `?${query}` : ""}${hash}`;
+  }
+  return null;
+}
+
+/** Short human label for a playback route, shown in the player status banner. */
+export function describeStreamRoute(url: string): string {
+  const lower = url.toLowerCase();
+  const viaVpn = lower.includes("/bhavin/vpn-stream");
+  const pathOnly = lower.split("?")[0] ?? lower;
+  const kind =
+    pathOnly.endsWith(".m3u8") || lower.includes(".m3u8")
+      ? "HLS"
+      : pathOnly.endsWith(".ts") || (viaVpn && lower.includes(".ts"))
+        ? "TS"
+        : "Direct";
+  return viaVpn ? `${kind} via VPN proxy` : `${kind} direct`;
+}
+
 export interface BhavinCinemaSubtitle {
   id: string;
   lang: string;
