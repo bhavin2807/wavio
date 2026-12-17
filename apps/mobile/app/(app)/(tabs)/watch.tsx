@@ -30,6 +30,7 @@ import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   Image,
   Modal,
   Pressable,
@@ -166,6 +167,7 @@ export default function BhavinWatchTabScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const isWide = width > height;
+  const isTabletLayout = width >= 900;
 
   const [mode, setMode] = useState<WatchMode>("livetv");
 
@@ -697,14 +699,17 @@ export default function BhavinWatchTabScreen() {
       if (low.includes("cricket") || low.includes("sport")) return 20;
       return 50;
     };
-    return groups
+    const counts = new Map<string, number>();
+    for (const c of visibleChannels) counts.set(c.group, (counts.get(c.group) ?? 0) + 1);
+    const derived = [...counts.entries()].map(([name, count]) => ({ name, count }));
+    return derived
       .filter((g) => !hiddenGrpSet.has(g.name.toLowerCase()))
       .sort((a, b) => {
         const ap = pinnedIptvGroups.includes(a.name) ? -100 : langPriority(a.name);
         const bp = pinnedIptvGroups.includes(b.name) ? -100 : langPriority(b.name);
         return ap - bp;
       });
-  }, [groups, iptvHiddenGroups, pinnedIptvGroups, preferredLanguages]);
+  }, [visibleChannels, iptvHiddenGroups, pinnedIptvGroups, preferredLanguages]);
 
   const filteredChannels = useMemo(() => {
     const q = iptvQuery.trim();
@@ -717,16 +722,10 @@ export default function BhavinWatchTabScreen() {
             q,
           ),
         )
-        .slice(0, 220);
     }
     let list = visibleChannels;
     if (selectedGroup === "FAVORITES") {
-      list = visibleChannels.filter(
-        (c) =>
-          iptvFavoriteIds.includes(c.id) ||
-          (iptvFavoriteIds.length === 0 &&
-            /sony|set\.hd|colors|star plus|zee/i.test(`${c.tvgId} ${c.name}`)),
-      );
+      list = visibleChannels.filter((c) => iptvFavoriteIds.includes(c.id));
     } else if (selectedGroup.startsWith("FOLDER:")) {
       const folderName = selectedGroup.slice("FOLDER:".length);
       const ids = iptvFavoriteFolders[folderName] ?? [];
@@ -739,7 +738,7 @@ export default function BhavinWatchTabScreen() {
     } else if (selectedGroup !== "ALL") {
       list = visibleChannels.filter((c) => c.group === selectedGroup);
     }
-    return list.slice(0, 220);
+    return list;
   }, [
     visibleChannels,
     selectedGroup,
@@ -1489,11 +1488,11 @@ export default function BhavinWatchTabScreen() {
             <Tv size={21} color="#10b981" />
             <View>
               <Text style={{ color: "#fff", fontSize: 19, fontWeight: "800" }}>
-                Nuvio + TiviMate
+                Live TV & Cinema
               </Text>
               <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                {visibleChannels.length} Live Channels · 9× Studio Multi · Cable
-                EPG · 4K Cinema
+                {visibleChannels.length} channels · Favourites · Recent · EPG ·
+                Multiview · DVR · Cinema
               </Text>
             </View>
           </View>
@@ -1802,7 +1801,7 @@ export default function BhavinWatchTabScreen() {
               style={{
                 marginHorizontal: 16,
                 marginBottom: 8,
-                height: 176,
+                height: isTabletLayout ? 340 : 176,
                 borderRadius: 14,
                 overflow: "hidden",
                 backgroundColor: "#000",
@@ -1817,7 +1816,7 @@ export default function BhavinWatchTabScreen() {
                   previewChannel.streams[0]?.url
                 }
                 isLive
-                aspectMode="stretch"
+                aspectMode="fit"
                 pinchZoomEnabled={false}
                 cutoutFullscreen={false}
                 onPlayerEvent={(ev) => {
@@ -1902,6 +1901,15 @@ export default function BhavinWatchTabScreen() {
           )}
 
           <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#121722", borderRadius: 14, padding: 11, borderWidth: 1, borderColor: "#232b3d" }}>
+              <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: "#12352c", alignItems: "center", justifyContent: "center" }}><Tv size={19} color="#10b981" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: "#fff", fontWeight: "900", fontSize: 13 }}>Bhavin profile</Text>
+                <Text numberOfLines={1} style={{ color: "#9ca3af", fontSize: 11 }}>{visibleChannels.length} channels · {iptvFavoriteIds.length} favourites · {iptvRecentIds.length} recent{iptvCustomM3uUrl ? " · Custom M3U" : ""}{xtreamHost ? " · Xtream" : ""}</Text>
+              </View>
+              <Pressable onPress={() => setSelectedGroup("FAVORITES")} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#1b2130" }}><Text style={{ color: "#f59e0b", fontWeight: "900", fontSize: 11 }}>★ Favourites</Text></Pressable>
+              <Pressable onPress={() => setSelectedGroup("RECENT")} style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#1b2130" }}><Text style={{ color: "#6ee7b7", fontWeight: "900", fontSize: 11 }}>Recent</Text></Pressable>
+            </View>
             <View
               style={{
                 flexDirection: "row",
@@ -2083,23 +2091,37 @@ export default function BhavinWatchTabScreen() {
             </ScrollView>
           </View>
 
-          <ScrollView
+          <FlatList
             style={{ flex: 1 }}
+            data={iptvLoading && channels.length === 0 ? [] : filteredChannels}
+            keyExtractor={(ch) => ch.id}
+            initialNumToRender={18}
+            maxToRenderPerBatch={18}
+            windowSize={9}
+            removeClippedSubviews
             contentContainerStyle={{
               paddingHorizontal: 16,
               paddingBottom: bottomPad,
               gap: 9,
+              width: "100%",
+              maxWidth: isTabletLayout ? 1180 : undefined,
+              alignSelf: "center",
             }}
-          >
-            {iptvLoading && channels.length === 0 ? (
-              <View style={{ paddingVertical: 40, alignItems: "center" }}>
-                <ActivityIndicator size="large" color="#10b981" />
-                <Text style={{ color: "#9ca3af", marginTop: 10, fontSize: 13 }}>
-                  Loading Live Channels + EPG + 2,289 Auto-Backups...
-                </Text>
-              </View>
-            ) : (
-              filteredChannels.map((ch) => {
+            ListEmptyComponent={
+              iptvLoading && channels.length === 0 ? (
+                <View style={{ paddingVertical: 40, alignItems: "center" }}>
+                  <ActivityIndicator size="large" color="#10b981" />
+                  <Text style={{ color: "#9ca3af", marginTop: 10, fontSize: 13 }}>Loading channels and EPG…</Text>
+                </View>
+              ) : (
+                <View style={{ paddingVertical: 40, alignItems: "center", gap: 6 }}>
+                  <Tv size={28} color="#374151" />
+                  <Text style={{ color: "#e5e7eb", fontWeight: "800" }}>No channels here yet</Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 12 }}>Try All Channels, another category, or refresh.</Text>
+                </View>
+              )
+            }
+            renderItem={({ item: ch, index }) => {
                 const isFav = iptvFavoriteIds.includes(ch.id);
                 const isPreviewing = previewChannel?.id === ch.id;
                 return (
@@ -2121,6 +2143,7 @@ export default function BhavinWatchTabScreen() {
                       gap: 11,
                     }}
                   >
+                    <Text style={{ width: 30, textAlign: "center", color: "#6b7280", fontWeight: "900", fontSize: 12 }}>{index + 1}</Text>
                     {ch.logo ? (
                       <Image
                         source={{ uri: ch.logo }}
@@ -2313,9 +2336,8 @@ export default function BhavinWatchTabScreen() {
                     </View>
                   </Pressable>
                 );
-              })
-            )}
-          </ScrollView>
+              }}
+          />
         </View>
       )}
 
