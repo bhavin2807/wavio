@@ -3,6 +3,7 @@ package expo.modules.bhavinplayer
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -17,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -62,7 +64,10 @@ object BhavinTvRemoteHelper {
   fun isTelevision(ctx: Context): Boolean {
     return try {
       val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-      ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+      if (ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+      val pm = ctx.packageManager
+      pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     } catch (_: Throwable) {
       false
     }
@@ -135,10 +140,20 @@ object BhavinTvRemoteHelper {
       code == KeyEvent.KEYCODE_GUIDE
 
     if (!isDpad && !isMediaOrChannel) {
-      if (code == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN && cursorMode) {
-        cursorMode = false
-        updateOverlay(activity)
-        return true
+      if (code == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN) {
+        if (cursorMode) {
+          cursorMode = false
+          updateOverlay(activity)
+          return true
+        }
+        if (tvActive) {
+          // Restore emerald focus ring after Modal / Screen transition completes on BACK
+          mainHandler.postDelayed({
+            hookTopDialogWindowIfNeeded(activity)
+            ensureInitialFocus(activity)
+            updateOverlay(activity)
+          }, 300L)
+        }
       }
       return false
     }
@@ -205,10 +220,23 @@ object BhavinTvRemoteHelper {
       return true
     }
 
-    // 4. If a TextInput currently has keyboard focus and user presses ENTER, let keyboard submit
+    // 4. Smart EditText keyboard handling: prevent TV D-Pad trapping inside search boxes!
     val currentAndroidFocus = activity.currentFocus
-    if (currentAndroidFocus is EditText && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-      return false
+    if (currentAndroidFocus is EditText) {
+      if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+        return false
+      }
+      if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+        // Escape text field vertically to reach search results or tabs above/below
+        try {
+          val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+          imm?.hideSoftInputFromWindow(currentAndroidFocus.windowToken, 0)
+        } catch (_: Throwable) {}
+        currentAndroidFocus.clearFocus()
+        focusedRef = WeakReference(currentAndroidFocus)
+        moveFocus(activity, if (code == KeyEvent.KEYCODE_DPAD_DOWN) View.FOCUS_DOWN else View.FOCUS_UP)
+        return true
+      }
     }
 
     // 5. Standard Spatial D-Pad Focus Navigation!
@@ -292,11 +320,48 @@ object BhavinTvRemoteHelper {
     }
   }
 
+  private fun isScrollOrRootContainer(v: View): Boolean {
+    if (v is ScrollView || v is HorizontalScrollView) return true
+    val name = v.javaClass.name
+    return name.contains("ScrollView") ||
+      name.contains("RecyclerView") ||
+      name.contains("ViewPager") ||
+      name.contains("ReactRootView") ||
+      name.contains("ReactSurfaceView") ||
+      name.contains("ScreenContainer") ||
+      name.contains("DecorView") ||
+      name.contains("FrameLayout") && v.javaClass.name == "android.widget.FrameLayout"
+  }
+
+  private fun isFabricAccessibleClickable(v: View): Boolean {
+    if (v.isClickable || v.hasOnClickListeners()) return true
+    if (v.isFocusable && !isScrollOrRootContainer(v)) return true
+    if (!v.contentDescription.isNullOrBlank() && !isScrollOrRootContainer(v)) return true
+    val del = v.accessibilityDelegate
+    if (del != null && !isScrollOrRootContainer(v)) {
+      try {
+        val info = AccessibilityNodeInfo.obtain()
+        try {
+          del.onInitializeAccessibilityNodeInfo(v, info)
+          val cls = info.className?.toString() ?: ""
+          if (info.isClickable || info.isCheckable || cls.contains("Button") || cls.contains("Tab") || cls.contains("Switch")) {
+            return true
+          }
+        } finally {
+          @Suppress("DEPRECATION")
+          info.recycle()
+        }
+      } catch (_: Throwable) {
+      }
+    }
+    return false
+  }
+
   private fun collectInteractiveViews(root: ViewGroup): List<View> {
-    val result = ArrayList<View>(64)
+    val raw = ArrayList<View>(64)
     val rootW = root.width.coerceAtLeast(1)
     val rootH = root.height.coerceAtLeast(1)
-    val maxArea = rootW.toLong() * rootH.toLong() * 58L / 100L
+    val maxArea = rootW.toLong() * rootH.toLong() * 52L / 100L
     val rootLoc = IntArray(2)
     root.getLocationOnScreen(rootLoc)
 
@@ -304,7 +369,7 @@ object BhavinTvRemoteHelper {
       if (v is TvFocusOverlayView || v.visibility != View.VISIBLE || v.alpha < 0.05f) return
       val w = v.width
       val h = v.height
-      if (w <= 8 || h <= 8) {
+      if (w <= 12 || h <= 12) {
         if (v is ViewGroup) {
           for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
@@ -312,15 +377,15 @@ object BhavinTvRemoteHelper {
       }
       val area = w.toLong() * h.toLong()
       val isInteractive = (v is EditText) ||
-        (v.isEnabled && (v.isClickable || v.hasOnClickListeners()) && area < maxArea)
+        (v.isEnabled && area < maxArea && isFabricAccessibleClickable(v))
 
       if (isInteractive) {
         val loc = IntArray(2)
         v.getLocationOnScreen(loc)
         val cx = loc[0] - rootLoc[0] + w / 2
         val cy = loc[1] - rootLoc[1] + h / 2
-        if (cx in -20..(rootW + 20) && cy in -20..(rootH + 20)) {
-          result.add(v)
+        if (cx in 0..rootW && cy in 0..rootH) {
+          raw.add(v)
         }
       }
       if (v is ViewGroup) {
@@ -331,6 +396,26 @@ object BhavinTvRemoteHelper {
     }
 
     walk(root)
+
+    // Deduplicate overlapping nested wrappers (e.g., Pressable + inner Text/Icon at the same center)
+    val result = ArrayList<View>(raw.size)
+    for (cand in raw) {
+      val cLoc = IntArray(2)
+      cand.getLocationOnScreen(cLoc)
+      val cCx = cLoc[0] + cand.width / 2
+      val cCy = cLoc[1] + cand.height / 2
+      val duplicateIdx = result.indexOfFirst { existing ->
+        val eLoc = IntArray(2)
+        existing.getLocationOnScreen(eLoc)
+        val eCx = eLoc[0] + existing.width / 2
+        val eCy = eLoc[1] + existing.height / 2
+        abs(cCx - eCx) <= 14 && abs(cCy - eCy) <= 14 &&
+          abs(cand.width - existing.width) <= 32 && abs(cand.height - existing.height) <= 32
+      }
+      if (duplicateIdx < 0) {
+        result.add(cand)
+      }
+    }
     return result
   }
 

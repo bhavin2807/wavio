@@ -1018,7 +1018,7 @@ class BhavinNativeMediaPlayerView(
 
   private val tvKeyListener = object : BhavinTvRemoteHelper.PlayerKeyListener {
     override fun onTvKey(action: String): Boolean {
-      if (liteMode || ultraLite) return false
+      if (isLiteMode || isUltraLiteMode) return false
       post {
         onPlayerEvent(
           mapOf(
@@ -1035,7 +1035,7 @@ class BhavinNativeMediaPlayerView(
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (!liteMode && !ultraLite) {
+    if (!isLiteMode && !isUltraLiteMode) {
       BhavinTvRemoteHelper.activePlayerListener = tvKeyListener
     }
     if (aspectMode != "fit") {
