@@ -33,7 +33,11 @@ import { entryName } from "@/services/offline/downloadDestination";
 import { probeWritableTree } from "@/services/writableTree";
 import { useAppBase } from "@/stores/app";
 
-// Daily automatic backups (issue #262) into a folder the user picked.
+// Daily automatic backups (issue #262). Destination follows the main-cloud
+// provider (stores/app.ts): TeleDrive by default — uploaded to
+// ma.bhavin.lat, no folder needed — or a folder the user picked when they
+// explicitly chose "device-folder" (or Google Drive, which has no API
+// client here and so can only be a picked folder / manual share).
 //
 // The OS schedules the run (modules/auto-backup: WorkManager on Android), not
 // a JS timer, so it fires with the app closed. Persisted state only changes
@@ -152,13 +156,44 @@ export function runAutoBackup({ force = false } = {}): Promise<boolean> {
 }
 
 async function performRun(): Promise<boolean> {
-  const folderUri = useAppBase.getState().autoBackupFolderUri;
-  if (!folderUri) return false;
+  const state = useAppBase.getState();
+  const folderUri = state.autoBackupFolderUri;
+  const toTeleDrive = state.cloudStorageProvider === "teledrive";
+  if (!toTeleDrive && !folderUri) return false;
   const attemptAt = Date.now();
   // Lands any throttled write now, so it counts as part of this backup rather
   // than as a change made during it.
   flushPendingScopedWrites();
   const generationAtStart = generation;
+  if (toTeleDrive) {
+    try {
+      // Lazy: keeps the TeleDrive/axios chain out of scheduler boot (and out
+      // of folder-only installs). A failure is reported, never rerouted to
+      // Google Drive or a folder, and nothing is pruned/deleted server-side
+      // — retention is the server's call.
+      const { uploadBackupToTeleDrive } = await import("@/services/teleDrive");
+      await uploadBackupToTeleDrive();
+      if (generation === generationAtStart) {
+        pending = false;
+        setAutoBackupPending(false);
+      }
+      writeStatus({
+        lastSuccessAt: attemptAt,
+        lastAttemptAt: attemptAt,
+        lastError: null,
+      });
+      return true;
+    } catch (error) {
+      reportError(error, { area: "storage", endpoint: "autoBackup.teledrive" });
+      writeStatus({
+        ...readStatus(),
+        lastAttemptAt: attemptAt,
+        lastError: "failed",
+      });
+      return false;
+    }
+  }
+  if (!folderUri) return false;
   const fileName = `${FILE_PREFIX}${timestampSlug()}.json`;
   const staged = new File(Paths.cache, fileName);
   const folder = new Directory(folderUri);
@@ -298,10 +333,16 @@ type AutoBackupSettings = {
   autoBackupEnabled: boolean;
   autoBackupMinuteOfDay: number;
   autoBackupFolderUri: string | null;
+  cloudStorageProvider?: string;
 };
 
+// TeleDrive needs no folder grant; every other provider needs the picked
+// folder. (An absent provider is pre-v5 state, where the folder was the
+// only destination.)
 const isActive = (settings: AutoBackupSettings) =>
-  settings.autoBackupEnabled && settings.autoBackupFolderUri !== null;
+  settings.autoBackupEnabled &&
+  (settings.cloudStorageProvider === "teledrive" ||
+    settings.autoBackupFolderUri !== null);
 
 function applySettings(
   next: AutoBackupSettings,
@@ -317,11 +358,13 @@ function applySettings(
     pending = isAutoBackupPending();
     setPersistedWriteObserver(onPersistedWrite);
   }
-  // A newly enabled schedule or a different folder has nothing in it yet.
+  // A newly enabled schedule, a different folder, or a different provider
+  // has nothing in it yet.
   if (
     previous &&
     (!isActive(previous) ||
-      previous.autoBackupFolderUri !== next.autoBackupFolderUri)
+      previous.autoBackupFolderUri !== next.autoBackupFolderUri ||
+      previous.cloudStorageProvider !== next.cloudStorageProvider)
   ) {
     markPending();
   }
@@ -340,7 +383,8 @@ export function startAutoBackupScheduler(): void {
     if (
       state.autoBackupEnabled !== previous.autoBackupEnabled ||
       state.autoBackupMinuteOfDay !== previous.autoBackupMinuteOfDay ||
-      state.autoBackupFolderUri !== previous.autoBackupFolderUri
+      state.autoBackupFolderUri !== previous.autoBackupFolderUri ||
+      state.cloudStorageProvider !== previous.cloudStorageProvider
     ) {
       applySettings(state, previous);
     }

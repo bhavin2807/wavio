@@ -80,6 +80,8 @@ export default function AutoBackupSettings() {
   // Plain selector form; see useDownloadLocation for why not `useApp.use.*`.
   const enabled = useApp((s) => s.autoBackupEnabled);
   const folderUri = useApp((s) => s.autoBackupFolderUri);
+  const provider = useApp((s) => s.cloudStorageProvider);
+  const toTeleDrive = provider === "teledrive";
   const minuteOfDay = useApp((s) => s.autoBackupMinuteOfDay);
   const keepCount = useApp((s) => s.autoBackupKeepCount);
   const status = useAutoBackupStatus();
@@ -107,7 +109,8 @@ export default function AutoBackupSettings() {
   };
 
   const handleToggle = async (value: boolean) => {
-    if (value && !folderUri && !(await chooseFolder())) return;
+    // TeleDrive (Main) needs no folder grant; other providers do.
+    if (value && !toTeleDrive && !folderUri && !(await chooseFolder())) return;
     useAppBase.getState().setAutoBackupEnabled(value);
   };
 
@@ -145,7 +148,11 @@ export default function AutoBackupSettings() {
       />
       <SettingsToggleRow
         label={t("app.settings.backupSettings.autoBackupLabel")}
-        description={t("app.settings.backupSettings.autoBackupDescription")}
+        description={t(
+          toTeleDrive
+            ? "app.settings.backupSettings.autoBackupTeleDriveDescription"
+            : "app.settings.backupSettings.autoBackupDescription",
+        )}
         value={enabled}
         onToggle={handleToggle}
       >
@@ -168,32 +175,34 @@ export default function AutoBackupSettings() {
       )}
       {enabled && (
         <>
-          <VStack>
-            <SettingsSelectRow
-              label={t("app.settings.backupSettings.autoBackupFolderLabel")}
-              description={t(
-                "app.settings.backupSettings.autoBackupFolderDescription",
+          {!toTeleDrive && (
+            <VStack>
+              <SettingsSelectRow
+                label={t("app.settings.backupSettings.autoBackupFolderLabel")}
+                description={t(
+                  "app.settings.backupSettings.autoBackupFolderDescription",
+                )}
+                badgeText={
+                  folderUri
+                    ? folderLabel(folderUri)
+                    : t("app.settings.backupSettings.autoBackupFolderPick")
+                }
+                onPress={() => {
+                  void chooseFolder();
+                }}
+              />
+              {folderError && (
+                <Text className="text-orange-400 text-sm pb-4">
+                  {t(FOLDER_ERROR_KEYS[folderError])}
+                </Text>
               )}
-              badgeText={
-                folderUri
-                  ? folderLabel(folderUri)
-                  : t("app.settings.backupSettings.autoBackupFolderPick")
-              }
-              onPress={() => {
-                void chooseFolder();
-              }}
-            />
-            {folderError && (
-              <Text className="text-orange-400 text-sm pb-4">
-                {t(FOLDER_ERROR_KEYS[folderError])}
-              </Text>
-            )}
-            {!folderError && !folderWritable && (
-              <Text className="text-orange-400 text-sm pb-4">
-                {t("app.settings.backupSettings.autoBackupFolderUnavailable")}
-              </Text>
-            )}
-          </VStack>
+              {!folderError && !folderWritable && (
+                <Text className="text-orange-400 text-sm pb-4">
+                  {t("app.settings.backupSettings.autoBackupFolderUnavailable")}
+                </Text>
+              )}
+            </VStack>
+          )}
           <HStack className="items-center gap-x-4 py-4 justify-between">
             <VStack className="gap-y-2 w-1/2">
               <Heading className="text-white font-normal" size="md">
@@ -225,21 +234,23 @@ export default function AutoBackupSettings() {
               </DateTimePickerTrigger>
             </DateTimePicker>
           </HStack>
-          <SettingsStepperRow
-            label={t("app.settings.backupSettings.autoBackupKeepLabel")}
-            description={t(
-              "app.settings.backupSettings.autoBackupKeepDescription",
-            )}
-            valueText={String(keepCount)}
-            onDecrement={() =>
-              useAppBase.getState().setAutoBackupKeepCount(keepCount - 1)
-            }
-            onIncrement={() =>
-              useAppBase.getState().setAutoBackupKeepCount(keepCount + 1)
-            }
-            decrementDisabled={keepCount <= AUTO_BACKUP_KEEP_MIN}
-            incrementDisabled={keepCount >= AUTO_BACKUP_KEEP_MAX}
-          />
+          {!toTeleDrive && (
+            <SettingsStepperRow
+              label={t("app.settings.backupSettings.autoBackupKeepLabel")}
+              description={t(
+                "app.settings.backupSettings.autoBackupKeepDescription",
+              )}
+              valueText={String(keepCount)}
+              onDecrement={() =>
+                useAppBase.getState().setAutoBackupKeepCount(keepCount - 1)
+              }
+              onIncrement={() =>
+                useAppBase.getState().setAutoBackupKeepCount(keepCount + 1)
+              }
+              decrementDisabled={keepCount <= AUTO_BACKUP_KEEP_MIN}
+              incrementDisabled={keepCount >= AUTO_BACKUP_KEEP_MAX}
+            />
+          )}
           <SettingsActionRow
             label={t("app.settings.backupSettings.autoBackupNowLabel")}
             description={t(
@@ -247,7 +258,7 @@ export default function AutoBackupSettings() {
             )}
             actionLabel={t("app.settings.backupSettings.autoBackupNowAction")}
             onPress={handleBackUpNow}
-            disabled={backingUp || !folderUri}
+            disabled={backingUp || (!toTeleDrive && !folderUri)}
           />
           <Text className="text-primary-100 text-sm pb-4">
             {t("app.settings.backupSettings.autoBackupPrivacyNotice")}

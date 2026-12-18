@@ -8,6 +8,11 @@ import {
 } from "@/config/homeShortcuts";
 import i18n, { applyZodLocale, type TSupportedLanguages } from "@/config/i18n";
 import { zustandStorage } from "@/config/storage";
+import {
+  type CloudStorageProvider,
+  DEFAULT_CLOUD_STORAGE_PROVIDER,
+  resolveCloudStorageProvider,
+} from "@/services/cloudStorage";
 import { type AlbumSortType, DEFAULT_ALBUM_SORT } from "@/utils/albumSort";
 import { type ArtistSortType, DEFAULT_ARTIST_SORT } from "@/utils/artistSort";
 import createSelectors from "@/utils/createSelectors";
@@ -335,6 +340,16 @@ interface AppStore {
   // each run. Clamped to AUTO_BACKUP_KEEP_MIN..MAX.
   autoBackupKeepCount: number;
   setAutoBackupKeepCount: (keepCount: number) => void;
+  // Main cloud for backup/restore, DVR archives, cloud downloads and sync.
+  // TeleDrive (ma.bhavin.lat) is the default; Google Drive is an optional
+  // secondary (share-sheet export / document-picker restore — there is no
+  // Drive API client) and "device-folder" is a picked SAF folder.
+  // cloudStorageProviderChosen distinguishes "the user picked this" from
+  // "this is just the default", so a future default change never overrides
+  // an explicit choice. See resolveCloudStorageProvider for the v5 migration.
+  cloudStorageProvider: CloudStorageProvider;
+  cloudStorageProviderChosen: boolean;
+  setCloudStorageProvider: (provider: CloudStorageProvider) => void;
   // Only scan a network file share's library over Wi-Fi. A first scan reads the
   // tag region of every file on the share, which on a large library is a lot of
   // metered data — and unlike playback it isn't something the user asked for at
@@ -697,6 +712,14 @@ export const useAppBase = create<AppStore>()(
           ),
         });
       },
+      cloudStorageProvider: DEFAULT_CLOUD_STORAGE_PROVIDER,
+      cloudStorageProviderChosen: false,
+      setCloudStorageProvider: (provider: CloudStorageProvider) => {
+        set({
+          cloudStorageProvider: provider,
+          cloudStorageProviderChosen: true,
+        });
+      },
       scanOnWifiOnly: true,
       setScanOnWifiOnly: (enabled: boolean) => {
         set({ scanOnWifiOnly: enabled });
@@ -850,7 +873,7 @@ export const useAppBase = create<AppStore>()(
     }),
     {
       name: "app",
-      version: 4,
+      version: 5,
       storage: createJSONStorage(() => zustandStorage),
       // v0 persisted libraryFilter as a single string (or null); it is now a
       // multi-select array. Wrap an existing selection into a one-element array.
@@ -886,6 +909,16 @@ export const useAppBase = create<AppStore>()(
         // now its own setting, so hiding them keeps the language.
         if (version < 4) {
           state.lyricsShowTranslation = state.lyricsTranslationLang != null;
+        }
+        // v5: TeleDrive becomes the main cloud. No earlier version had a
+        // provider setting (and the folder pickers refuse Google Drive SAF
+        // trees), so nobody has an explicit Drive choice to preserve here —
+        // resolveCloudStorageProvider still honours one if a restored blob
+        // carries it, and keeps an existing picked-folder destination.
+        if (version < 5) {
+          const resolved = resolveCloudStorageProvider(state);
+          state.cloudStorageProvider = resolved.provider;
+          state.cloudStorageProviderChosen = resolved.chosen;
         }
         return state as AppStore;
       },

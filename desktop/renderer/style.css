@@ -459,3 +459,10 @@ html, body {
 .tonight-actions .btn { padding:4px 9px; font-size:11px; }
 #vid-health { max-width:340px; overflow:hidden; text-overflow:ellipsis; }
 @media (max-width:1100px){ #vid-health{display:none;} }
+
+/* Cloud storage: TeleDrive (Main) first, Google Drive (Secondary) second */
+.cloud-provider-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
+.cloud-provider-card.main { border-color:var(--accent); }
+.cloud-provider-card.active { box-shadow:0 0 0 1px var(--accent) inset; }
+.cloud-purpose { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; font-weight:700; font-size:13px; }
+.cloud-purpose-select { width:min(320px,55%); }

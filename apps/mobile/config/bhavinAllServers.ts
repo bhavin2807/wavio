@@ -343,8 +343,9 @@ export const BHAVIN_ALL_SERVICES: BhavinServiceEntry[] = [
   },
   {
     id: "teledrive",
-    name: "TeleDrive",
-    subtitle: "Unlimited Telegram Cloud Drive",
+    name: "TeleDrive (Main)",
+    subtitle:
+      "Main cloud · DVR, backup & downloads · Unlimited Telegram storage",
     url: "https://teledrive.bhavin.lat",
     vps: "vps1",
     category: "cloud",

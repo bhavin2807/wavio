@@ -77,6 +77,148 @@ const $ = (id) => document.getElementById(id);
 function savePrefs() {
   localStorage.setItem("bhavin_prefs", JSON.stringify(state.prefs));
 }
+
+// ---- Cloud storage: TeleDrive is MAIN/default, Google Drive secondary ----
+// Desktop previously had NO provider choice, NO backup/restore and NO Google
+// Drive code at all: DVR was already server-side TeleDrive (/bhavin/dvr/* on
+// ma.bhavin.lat) and prefs lived only in localStorage (+ Nuvio settings blob).
+// Google Drive is now ~15 GB limited, so every new/default flow points at
+// TeleDrive. Drive stays available as an explicit secondary choice and old
+// Drive-exported backup files still restore via "Restore from file" below.
+// Nothing here deletes anything from either provider.
+const CLOUD_PROVIDERS = [
+  { id: "teledrive", label: "TeleDrive (Main)", short: "TeleDrive", note: "Main/default cloud on ma.bhavin.lat — DVR, backup/restore and downloads go here unless you explicitly choose otherwise." },
+  { id: "google-drive", label: "Google Drive (Secondary)", short: "Google Drive", note: "Optional secondary only (~15 GB limited). Existing Drive backups still restore from file; desktop has no Drive sign-in, so Drive uploads are save-the-file-manually." },
+];
+const CLOUD_PURPOSE_KEYS = { dvr: "dvrStorageProvider", backup: "backupStorageProvider", download: "downloadStorageProvider" };
+function normalizeCloudProvider(v) {
+  const t = String(v || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (["teledrive", "tele-drive", "telegram"].includes(t)) return "teledrive";
+  if (["google-drive", "gdrive", "drive", "google"].includes(t)) return "google-drive";
+  return "";
+}
+function cloudProviderLabel(id) {
+  return CLOUD_PROVIDERS.find((c) => c.id === normalizeCloudProvider(id))?.label || "TeleDrive (Main)";
+}
+// Migration: default to TeleDrive ONLY if the user never explicitly chose
+// Drive. An explicit flag wins; a legacy stored Drive value (desktop never
+// had a picker, so it could only arrive via a restored/synced explicit
+// choice) is also treated as explicit and preserved, never silently flipped.
+function migrateCloudProviderPrefs() {
+  if (!state.prefs || typeof state.prefs !== "object" || Array.isArray(state.prefs)) state.prefs = {};
+  const legacy = normalizeCloudProvider(
+    state.prefs.cloudProvider || state.prefs.storageProvider || state.prefs.backupProvider ||
+    state.prefs.downloadProvider || state.prefs.dvrProvider || "");
+  if (state.prefs.cloudProviderExplicit === true && legacy) {
+    state.prefs.cloudProvider = legacy;
+  } else if (legacy === "google-drive") {
+    state.prefs.cloudProvider = "google-drive";
+    state.prefs.cloudProviderExplicit = true;
+  } else {
+    state.prefs.cloudProvider = "teledrive";
+    if (state.prefs.cloudProviderExplicit !== true) state.prefs.cloudProviderExplicit = false;
+  }
+  for (const key of Object.values(CLOUD_PURPOSE_KEYS)) {
+    const v = normalizeCloudProvider(state.prefs[key]);
+    if (v) state.prefs[key] = v; else delete state.prefs[key];
+  }
+  savePrefs();
+  return state.prefs.cloudProvider;
+}
+function effectiveCloudProvider(purpose) {
+  const key = CLOUD_PURPOSE_KEYS[purpose];
+  return (key && normalizeCloudProvider(state.prefs?.[key])) ||
+    normalizeCloudProvider(state.prefs?.cloudProvider) || "teledrive";
+}
+function setMainCloudProvider(id) {
+  const provider = normalizeCloudProvider(id) || "teledrive";
+  state.prefs.cloudProvider = provider;
+  state.prefs.cloudProviderExplicit = true;
+  // Per-purpose overrides inherit the new main choice again.
+  for (const key of Object.values(CLOUD_PURPOSE_KEYS)) delete state.prefs[key];
+  savePrefs();
+  return provider;
+}
+function setPurposeCloudProvider(purpose, id) {
+  const key = CLOUD_PURPOSE_KEYS[purpose];
+  if (!key) return effectiveCloudProvider(purpose);
+  state.prefs[key] = normalizeCloudProvider(id) || "teledrive";
+  savePrefs();
+  return state.prefs[key];
+}
+migrateCloudProviderPrefs();
+
+// Backup payload: prefs only, secrets stripped (same rule as mobile backup:
+// never a password/token/API key; auth + Nuvio sessions never leave device,
+// so a Friends restore can never carry Personal credentials).
+function sanitizeForDesktopBackup(value, key = "") {
+  if (/pass(word)?|token|secret|credential|api[-_]?key|auth/i.test(key)) return undefined;
+  if (Array.isArray(value)) return value.map((v) => sanitizeForDesktopBackup(v)).filter((v) => v !== undefined);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      const clean = sanitizeForDesktopBackup(v, k);
+      if (clean !== undefined) out[k] = clean;
+    }
+    return out;
+  }
+  if (typeof value === "string" && /^https?:\/\//i.test(value)) {
+    try { const u = new URL(value); u.username = ""; u.password = ""; u.search = ""; return u.toString(); } catch { return value; }
+  }
+  return value;
+}
+function buildDesktopBackup() {
+  return {
+    format: "bhavin-desktop-backup", version: 1, exportedAt: new Date().toISOString(),
+    edition: state.buildCfg?.edition || "friends",
+    cloudProvider: effectiveCloudProvider("backup"),
+    prefs: sanitizeForDesktopBackup(state.prefs || {}),
+  };
+}
+function downloadTextFile(filename, text, type = "application/json") {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+// Restore merges prefs only: current sign-in/Nuvio session are untouched and
+// nothing is deleted from TeleDrive or Google Drive. Accepts this app's
+// backup shape and a bare prefs object (e.g. an older Drive-exported file).
+function restoreDesktopBackupObject(obj) {
+  const prefs = obj?.format === "bhavin-desktop-backup" ? obj.prefs
+    : (obj?.prefs && typeof obj.prefs === "object" ? obj.prefs
+    : (obj && typeof obj === "object" && !Array.isArray(obj) ? obj : null));
+  if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) {
+    return { ok: false, msg: "That file is not a Bhavin desktop backup (no prefs found). Nothing was changed." };
+  }
+  // A full backup replaces prefs (so a provider absent from the file falls
+  // back to TeleDrive (Main), not a stale local choice); a bare/partial
+  // prefs file merges, preserving a current explicit Drive choice.
+  state.prefs = obj?.format === "bhavin-desktop-backup"
+    ? sanitizeForDesktopBackup(prefs)
+    : { ...state.prefs, ...sanitizeForDesktopBackup(prefs) };
+  migrateCloudProviderPrefs(); // explicit Drive choice in the file is kept; otherwise TeleDrive (Main)
+  savePrefs();
+  return { ok: true, msg: `Restored. Cloud default is now ${cloudProviderLabel(effectiveCloudProvider())}. Sign-in was not changed.` };
+}
+function cloudApiError(r, fallback) {
+  if (r?.status === 401 || r?.status === 403) return "Server rejected sign-in (401/403) — sign out and back in, then retry.";
+  if (r?.status === 404) return "Server endpoint not available yet (404) — see the local-file fallback; nothing was deleted.";
+  return r?.msg || r?.error || fallback;
+}
+function resolveCloudUrl(url) {
+  const clean = String(url || "").trim();
+  if (!clean || /^https?:\/\//i.test(clean)) return clean;
+  const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
+  return clean.startsWith("/") ? `${new URL(base).origin}${clean}` : `${base}/${clean}`;
+}
+function fmtBytes(n) {
+  const b = Number(n || 0);
+  if (!b) return "0 MB";
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
+  return `${(b / 1024 ** 2).toFixed(1)} MB`;
+}
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -259,7 +401,8 @@ function bindVoiceButton(btnEl, inputEl, onResult) {
 
 async function scheduleCloudDvrDesktop(ch, title, startTs, stopTs, series = false) {
   const nowSec = Math.floor(Date.now() / 1000);
-  return bhavinApi("/bhavin/dvr/schedule", {
+  const provider = effectiveCloudProvider("dvr"); // TeleDrive (Main) unless explicitly changed
+  const r = await bhavinApi("/bhavin/dvr/schedule", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -271,8 +414,14 @@ async function scheduleCloudDvrDesktop(ch, title, startTs, stopTs, series = fals
       paddingMin: 3,
       series: Boolean(series),
       streams: ch.streams || [],
+      // Server archives to TeleDrive today; sending the choice explicitly
+      // lets it honour an explicit Drive pick later instead of guessing.
+      storageProvider: provider,
+      cloudProvider: provider,
     }),
   });
+  if (!r || r.ok === false) return { ok: false, msg: cloudApiError(r, "DVR failed — server did not confirm the recording.") };
+  return r;
 }
 
 // ---- WebAudio 10-Band Symfonium DSP Engine + Live Plexamp FFT Visualizer ----
@@ -384,8 +533,22 @@ async function bhavinApi(path, opts = {}) {
   const authQs = !state.auth?.maToken && state.auth?.username
     ? `${sep}u=${encodeURIComponent(state.auth.username)}&p=${encodeURIComponent(state.auth.password || "")}`
     : "";
-  const r = await fetch(`${base}${path}${authQs}`, { ...opts, headers });
-  return r.json();
+  let r;
+  try {
+    const signal = opts.signal || (typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(opts.timeoutMs || 120000) : undefined);
+    r = await fetch(`${base}${path}${authQs}`, { ...opts, headers, ...(signal ? { signal } : {}) });
+  } catch (e) {
+    return { ok: false, status: 0, error: e?.name === "TimeoutError" ? "Server timed out — check connection and retry." : "Could not reach ma.bhavin.lat — check connection and retry." };
+  }
+  const text = await r.text().catch(() => "");
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  if (!r.ok) {
+    return { ...(body && typeof body === "object" ? body : {}), ok: false, status: r.status,
+      error: body?.error || body?.msg || `Server error ${r.status}` };
+  }
+  if (body === null) return { ok: false, status: r.status, error: "Server returned a non-JSON response." };
+  return body;
 }
 function coverUrl(id) {
   if (!id) return "../assets/icon.png";
@@ -496,7 +659,7 @@ async function nuvioSyncNow() {
   const blob = Array.isArray(blobRes) ? blobRes[0]?.settings_json : blobRes?.settings_json;
   if (blob && typeof blob === "object") {
     state.prefs = { ...state.prefs, ...blob };
-    savePrefs();
+    migrateCloudProviderPrefs(); // TeleDrive (Main) unless an explicit Drive choice synced in
   }
   if (Array.isArray(progress)) {
     state.prefs.continueWatching = progress.slice(0, 30);
@@ -512,6 +675,11 @@ async function nuvioSyncNow() {
       iptvHiddenChannelNames: state.prefs.iptvHiddenChannelNames || [],
       multiviewLayout: state.mvLayout,
       dspPresetId: state.dspPreset,
+      cloudProvider: effectiveCloudProvider(),
+      cloudProviderExplicit: state.prefs.cloudProviderExplicit === true,
+      dvrStorageProvider: effectiveCloudProvider("dvr"),
+      backupStorageProvider: effectiveCloudProvider("backup"),
+      downloadStorageProvider: effectiveCloudProvider("download"),
     },
   });
   state.nuvio.profiles = Array.isArray(profiles) ? profiles : [];
@@ -2015,7 +2183,7 @@ async function renderView() {
         e.stopPropagation();
         const ch = nowNext[Number(btn.dataset.tnRec)];
         const r = await recordChannel(ch);
-        msg(r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}"` : "DVR failed");
+        msg(r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}"` : (r?.msg || r?.error || "DVR failed"));
       };
     });
     root.querySelectorAll("[data-tn-remind]").forEach((btn) => {
@@ -2081,7 +2249,7 @@ async function renderView() {
           if (!full) { msg("No channel to record"); return; }
           const start = fixtureStartSec(ev);
           const r = await recordChannel(full, fixtureTitle(ev), start || undefined, start ? start + 3 * 3600 : undefined);
-          msg(r?.ok ? `⏺ Recording "${fixtureTitle(ev)}"` : "DVR failed");
+          msg(r?.ok ? `⏺ Recording "${fixtureTitle(ev)}"` : (r?.msg || r?.error || "DVR failed"));
         };
       });
       box.querySelectorAll("[data-tn-ev-remind]").forEach((btn) => {
@@ -2454,7 +2622,7 @@ async function renderView() {
       $("tv-fav").onclick = () => { toggleChannelFavourite(selected); renderView(); };
       $("tv-rec").onclick = async () => {
         const r = await scheduleCloudDvrDesktop(selected, selected.now?.title || selected.name, selected.now?.start, selected.now?.stop, false);
-        $("tv-dvr-msg").textContent = r?.ok ? "⏺ Recording scheduled" : "DVR failed";
+        $("tv-dvr-msg").textContent = r?.ok ? `⏺ Recording scheduled → ${cloudProviderLabel(effectiveCloudProvider("dvr"))}` : (r?.msg || r?.error || "DVR failed");
       };
       $("tv-multi").onclick = () => {
         const empty = state.mvSlots.findIndex((x) => !x);
@@ -2489,7 +2657,7 @@ async function renderView() {
         e.stopPropagation();
         const ch = list[Number(btn.dataset.tvrec)];
         const r = await scheduleCloudDvrDesktop(ch, ch.now?.title || ch.name, ch.now?.start, ch.now?.stop, false);
-        $("tv-dvr-msg").textContent = r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}"` : "DVR failed";
+        $("tv-dvr-msg").textContent = r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}"` : (r?.msg || r?.error || "DVR failed");
       };
     });
     $("tv-list").querySelectorAll("[data-tvwatch]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); openChannel(list[Number(btn.dataset.tvwatch)]); }; });
@@ -2559,7 +2727,7 @@ async function renderView() {
         const slot = ch?.schedule?.[si];
         if (!ch || !slot) return;
         const r = await scheduleCloudDvrDesktop(ch, slot.title, slot.start, slot.stop, false);
-        $("epg-dvr-msg").textContent = r?.ok ? `⏺ Queued "${slot.title}" to TeleDrive Cloud DVR!` : "DVR error";
+        $("epg-dvr-msg").textContent = r?.ok ? `⏺ Queued "${slot.title}" to ${cloudProviderLabel(effectiveCloudProvider("dvr"))} Cloud DVR!` : (r?.msg || r?.error || "DVR error");
       };
     });
     root.querySelectorAll("[data-epgser]").forEach((btn) => {
@@ -2570,7 +2738,7 @@ async function renderView() {
         const slot = ch?.schedule?.[si];
         if (!ch || !slot) return;
         const r = await scheduleCloudDvrDesktop(ch, slot.title, slot.start, slot.stop, true);
-        $("epg-dvr-msg").textContent = r?.ok ? `🔁 Series Auto-Record → TeleDrive set for "${slot.title}"!` : "DVR error";
+        $("epg-dvr-msg").textContent = r?.ok ? `🔁 Series Auto-Record → ${cloudProviderLabel(effectiveCloudProvider("dvr"))} set for "${slot.title}"!` : (r?.msg || r?.error || "DVR error");
       };
     });
     root.querySelectorAll("[data-epg]").forEach((el) => {
@@ -2583,7 +2751,8 @@ async function renderView() {
 
   else if (state.view === "dvr") {
     root.innerHTML = `<div class="panel-box"><div style="color:#10b981;font-weight:800;">Loading Cloud DVR Library &amp; Series Rules...</div></div>`;
-    const dvr = await bhavinApi("/bhavin/dvr/list").catch(() => ({ recordings: [], seriesRules: [] }));
+    const dvr = await bhavinApi("/bhavin/dvr/list");
+    const dvrError = (!dvr || dvr.ok === false) ? cloudApiError(dvr, "Could not load DVR list.") : "";
     const recs = dvr?.recordings || [];
     const rules = dvr?.seriesRules || [];
     const activeRecs = recs.filter((r) => r.status === "recording" || r.status === "scheduled");
@@ -2592,9 +2761,10 @@ async function renderView() {
       <div class="panel-box" style="border-color:#ef4444;margin-bottom:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
           <div>
-            <div style="color:#f87171;font-size:11px;font-weight:900;">TIVIMATE PREMIUM + TELEDRIVE CLOUD DVR (NEVER USES GOOGLE DRIVE)</div>
+            <div style="color:#f87171;font-size:11px;font-weight:900;">TIVIMATE PREMIUM + TELEDRIVE (MAIN) CLOUD DVR</div>
             <h2 style="margin:4px 0 4px;">Scheduled Recordings, Series Auto-Record &amp; TeleDrive Vault</h2>
-            <div style="font-size:12px;color:#9ca3af;">Click ⏺ Rec or 🔁 Series in Live TV or 24h Cable EPG. Auto-archives permanently to TeleDrive Storage (/Bhavin-DVR)!</div>
+            <div style="font-size:12px;color:#9ca3af;">Click ⏺ Rec or 🔁 Series in Live TV or 24h Cable EPG. DVR default: <b>${esc(cloudProviderLabel(effectiveCloudProvider("dvr")))}</b> — auto-archives to TeleDrive Storage (/Bhavin-DVR). Google Drive is secondary only and is never used unless you explicitly pick it in TeleDrive Cloud (Main). Known DVR usage: ${fmtBytes(recs.reduce((a, r) => a + Number(r.bytes || 0), 0))} (server quota not reported yet).</div>
+            <div id="dvr-msg" style="font-size:12px;color:#f87171;font-weight:700;margin-top:6px;">${esc(dvrError)}</div>
           </div>
           <button id="dvr-refresh" class="btn secondary">🔄 Refresh</button>
         </div>
@@ -2606,8 +2776,8 @@ async function renderView() {
           const live = r.status === "recording";
           return `<div class="channel-row" style="border-color:${live ? "#ef4444" : "#f59e0b"};">
             <div class="info">
-              <div style="font-weight:800;font-size:13px;">${live ? `● RECORDING (${mb} MB)` : `⏰ ${fmtClock(r.start_ts)}–${fmtClock(r.stop_ts)}`} · ${r.title}</div>
-              <div style="font-size:11px;color:#9ca3af;">${r.channel_name}${r.series_rule_id ? " · 🔁 Auto-Series" : ""}</div>
+              <div style="font-weight:800;font-size:13px;">${live ? `● RECORDING (${mb} MB)` : `⏰ ${fmtClock(r.start_ts)}–${fmtClock(r.stop_ts)}`} · ${esc(r.title)}</div>
+              <div style="font-size:11px;color:#9ca3af;">${esc(r.channel_name)}${r.series_rule_id ? " · 🔁 Auto-Series" : ""}</div>
             </div>
             ${live ? `<button class="btn danger" data-dvrstop="${r.id}">⏹ Stop</button>` : `<button class="btn secondary" data-dvrdel="${r.id}">🗑 Cancel</button>`}
           </div>`;
@@ -2618,8 +2788,8 @@ async function renderView() {
         rules.length ? rules.map((ru) => `
           <div class="channel-row" style="border-color:#10b981;">
             <div class="info">
-              <div style="font-weight:800;font-size:13px;">🔁 ${ru.keyword}</div>
-              <div style="font-size:11px;color:#a7f3d0;">${ru.channel_name || "Any matching channel"} · ±${ru.padding_min || 5}m pad</div>
+              <div style="font-weight:800;font-size:13px;">🔁 ${esc(ru.keyword)}</div>
+              <div style="font-size:11px;color:#a7f3d0;">${esc(ru.channel_name || "Any matching channel")} · ±${ru.padding_min || 5}m pad</div>
             </div>
             <button class="btn secondary" data-dvrdel="${ru.id}">🗑 Remove</button>
           </div>`).join("") : `<div style="color:#9ca3af;font-size:12.5px;">No series auto-record rules yet — click 🔁 Series on any upcoming EPG show!</div>`
@@ -2631,11 +2801,11 @@ async function renderView() {
           const ok = r.status === "completed" && r.playUrl;
           return `<div class="channel-row">
             <div class="info">
-              <div style="font-weight:800;font-size:13px;">${r.title} <span class="badge">${mb} MB</span></div>
-              <div style="font-size:11px;color:#9ca3af;">${r.channel_name} · ${r.storage === "teledrive" ? "☁️ Saved on TeleDrive (/Bhavin-DVR)" : r.storage === "uploading_teledrive" ? "⬆ Uploading to TeleDrive..." : ok ? "Ready to Play" : (r.error_msg || "Failed")}</div>
+              <div style="font-weight:800;font-size:13px;">${esc(r.title)} <span class="badge">${mb} MB</span></div>
+              <div style="font-size:11px;color:#9ca3af;">${esc(r.channel_name)} · ${r.storage === "teledrive" ? "☁️ Saved on TeleDrive (Main) (/Bhavin-DVR)" : r.storage === "uploading_teledrive" ? "⬆ Uploading to TeleDrive (Main)..." : r.storage === "google-drive" || r.storage === "drive" ? "Saved on Google Drive (Secondary)" : ok ? "Ready to Play" : esc(r.error_msg || "Failed")}</div>
             </div>
             <div style="display:flex;gap:6px;">
-              ${ok ? `<button class="btn secondary" data-dvrvlc="${i}">↗ VLC</button><button class="btn" data-dvrplay="${i}">▶ Play</button>` : ""}
+              ${ok ? `<button class="btn secondary" data-dvrdownload="${i}" title="Download this recording (source: ${esc(cloudProviderLabel(effectiveCloudProvider("download")))} DVR)">⬇ Download</button><button class="btn secondary" data-dvrvlc="${i}">↗ VLC</button><button class="btn" data-dvrplay="${i}">▶ Play</button>` : ""}
               <button class="btn secondary" data-dvrdel="${r.id}">🗑</button>
             </div>
           </div>`;
@@ -2644,26 +2814,39 @@ async function renderView() {
     $("dvr-refresh").onclick = () => renderView();
     root.querySelectorAll("[data-dvrstop]").forEach((b) => {
       b.onclick = async () => {
-        await bhavinApi("/bhavin/dvr/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.dvrstop }) });
+        const r = await bhavinApi("/bhavin/dvr/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.dataset.dvrstop }) });
+        if (r?.ok === false) { $("dvr-msg").textContent = cloudApiError(r, "Could not stop recording."); return; }
         setTimeout(() => renderView(), 900);
       };
     });
     root.querySelectorAll("[data-dvrdel]").forEach((b) => {
       b.onclick = async () => {
-        await bhavinApi(`/bhavin/dvr/${encodeURIComponent(b.dataset.dvrdel)}`, { method: "DELETE" });
+        if (!window.confirm("Delete this recording/rule from TeleDrive (Main)? This cannot be undone.")) return;
+        const r = await bhavinApi(`/bhavin/dvr/${encodeURIComponent(b.dataset.dvrdel)}`, { method: "DELETE" });
+        if (r?.ok === false) { $("dvr-msg").textContent = cloudApiError(r, "Delete failed — item kept."); return; }
         renderView();
+      };
+    });
+    root.querySelectorAll("[data-dvrdownload]").forEach((b) => {
+      b.onclick = () => {
+        const r = doneRecs[Number(b.dataset.dvrdownload)];
+        if (!r?.playUrl) return;
+        const a = document.createElement("a");
+        a.href = resolveCloudUrl(r.playUrl);
+        a.download = `${String(r.title || "recording").replace(/[^\w\- ]+/g, "").trim() || "recording"}.mp4`;
+        document.body.appendChild(a); a.click(); a.remove();
       };
     });
     root.querySelectorAll("[data-dvrplay]").forEach((b) => {
       b.onclick = () => {
         const r = doneRecs[Number(b.dataset.dvrplay)];
-        if (r?.playUrl) openVideoModal({ title: r.title, subtitle: `Cloud DVR · ${r.channel_name}`, isLive: false, sources: [{ url: r.playUrl, label: "Cloud DVR" }] });
+        if (r?.playUrl) openVideoModal({ title: r.title, subtitle: `TeleDrive (Main) Cloud DVR · ${r.channel_name}`, isLive: false, sources: [{ url: resolveCloudUrl(r.playUrl), label: "TeleDrive (Main) DVR" }] });
       };
     });
     root.querySelectorAll("[data-dvrvlc]").forEach((b) => {
       b.onclick = () => {
         const r = doneRecs[Number(b.dataset.dvrvlc)];
-        if (r?.playUrl) openStreamExternal(r.playUrl, r.title);
+        if (r?.playUrl) openStreamExternal(resolveCloudUrl(r.playUrl), r.title);
       };
     });
   }
@@ -2982,7 +3165,7 @@ async function renderView() {
           if (!full) { msg("No channel to record"); return; }
           const start = fixtureStartSec(ev);
           const r = await recordChannel(full, fixtureTitle(ev), start || undefined, start ? start + 3 * 3600 : undefined);
-          msg(r?.ok ? `⏺ Recording "${fixtureTitle(ev)}"` : "DVR failed");
+          msg(r?.ok ? `⏺ Recording "${fixtureTitle(ev)}"` : (r?.msg || r?.error || "DVR failed"));
         };
       });
       box.querySelectorAll("[data-sp-remind]").forEach((btn) => {
@@ -3236,6 +3419,154 @@ async function renderView() {
         $(`db-${idx}`).textContent = `${v > 0 ? "+" : ""}${v} dB`;
       };
     });
+  }
+
+  else if (state.view === "cloud") {
+    // TeleDrive (Main) first, Google Drive (Secondary) second — always.
+    // Server contract (ma.bhavin.lat, same auth as /bhavin/dvr/*; identical
+    // to mobile services/teleDrive.ts so one server deploy serves both):
+    //   GET    /bhavin/teledrive/quota         -> {ok, usedBytes, totalBytes|null, fileCount}
+    //   GET    /bhavin/teledrive/files?kind=backup -> {ok, files:[{id,name,bytes,createdAt}]}
+    //   POST   /bhavin/teledrive/backup        multipart file + kind=backup -> {ok,id,name,bytes}
+    //   GET    /bhavin/teledrive/backup/latest -> backup JSON itself (404 = none yet)
+    //   DELETE /bhavin/teledrive/files/:id     -> {ok}
+    // Until the server implements these, every action falls back to a local
+    // file (download / restore-from-file) so a backup is never lost and an
+    // existing Google Drive backup file still restores.
+    const main = effectiveCloudProvider();
+    const purposeRow = (purpose, label) => `
+      <div class="cloud-purpose"><span>${label}</span>
+        <select class="field cloud-purpose-select" data-cloud-purpose="${purpose}">
+          ${CLOUD_PROVIDERS.map((c) => `<option value="${c.id}" ${effectiveCloudProvider(purpose) === c.id ? "selected" : ""}>${c.label}</option>`).join("")}
+        </select></div>`;
+    root.innerHTML = `
+      <div class="panel-box">
+        <div style="color:#10b981;font-size:11px;font-weight:800;">CLOUD STORAGE — TELEDRIVE IS MAIN</div>
+        <h2 style="margin:4px 0 6px;">TeleDrive (Main) · Google Drive (Secondary)</h2>
+        <p style="color:#9ca3af;font-size:12.5px;margin:0;">DVR, backup/restore and downloads default to <b>TeleDrive (Main)</b> on ma.bhavin.lat. Google Drive (~15 GB limited) is optional secondary only — pick it explicitly below if you want it; existing Drive backup files still restore, and nothing is deleted from either provider.</p>
+        <div id="cloud-status" style="color:#a7f3d0;font-size:12px;margin-top:8px;">Checking TeleDrive (Main) status…</div>
+      </div>
+      <div class="cloud-provider-grid">
+        ${CLOUD_PROVIDERS.map((c) => `
+          <div class="panel-box cloud-provider-card ${c.id === "teledrive" ? "main" : ""} ${main === c.id ? "active" : ""}">
+            <div style="font-weight:900;font-size:15px;">${c.id === "teledrive" ? "☁️" : "📁"} ${c.label}${main === c.id ? ' <span class="badge">Default</span>' : ""}</div>
+            <p style="color:#9ca3af;font-size:12px;">${c.note}</p>
+            <button class="btn ${main === c.id ? "" : "secondary"}" data-cloud-main="${c.id}" ${main === c.id ? "disabled" : ""}>${main === c.id ? "✓ Main/default" : `Make ${c.short} default`}</button>
+          </div>`).join("")}
+      </div>
+      <div class="panel-box">
+        <h3 class="section-title" style="margin-top:0;">Defaults per job</h3>
+        ${purposeRow("dvr", "⏺ DVR recordings")}
+        ${purposeRow("backup", "💾 Backup / restore")}
+        ${purposeRow("download", "⬇ Downloads")}
+      </div>
+      <div class="panel-box">
+        <h3 class="section-title" style="margin-top:0;">Backup &amp; restore</h3>
+        <p style="color:#9ca3af;font-size:12px;">Backup contains settings/preferences only — never passwords, tokens or sign-in sessions (Personal credentials never travel to a Friends install).</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="cloud-backup-now" class="btn">💾 Back up to ${esc(cloudProviderLabel(effectiveCloudProvider("backup")))}</button>
+          <button id="cloud-backup-file" class="btn secondary">⬇ Download backup file</button>
+          <button id="cloud-restore-file-btn" class="btn secondary">↩ Restore from file (TeleDrive or Google Drive)</button>
+          <input id="cloud-restore-file" type="file" accept="application/json,.json" style="display:none;" />
+          <button id="cloud-list-backups" class="btn secondary">☁️ List TeleDrive (Main) backups</button>
+          <button id="cloud-restore-latest" class="btn secondary">↩ Restore latest TeleDrive (Main) backup</button>
+        </div>
+        <div id="cloud-msg" style="color:#6ee7b7;font-size:12.5px;font-weight:700;margin-top:10px;"></div>
+        <div id="cloud-backup-list" style="margin-top:10px;"></div>
+      </div>`;
+    const cloudMsg = (t, isErr = false) => { const el = $("cloud-msg"); if (el) { el.textContent = t; el.style.color = isErr ? "#f87171" : "#6ee7b7"; } };
+    root.querySelectorAll("[data-cloud-main]").forEach((b) => {
+      b.onclick = () => { setMainCloudProvider(b.dataset.cloudMain); renderView(); };
+    });
+    root.querySelectorAll("[data-cloud-purpose]").forEach((sel) => {
+      sel.onchange = () => { setPurposeCloudProvider(sel.dataset.cloudPurpose, sel.value); renderView(); };
+    });
+    const backupFilename = () => `bhavin-desktop-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    $("cloud-backup-file").onclick = () => {
+      downloadTextFile(backupFilename(), JSON.stringify(buildDesktopBackup(), null, 2));
+      cloudMsg(`Backup file downloaded. Default cloud is ${cloudProviderLabel(effectiveCloudProvider("backup"))}; keep the file there (or in Google Drive (Secondary) if you prefer).`);
+    };
+    $("cloud-backup-now").onclick = async () => {
+      const provider = effectiveCloudProvider("backup");
+      if (!state.auth?.username && !state.auth?.maToken) { cloudMsg("Sign in first, then back up.", true); return; }
+      const backup = buildDesktopBackup();
+      if (provider !== "teledrive") {
+        // Explicit Drive choice: desktop has no Drive sign-in, so hand over
+        // the file for manual upload rather than silently using TeleDrive.
+        downloadTextFile(backupFilename(), JSON.stringify(backup, null, 2));
+        cloudMsg("Google Drive (Secondary) has no desktop sign-in — backup file downloaded for you to upload to Drive manually. Nothing was sent to TeleDrive.", true);
+        return;
+      }
+      cloudMsg("Backing up to TeleDrive (Main)…");
+      const form = new FormData();
+      form.append("kind", "backup");
+      form.append("file", new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }), backupFilename());
+      const r = await bhavinApi("/bhavin/teledrive/backup", { method: "POST", body: form });
+      if (r?.ok && r.id) { cloudMsg(`✓ Backed up to TeleDrive (Main) (${r.name || r.id}).`); return; }
+      // Never lose a backup because the server endpoint is missing/Drive has
+      // no desktop sign-in: save the identical file locally instead.
+      downloadTextFile(backupFilename(), JSON.stringify(backup, null, 2));
+      cloudMsg(`${cloudApiError(r, "TeleDrive backup was not confirmed.")} Saved the same backup as a local file instead. Nothing was deleted or sent to Google Drive.`, true);
+    };
+    $("cloud-restore-file-btn").onclick = () => $("cloud-restore-file").click();
+    $("cloud-restore-file").onchange = async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      try {
+        const obj = JSON.parse(await file.text());
+        if (!window.confirm(`Restore settings from "${file.name}"? Current sign-in stays; nothing is deleted from TeleDrive or Google Drive.`)) return;
+        const r = restoreDesktopBackupObject(obj);
+        cloudMsg(r.msg, !r.ok);
+        if (r.ok) setTimeout(() => renderView(), 600);
+      } catch { cloudMsg("Could not read that file as JSON. Nothing was changed.", true); }
+    };
+    $("cloud-restore-latest").onclick = async () => {
+      if (!window.confirm("Restore the latest TeleDrive (Main) backup? Current sign-in stays; nothing is deleted.")) return;
+      const rr = await bhavinApi("/bhavin/teledrive/backup/latest");
+      const res = (!rr || rr.ok === false)
+        ? { ok: false, msg: rr?.status === 404 ? "No TeleDrive backup found for this account yet — back up first, or restore from file." : cloudApiError(rr, "Restore failed.") }
+        : restoreDesktopBackupObject(rr.backup || rr);
+      cloudMsg(res.msg, !res.ok);
+      if (res.ok) setTimeout(() => renderView(), 600);
+    };
+    $("cloud-list-backups").onclick = async () => {
+      const listEl = $("cloud-backup-list");
+      listEl.innerHTML = `<div style="color:#9ca3af;font-size:12px;">Loading TeleDrive (Main) backups…</div>`;
+      const r = await bhavinApi("/bhavin/teledrive/files?kind=backup");
+      const files = Array.isArray(r?.files) ? r.files : [];
+      if (!r?.ok || !files.length) {
+        listEl.innerHTML = `<div style="color:#fbbf24;font-size:12.5px;">${esc(r?.ok ? "No backups found on TeleDrive (Main) yet." : cloudApiError(r, "Could not list TeleDrive backups."))} Restore from file above still works for TeleDrive and Google Drive backups.</div>`;
+        return;
+      }
+      listEl.innerHTML = files.map((b, i) => `
+        <div class="channel-row" style="margin-bottom:8px;"><div class="info">
+          <div style="font-weight:800;font-size:13px;">${esc(b.name || b.filename || b.id || `Backup ${i + 1}`)}</div>
+          <div style="font-size:11px;color:#9ca3af;">TeleDrive (Main)${b.bytes ? ` · ${fmtBytes(b.bytes)}` : ""}${b.createdAt || b.created_at ? ` · ${esc(String(b.createdAt || b.created_at))}` : ""}</div>
+        </div><button class="btn danger" data-cloud-delete="${esc(b.id || "")}">🗑 Delete</button></div>`).join("");
+      listEl.querySelectorAll("[data-cloud-delete]").forEach((btn) => {
+        btn.onclick = async () => {
+          if (!btn.dataset.cloudDelete || !window.confirm("Delete this backup from TeleDrive (Main)? This cannot be undone.")) return;
+          const rr = await bhavinApi(`/bhavin/teledrive/files/${encodeURIComponent(btn.dataset.cloudDelete)}`, { method: "DELETE" });
+          if (rr?.ok === false) { cloudMsg(cloudApiError(rr, "Delete was not confirmed — file may still be there."), true); return; }
+          cloudMsg("Backup deleted from TeleDrive (Main).");
+          $("cloud-list-backups").click();
+        };
+      });
+    };
+    // Status/quota: server-reported if available, else known DVR usage.
+    (async () => {
+      const [status, dvr] = await Promise.all([
+        bhavinApi("/bhavin/teledrive/quota"),
+        bhavinApi("/bhavin/dvr/list"),
+      ]);
+      if (state.view !== "cloud" || !$("cloud-status")) return;
+      const dvrBytes = (dvr?.recordings || []).reduce((a, r) => a + Number(r.bytes || 0), 0);
+      const used = status?.usedBytes ?? status?.used_bytes ?? status?.usageBytes;
+      const quota = status?.totalBytes ?? status?.total_bytes ?? status?.quotaBytes;
+      $("cloud-status").textContent = status?.ok
+        ? `TeleDrive (Main): ${used != null ? `${fmtBytes(used)} used` : "connected"}${quota ? ` of ${fmtBytes(quota)}` : " · quota not reported by server"} · DVR recordings ${fmtBytes(dvrBytes)}`
+        : `TeleDrive (Main) is the default. Server quota/status not reported yet (${cloudApiError(status, "no status endpoint")}) · Known DVR usage ${fmtBytes(dvrBytes)}. Google Drive (Secondary) quota is not checked from desktop.`;
+    })();
   }
 
   else if (state.view === "sync") {

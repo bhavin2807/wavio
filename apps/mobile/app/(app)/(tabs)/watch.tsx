@@ -81,8 +81,8 @@ import {
   type BhavinEpgProgramme,
   type BhavinIptvChannel,
   type BhavinIptvGroup,
-  deleteBhavinDvr,
-  fetchBhavinDvrList,
+  deleteBhavinDvrDetailed,
+  fetchBhavinDvrListDetailed,
   fetchCinemaHome,
   fetchCinemaMeta,
   fetchCinemaPerson,
@@ -97,7 +97,7 @@ import {
   parseCustomIptvM3u,
   scheduleBhavinDvr,
   searchCinema,
-  stopBhavinDvr,
+  stopBhavinDvrDetailed,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
@@ -402,16 +402,21 @@ export default function BhavinWatchTabScreen() {
     setDvrLoading(true);
     try {
       const [cloud, local] = await Promise.all([
-        fetchBhavinDvrList(),
+        fetchBhavinDvrListDetailed(),
         Promise.resolve(listBhavinPvrRecordings()),
       ]);
-      setServerRecordings(cloud.recordings);
-      setSeriesRules(cloud.seriesRules);
+      if (cloud.ok) {
+        setServerRecordings(cloud.recordings);
+        setSeriesRules(cloud.seriesRules);
+      } else if (cloud.error) {
+        // Keep the previous list: an error is not "no recordings".
+        showDvrToast(cloud.error);
+      }
       setLocalRecordings(local);
     } finally {
       setDvrLoading(false);
     }
-  }, []);
+  }, [showDvrToast]);
 
   useEffect(() => {
     if (mode === "dvr") {
@@ -450,7 +455,9 @@ export default function BhavinWatchTabScreen() {
         );
         void loadDvrLibrary();
       } else {
-        showDvrToast("Could not schedule DVR right now — check connection.");
+        showDvrToast(
+          res.error ?? "Could not schedule DVR right now — check connection.",
+        );
       }
     },
     [showDvrToast, loadDvrLibrary],
@@ -4093,7 +4100,7 @@ export default function BhavinWatchTabScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 14.5, fontWeight: "900" }}
                   >
-                    TeleDrive Cloud DVR + Device PVR
+                    TeleDrive (Main) Cloud DVR + Device PVR
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
                     Auto-Archives to TeleDrive (/Bhavin-DVR) · Never Uses Google
@@ -4211,9 +4218,14 @@ export default function BhavinWatchTabScreen() {
                         {isLiveRec ? (
                           <Pressable
                             onPress={async () => {
-                              await stopBhavinDvr(rec.id);
+                              const stopRes = await stopBhavinDvrDetailed(
+                                rec.id,
+                              );
                               showDvrToast(
-                                `Stopped recording "${rec.title}" — saved to Cloud DVR!`,
+                                stopRes.ok
+                                  ? `Stopped recording "${rec.title}" — saved to TeleDrive Cloud DVR!`
+                                  : (stopRes.error ??
+                                      "Could not stop recording — it may still be recording."),
                               );
                               setTimeout(() => void loadDvrLibrary(), 1200);
                             }}
@@ -4241,7 +4253,15 @@ export default function BhavinWatchTabScreen() {
                         ) : (
                           <Pressable
                             onPress={async () => {
-                              await deleteBhavinDvr(rec.id);
+                              const delRes = await deleteBhavinDvrDetailed(
+                                rec.id,
+                              );
+                              if (!delRes.ok) {
+                                showDvrToast(
+                                  delRes.error ??
+                                    "Could not delete — recording kept.",
+                                );
+                              }
                               void loadDvrLibrary();
                             }}
                             style={{
@@ -4322,7 +4342,12 @@ export default function BhavinWatchTabScreen() {
                   </View>
                   <Pressable
                     onPress={async () => {
-                      await deleteBhavinDvr(rule.id);
+                      const delRes = await deleteBhavinDvrDetailed(rule.id);
+                      if (!delRes.ok) {
+                        showDvrToast(
+                          delRes.error ?? "Could not delete — rule kept.",
+                        );
+                      }
                       void loadDvrLibrary();
                     }}
                     style={{
@@ -4448,7 +4473,15 @@ export default function BhavinWatchTabScreen() {
                         <Pressable
                           onPress={async (e) => {
                             e.stopPropagation();
-                            await deleteBhavinDvr(rec.id);
+                            const delRes = await deleteBhavinDvrDetailed(
+                              rec.id,
+                            );
+                            if (!delRes.ok) {
+                              showDvrToast(
+                                delRes.error ??
+                                  "Could not delete — recording kept on TeleDrive.",
+                              );
+                            }
                             void loadDvrLibrary();
                           }}
                           style={{

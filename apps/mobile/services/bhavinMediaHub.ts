@@ -595,25 +595,98 @@ export async function fetchCinemaSubtitles(
   return rsp.data?.subtitles ?? [];
 }
 
-export async function fetchBhavinDvrList(): Promise<BhavinDvrListResponse> {
-  const headers = await authHeaders();
-  if (!headers) return { recordings: [], seriesRules: [] };
+// Cloud DVR archives to TeleDrive (Main) server-side (/Bhavin-DVR); the
+// client only talks to ma.bhavin.lat with the signed-in user's own session.
+// The *Detailed variants surface *why* a call failed — the plain wrappers
+// keep their old shapes for existing callers, but an empty list / false must
+// never be mistaken for "no recordings" / "deleted" in the UI.
+export interface BhavinDvrDetailedResult {
+  ok: boolean;
+  error?: string;
+}
+
+function describeDvrError(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status;
+    if (status === 401 || status === 403) {
+      return "TeleDrive DVR sign-in expired or not allowed for this account — sign in to ma.bhavin.lat again.";
+    }
+    if (status === 404 || status === 501) {
+      return "TeleDrive DVR isn't available on ma.bhavin.lat yet (server endpoint not deployed).";
+    }
+    if (status === 429)
+      return "TeleDrive DVR is rate-limiting — retry in a moment.";
+    if (status && status >= 500) {
+      return `TeleDrive DVR server error (${status}) — retry in a moment.`;
+    }
+    if (!status) {
+      return "Couldn't reach TeleDrive DVR on ma.bhavin.lat — check your connection and retry.";
+    }
+    return `TeleDrive DVR request failed (${status}).`;
+  }
+  return "TeleDrive DVR request failed — retry in a moment.";
+}
+
+const DVR_NOT_SIGNED_IN =
+  "Sign in to ma.bhavin.lat first — TeleDrive DVR uses your own account.";
+
+// One retry for idempotent calls (list/stop/delete) on transient failures.
+// Schedule is never retried: a lost response could otherwise double-record.
+async function dvrWithRetry<T>(run: () => Promise<T>): Promise<T> {
   try {
-    const rsp = await axios.get<{
-      ok: boolean;
-      recordings?: BhavinDvrRecording[];
-      seriesRules?: BhavinDvrSeriesRule[];
-    }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/list`, {
-      headers,
-      timeout: 12000,
-    });
+    return await run();
+  } catch (error) {
+    const status = axios.isAxiosError(error)
+      ? error.response?.status
+      : undefined;
+    if (status && status < 500 && status !== 429) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    return run();
+  }
+}
+
+export async function fetchBhavinDvrListDetailed(): Promise<
+  BhavinDvrListResponse & BhavinDvrDetailedResult
+> {
+  const headers = await authHeaders();
+  if (!headers) {
+    return {
+      recordings: [],
+      seriesRules: [],
+      ok: false,
+      error: DVR_NOT_SIGNED_IN,
+    };
+  }
+  try {
+    const rsp = await dvrWithRetry(() =>
+      axios.get<{
+        ok: boolean;
+        recordings?: BhavinDvrRecording[];
+        seriesRules?: BhavinDvrSeriesRule[];
+      }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/list`, {
+        headers,
+        timeout: 12000,
+      }),
+    );
     return {
       recordings: rsp.data?.recordings ?? [],
       seriesRules: rsp.data?.seriesRules ?? [],
+      ok: rsp.data?.ok !== false,
+      error: rsp.data?.ok === false ? describeDvrError(null) : undefined,
     };
-  } catch {
-    return { recordings: [], seriesRules: [] };
+  } catch (error) {
+    return {
+      recordings: [],
+      seriesRules: [],
+      ok: false,
+      error: describeDvrError(error),
+    };
   }
+}
+
+export async function fetchBhavinDvrList(): Promise<BhavinDvrListResponse> {
+  const { recordings, seriesRules } = await fetchBhavinDvrListDetailed();
+  return { recordings, seriesRules };
 }
 
 export async function scheduleBhavinDvr(params: {
@@ -626,9 +699,9 @@ export async function scheduleBhavinDvr(params: {
   paddingMin?: number;
   series?: boolean;
   streams?: { url: string }[];
-}): Promise<{ ok: boolean; id?: string; status?: string }> {
+}): Promise<{ ok: boolean; id?: string; status?: string; error?: string }> {
   const headers = await authHeaders();
-  if (!headers) return { ok: false };
+  if (!headers) return { ok: false, error: DVR_NOT_SIGNED_IN };
   try {
     const rsp = await axios.post<{
       ok: boolean;
@@ -638,41 +711,61 @@ export async function scheduleBhavinDvr(params: {
       headers,
       timeout: 12000,
     });
+    const ok = Boolean(rsp.data?.ok);
     return {
-      ok: Boolean(rsp.data?.ok),
+      ok,
       id: rsp.data?.id,
       status: rsp.data?.status,
+      error: ok ? undefined : describeDvrError(null),
     };
-  } catch {
-    return { ok: false };
+  } catch (error) {
+    return { ok: false, error: describeDvrError(error) };
+  }
+}
+
+export async function stopBhavinDvrDetailed(
+  id: string,
+): Promise<BhavinDvrDetailedResult> {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, error: DVR_NOT_SIGNED_IN };
+  try {
+    const rsp = await dvrWithRetry(() =>
+      axios.post<{ ok: boolean }>(
+        `${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/stop`,
+        { id },
+        { headers, timeout: 10000 },
+      ),
+    );
+    const ok = Boolean(rsp.data?.ok);
+    return { ok, error: ok ? undefined : describeDvrError(null) };
+  } catch (error) {
+    return { ok: false, error: describeDvrError(error) };
   }
 }
 
 export async function stopBhavinDvr(id: string): Promise<boolean> {
+  return (await stopBhavinDvrDetailed(id)).ok;
+}
+
+export async function deleteBhavinDvrDetailed(
+  id: string,
+): Promise<BhavinDvrDetailedResult> {
   const headers = await authHeaders();
-  if (!headers) return false;
+  if (!headers) return { ok: false, error: DVR_NOT_SIGNED_IN };
   try {
-    const rsp = await axios.post<{ ok: boolean }>(
-      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/stop`,
-      { id },
-      { headers, timeout: 10000 },
+    const rsp = await dvrWithRetry(() =>
+      axios.delete<{ ok: boolean }>(
+        `${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/${encodeURIComponent(id)}`,
+        { headers, timeout: 10000 },
+      ),
     );
-    return Boolean(rsp.data?.ok);
-  } catch {
-    return false;
+    const ok = Boolean(rsp.data?.ok);
+    return { ok, error: ok ? undefined : describeDvrError(null) };
+  } catch (error) {
+    return { ok: false, error: describeDvrError(error) };
   }
 }
 
 export async function deleteBhavinDvr(id: string): Promise<boolean> {
-  const headers = await authHeaders();
-  if (!headers) return false;
-  try {
-    const rsp = await axios.delete<{ ok: boolean }>(
-      `${BHAVIN_MA_SUBSONIC_URL}/bhavin/dvr/${encodeURIComponent(id)}`,
-      { headers, timeout: 10000 },
-    );
-    return Boolean(rsp.data?.ok);
-  } catch {
-    return false;
-  }
+  return (await deleteBhavinDvrDetailed(id)).ok;
 }

@@ -77,6 +77,8 @@ export const APP_SETTING_RULES: Record<AppSettingKey, FieldRule> = {
   autoBackupMinuteOfDay: "value",
   autoBackupFolderUri: "presence",
   autoBackupKeepCount: "value",
+  cloudStorageProvider: "value",
+  cloudStorageProviderChosen: "value",
   scanOnWifiOnly: "value",
   fileDeletionEnabled: "value",
   searchAllLibraries: "value",

@@ -282,8 +282,11 @@ describe("app store", () => {
     await useAppBase.persist.rehydrate();
     expect(useAppBase.getState().autoSignOutOnServerUnreachable).toBe(false);
     const persisted = JSON.parse(storage.getItem("app") as string);
-    expect(persisted.version).toBe(4);
+    expect(persisted.version).toBe(5);
     expect(persisted.state.autoSignOutOnServerUnreachable).toBe(false);
+    // v5: never chose a cloud provider -> TeleDrive (Main) by default.
+    expect(persisted.state.cloudStorageProvider).toBe("teledrive");
+    expect(persisted.state.cloudStorageProviderChosen).toBe(false);
   });
 
   it("migrates v3 translations to the show-translation setting", async () => {

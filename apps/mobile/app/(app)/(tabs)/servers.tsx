@@ -3501,7 +3501,7 @@ export default function BhavinSuperHubScreen() {
 
           {/* MYTVOnline3 / Nuvio Full Backup & Restore (JSON) */}
           {ctrlMatches(
-            "backup restore export import json settings transfer",
+            "backup restore export import json settings transfer teledrive main cloud google drive",
           ) && (
             <View
               style={{
@@ -3526,7 +3526,9 @@ export default function BhavinSuperHubScreen() {
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
                   Transfers EQ, Pinned Groups, Sports Teams, Reminders, Folders
-                  & Watchlist in 1 tap.
+                  & Watchlist in 1 tap. Main cloud backup is TeleDrive (Main) in
+                  Settings → Backup & restore — Google Drive is optional only
+                  and never used automatically.
                 </Text>
               </View>
               <Pressable

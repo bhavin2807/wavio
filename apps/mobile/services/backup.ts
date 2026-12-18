@@ -295,6 +295,13 @@ export async function exportBackup(): Promise<void> {
   });
 }
 
+// Parse + validate a backup's JSON text, wherever it came from: a picked
+// file (including one in Google Drive, via the OS picker) or a TeleDrive
+// download. Throws ZodError/SyntaxError on anything that isn't a backup.
+export function parseBackupJson(text: string): BackupFile {
+  return backupSchema.parse(JSON.parse(text));
+}
+
 export async function pickBackupFile(): Promise<BackupFile | null> {
   const result = await DocumentPicker.getDocumentAsync({
     type: ["application/json", "text/plain", "*/*"],
@@ -306,9 +313,7 @@ export async function pickBackupFile(): Promise<BackupFile | null> {
 
   const asset = result.assets[0];
   const file = new File(asset.uri);
-  const text = await file.text();
-  const json = JSON.parse(text);
-  return backupSchema.parse(json);
+  return parseBackupJson(await file.text());
 }
 
 export type RestoreOutcome = {
