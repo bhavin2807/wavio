@@ -775,7 +775,7 @@ function playTrackList(tracks, idx = 0) {
 
 // ---- Zero-Freeze Video Stream Attach Helper (HLS + MPEG-TS + Direct MP4/MKV + Direct-First/VPN Fallback) ----
 function attachStream(videoEl, rawUrl, onError, opts = {}) {
-  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0, noWatchdogNudge = false, onStall = null, stallNotifyMs = 6000, bufferSeconds = 0 } = opts;
+  const { isLive = false, isMultiview = false, directFirst = false, watchdogMs = 0, noWatchdogNudge = false, onStall = null, stallNotifyMs = 6000, bufferSeconds = 0, onReconnect = null } = opts;
   const isElectron = Boolean(window.bhavinDesktop);
   const canTryDirect =
     isElectron &&
@@ -809,6 +809,7 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
 
     const cleanupLocal = () => {
       if (watchdog) { clearInterval(watchdog); watchdog = null; }
+      if (!isMultiview && state.vidHls === hls) state.vidHls = null;
       try { hls?.destroy(); } catch {}
       try { ts?.destroy(); } catch {}
       hls = null;
@@ -828,6 +829,7 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       cleanupLocal();
       if (useDirect) {
         // Transparently retry over VPS PrivadoVPN tunnel if ISP blocks direct HTTP portal
+        try { onReconnect?.("via VPN tunnel"); } catch {}
         startAttempt(false);
       } else {
         onError?.(reason);
@@ -860,9 +862,11 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
           } catch {}
         },
       });
+      if (!isMultiview) state.vidHls = hls;
       hls.loadSource(url);
       hls.attachMedia(videoEl);
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (!isMultiview) applyTrackLanguagePrefs();
         if (!destroyed) videoEl.play().catch(() => {});
       });
       hls.on(window.Hls.Events.ERROR, (_e, d) => {
@@ -874,10 +878,12 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
         }
         if (d.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
           mediaRecoveries += 1;
+          try { onReconnect?.(); } catch {}
           try { hls.recoverMediaError(); return; } catch {}
         }
         if (d.type === window.Hls.ErrorTypes.NETWORK_ERROR && netRetries < 1) {
           netRetries += 1;
+          try { onReconnect?.(); } catch {}
           try { hls.startLoad(); return; } catch {}
         }
         failOnce(code || d.details || "HLS error");
@@ -991,6 +997,8 @@ async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season
   hideMusicSyncHud();
   $("vid-toggle").textContent = "Pause";
   $("video-modal").classList.add("open");
+  resetStreamHealth(streamRouteLabel(sources?.[0]?.url));
+  applyRememberedPlayerSettings();
 
   if (!isLive && imdbId && imdbId.startsWith("tt")) {
     try {
@@ -1007,12 +1015,17 @@ function startMainSource(idx, toast = "") {
   if (!ctx || !ctx.sources[idx]) return;
   ctx.idx = idx;
   stopMainVideoOnly();
+  const srcLabel = String(ctx.sources[idx].label || "");
+  const resMatch = srcLabel.match(/2160|1080|720|480|360|4K/i);
+  setStreamHealth("Connecting…", { route: streamRouteLabel(ctx.sources[idx].url), quality: resMatch ? (/4k/i.test(resMatch[0]) ? "4K" : `${resMatch[0]}p`) : (state.streamHealth?.quality || "") });
   $("vid-toast").textContent = toast || `${ctx.sources[idx].label || `Source #${idx + 1}`}`;
   const vel = $("video-el");
   detachMainVideo = attachStream(
     vel,
     ctx.sources[idx].url,
     (err) => {
+      if (state.streamHealth) state.streamHealth.reconnects += 1;
+      setStreamHealth("Stream problem — switching to a backup…");
       if (ctx.failCount < ctx.sources.length - 1) {
         ctx.failCount += 1;
         const next = (ctx.idx + 1) % ctx.sources.length;
@@ -1030,8 +1043,13 @@ function startMainSource(idx, toast = "") {
         $("vid-toast").textContent = `${err} — Tap ↗ VLC to play externally`;
       }
     },
-    { isLive: Boolean(ctx.isLive), isMultiview: false, directFirst: Boolean(ctx.isLive) },
+    { isLive: Boolean(ctx.isLive), isMultiview: false, directFirst: Boolean(ctx.isLive),
+      onReconnect: (route) => {
+        if (state.streamHealth) state.streamHealth.reconnects += 1;
+        setStreamHealth("Reconnecting…", route ? { route } : {});
+      } },
   );
+  applyRememberedPlayerSettings();
 }
 function hideStreamMenu() {
   const m = $("vid-stream-menu");
@@ -1055,6 +1073,9 @@ function closeVideoModal() {
   const vEl = $("video-el");
   if (vEl) { vEl.muted = false; vEl.playbackRate = 1.0; }
   state.vidCtx = null;
+  state.vidHls = null;
+  state.streamHealth = null;
+  if ($("vid-health")) $("vid-health").textContent = "";
 }
 
 // ---- Synced 4K/1080p Music Video + Bit-Perfect Hi-Res FLAC Audio Engine (Desktop & PWA!) ----
@@ -1270,6 +1291,8 @@ async function openMusicVideoForCurrentTrack() {
       ytId: vid,
     };
     $("vid-sub").textContent = state.vidCtx.subtitle;
+    resetStreamHealth("direct from YouTube", candidates[candidateIdx].qualityLabel || "");
+    applyRememberedPlayerSettings();
     $("vid-toast").textContent = direct?.error ? `${direct.error} — trying server HLS…` : `${candidates[candidateIdx].qualityLabel} · Locked to Hi-Res FLAC`;
 
     let tornDown = false;
@@ -1876,7 +1899,197 @@ async function renderView() {
   const root = $("content");
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
 
-  if (state.view === "music") {
+  if (state.view === "tonight") {
+    const favs = favouriteChannels();
+    const recents = recentChannels();
+    const reminders = tonightReminders();
+    const cont = continueWatchingItems();
+    const nowNext = (favs.length ? favs : recents.length ? recents : state.channels.filter((c) => c.now)).slice(0, 12);
+    const nowNextLabel = favs.length ? "★ Favourite channels — now & next" : recents.length ? "Recent channels — now & next" : "Live now";
+    root.innerHTML = `
+      <div class="panel-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="color:#10b981;font-size:11px;font-weight:900;">🌙 TONIGHT</div>
+            <h2 style="margin:4px 0 0;">Your evening at a glance</h2>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="tonight-msg" style="font-size:11.5px;color:#6ee7b7;font-weight:700;"></span>
+            <button id="tonight-spoiler" class="btn secondary" title="Hide sports scores">${spoilerSafe() ? "🙈 Spoiler-safe: On" : "👀 Spoiler-safe: Off"}</button>
+            <button id="tonight-refresh" class="btn secondary">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="tonight-stats">
+          <span class="tonight-stat">★ <b>${favs.length}</b> favourites</span>
+          <span class="tonight-stat">↩ <b>${recents.length}</b> recent channels</span>
+          <span class="tonight-stat">📺 <b>${state.channels.length}</b> channels</span>
+          <span class="tonight-stat">🔔 <b>${reminders.length}</b> reminders</span>
+          <span class="tonight-stat">🎬 <b>${cont.length}</b> to continue</span>
+        </div>
+      </div>
+      ${favs.length ? `<h3 class="section-title">📌 Pinned favourites</h3>
+      <div class="tonight-pins">${favs.slice(0, 16).map((ch, i) => `
+        <button class="tonight-pin" data-tn-pin="${i}">
+          <img src="${esc(ch.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
+          <span style="text-align:left;">${esc(ch.name)}<small>${esc(ch.now?.title || ch.group || "Live")}</small></span>
+        </button>`).join("")}</div>` : ""}
+      ${reminders.length ? `<h3 class="section-title">🔔 Reminders</h3>
+      <div class="channel-list">${reminders.map((r) => {
+        const ch = state.channels.find((c) => channelKey(c) === r.channelKey);
+        return `<div class="channel-row" data-tn-rem="${esc(r.id)}">
+          <div class="info">
+            <div style="font-weight:800;font-size:13px;">${esc(r.title)}</div>
+            <div style="font-size:11px;color:#9ca3af;">${esc(r.channelName || "")}${r.start ? ` · ${esc(fmtClock(r.start))}` : ""}</div>
+          </div>
+          <div class="tonight-actions">
+            ${ch ? `<button class="btn" data-tn-rem-watch="${esc(r.id)}">▶ Watch</button>` : ""}
+            <button class="btn secondary" data-tn-rem-del="${esc(r.id)}">✕</button>
+          </div>
+        </div>`;
+      }).join("")}</div>` : ""}
+      <h3 class="section-title">${esc(nowNextLabel)}</h3>
+      <div class="channel-list">${nowNext.map((ch, i) => `
+        <div class="channel-row" data-tn-ch="${i}" style="align-items:flex-start;flex-direction:column;gap:6px;">
+          <div style="display:flex;gap:10px;align-items:center;width:100%;">
+            <img src="${esc(ch.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
+            <div class="info">
+              <div style="font-weight:800;font-size:13px;">${esc(ch.name)} <span class="badge">${esc(ch.quality || "HD")}</span></div>
+              <div style="font-size:11.5px;color:#10b981;">● ${esc(ch.now?.title || "Live programme")}${ch.now ? ` · ${esc(fmtClock(ch.now.start))}–${esc(fmtClock(ch.now.stop))}` : ""}</div>
+              <div style="font-size:11px;color:#9ca3af;">Next: ${esc(ch.next?.title || "—")}${ch.next ? ` · ${esc(fmtClock(ch.next.start))}` : ""}</div>
+              <div class="istb-progress small"><span style="width:${epgProgress(ch.now)}%"></span></div>
+            </div>
+          </div>
+          <div class="tonight-actions">
+            <button class="btn" data-tn-watch="${i}">▶ Watch</button>
+            <button class="btn secondary" data-tn-multi="${i}">⊞ Multiview</button>
+            <button class="btn secondary" style="color:#f87171;" data-tn-rec="${i}">⏺ Record</button>
+            ${ch.next ? `<button class="btn secondary" data-tn-remind="${i}">🔔 Remind me</button>` : ""}
+          </div>
+        </div>`).join("") || `<div class="panel-box" style="color:#9ca3af;">No channels loaded yet — open Live TV and refresh, then star favourites to pin them here.</div>`}
+      </div>
+      <h3 class="section-title">🏆 Sport today</h3>
+      <div id="tonight-sports" class="channel-list"><div style="color:#9ca3af;">Loading today's fixtures…</div></div>
+      ${cont.length ? `<h3 class="section-title">🎬 Continue watching</h3>
+      <div class="grid-cards">${cont.map((it, i) => `
+        <div class="media-card" data-tn-cont="${i}">
+          <img src="${esc(it.poster || "../assets/icon.png")}" loading="lazy" onerror="this.src='../assets/icon.png'" />
+          <div class="meta">
+            <div class="title">${esc(it.title)}</div>
+            <div class="sub">${it.season && it.episode ? `S${esc(it.season)} E${esc(it.episode)} · ` : ""}${it.pct ? `${it.pct}% watched` : "Resume"}</div>
+            ${it.pct ? `<div class="istb-progress small"><span style="width:${it.pct}%"></span></div>` : ""}
+          </div>
+        </div>`).join("")}</div>` : ""}
+    `;
+    const msg = (t) => { const el = $("tonight-msg"); if (el) el.textContent = t; };
+    $("tonight-refresh").onclick = () => renderView();
+    $("tonight-spoiler").onclick = () => { setSpoilerSafe(!spoilerSafe()); renderView(); };
+    root.querySelectorAll("[data-tn-pin]").forEach((el) => { el.onclick = () => openChannel(favs[Number(el.dataset.tnPin)]); });
+    root.querySelectorAll("[data-tn-rem-watch]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const r = reminders.find((x) => x.id === btn.dataset.tnRemWatch);
+        const ch = r && state.channels.find((c) => channelKey(c) === r.channelKey);
+        if (ch) openChannel(ch);
+      };
+    });
+    root.querySelectorAll("[data-tn-rem-del]").forEach((btn) => {
+      btn.onclick = (e) => { e.stopPropagation(); removeReminder(btn.dataset.tnRemDel); renderView(); };
+    });
+    root.querySelectorAll("[data-tn-ch]").forEach((el) => { el.onclick = () => openChannel(nowNext[Number(el.dataset.tnCh)]); });
+    root.querySelectorAll("[data-tn-watch]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); openChannel(nowNext[Number(btn.dataset.tnWatch)]); }; });
+    root.querySelectorAll("[data-tn-multi]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); addChannelToMultiview(nowNext[Number(btn.dataset.tnMulti)]); }; });
+    root.querySelectorAll("[data-tn-rec]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const ch = nowNext[Number(btn.dataset.tnRec)];
+        const r = await recordChannel(ch);
+        msg(r?.ok ? `⏺ Recording "${ch.now?.title || ch.name}"` : "DVR failed");
+      };
+    });
+    root.querySelectorAll("[data-tn-remind]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const ch = nowNext[Number(btn.dataset.tnRemind)];
+        addReminder({ title: ch.next?.title || ch.name, ch, start: ch.next?.start || 0 });
+        msg(`🔔 Reminder set for "${ch.next?.title || ch.name}"`);
+      };
+    });
+    root.querySelectorAll("[data-tn-cont]").forEach((el) => {
+      el.onclick = () => {
+        const it = cont[Number(el.dataset.tnCont)];
+        if (it?.id) playCinemaCard({ id: it.id, imdbId: it.id.startsWith("tt") ? it.id : undefined, name: it.title, poster: it.poster, type: it.type, season: it.season, episode: it.episode });
+        else { state.view = "cinema"; renderView(); }
+      };
+    });
+    // Fixtures load async so the rest of Tonight paints instantly.
+    fetchSportsFixtures("all").then((evs) => {
+      const box = $("tonight-sports");
+      if (!box || state.view !== "tonight") return;
+      const today = evs.slice(0, 12);
+      if (!today.length) {
+        box.innerHTML = `<div class="panel-box" style="color:#9ca3af;">No fixtures found for today right now.</div>`;
+        return;
+      }
+      box.innerHTML = today.map((ev, idx) => {
+        const best = (ev.channels || [])[0];
+        const start = fixtureStartSec(ev);
+        return `<div class="channel-row" data-tn-ev="${idx}" style="align-items:flex-start;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;width:100%;gap:10px;">
+            <span style="font-size:11px;font-weight:900;color:${ev.status === "in" ? "#ef4444" : "#10b981"};">${esc(ev.leagueName || "Sport")} · ${esc(fixtureStatusText(ev))}${start && ev.status === "pre" ? ` · ${esc(fmtClock(start))}` : ""}</span>
+            <span style="font-weight:900;font-size:13.5px;color:#fff;text-align:right;">${esc(fixtureScoreText(ev))}</span>
+          </div>
+          <div class="tonight-actions">
+            ${best ? `<button class="btn" data-tn-ev-watch="${idx}">▶ Watch on ${esc(best.name)}</button>
+            <button class="btn secondary" data-tn-ev-multi="${idx}">⊞ Multiview</button>
+            <button class="btn secondary" style="color:#f87171;" data-tn-ev-rec="${idx}">⏺ Record</button>` : `<span style="font-size:11px;color:#6b7280;">No matching channel found</span>`}
+            <button class="btn secondary" data-tn-ev-remind="${idx}">🔔 Remind me</button>
+          </div>
+        </div>`;
+      }).join("");
+      box.querySelectorAll("[data-tn-ev]").forEach((el) => {
+        el.onclick = () => { if (!watchFixture(today[Number(el.dataset.tnEv)])) msg("No matching channel for that fixture"); };
+      });
+      box.querySelectorAll("[data-tn-ev-watch]").forEach((btn) => { btn.onclick = (e) => { e.stopPropagation(); watchFixture(today[Number(btn.dataset.tnEvWatch)]); }; });
+      box.querySelectorAll("[data-tn-ev-multi]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const ev = today[Number(btn.dataset.tnEvMulti)];
+          const best = (ev.channels || [])[0];
+          const full = best && (state.channels.find((c) => channelKey(c) === channelKey(best)) || best);
+          if (full?.streams?.length) addChannelToMultiview(full);
+          else msg("That channel can't go in multiview");
+        };
+      });
+      box.querySelectorAll("[data-tn-ev-rec]").forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const ev = today[Number(btn.dataset.tnEvRec)];
+          const best = (ev.channels || [])[0];
+          const full = best && (state.channels.find((c) => channelKey(c) === channelKey(best)) || best);
+          if (!full) { msg("No channel to record"); return; }
+          const start = fixtureStartSec(ev);
+          const r = await recordChannel(full, fixtureTitle(ev), start || undefined, start ? start + 3 * 3600 : undefined);
+          msg(r?.ok ? `⏺ Recording "${fixtureTitle(ev)}"` : "DVR failed");
+        };
+      });
+      box.querySelectorAll("[data-tn-ev-remind]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const ev = today[Number(btn.dataset.tnEvRemind)];
+          const best = (ev.channels || [])[0] || null;
+          const full = best && (state.channels.find((c) => channelKey(c) === channelKey(best)) || best);
+          addReminder({ title: fixtureTitle(ev), ch: full, start: fixtureStartSec(ev) });
+          msg(`🔔 Reminder set for "${fixtureTitle(ev)}"`);
+        };
+      });
+    }).catch(() => {
+      const box = $("tonight-sports");
+      if (box && state.view === "tonight") box.innerHTML = `<div class="panel-box" style="color:#9ca3af;">Could not load fixtures right now.</div>`;
+    });
+  }
+
+  else if (state.view === "music") {
+
     root.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <h2 class="section-title" style="margin-bottom:8px;">🎶 Your Playlists</h2>
@@ -2679,6 +2892,8 @@ async function renderView() {
             <h2 style="margin:4px 0 0;">Live Scores, League Tables &amp; Auto-Matched IPTV Channels</h2>
           </div>
           <div style="display:flex;gap:8px;">
+            <span id="sp-msg" style="font-size:11.5px;color:#6ee7b7;font-weight:700;align-self:center;"></span>
+            <button id="sp-spoiler-btn" class="btn secondary" title="Hide scores">${spoilerSafe() ? "🙈 Spoiler-safe: On" : "👀 Spoiler-safe: Off"}</button>
             <button id="sp-table-btn" class="btn secondary">🏆 EPL Table</button>
             <button id="sp-refresh-btn" class="btn">↻ Refresh Live</button>
           </div>
@@ -2689,97 +2904,87 @@ async function renderView() {
       </div>
       <div id="sp-body" class="channel-list" style="margin-top:12px;"><div style="color:#9ca3af;">Loading live matches...</div></div>
     `;
-    const loadSportsView = async () => {
+    const loadSportsView = async (force = false) => {
       const lg = state.sportsLeague || "all";
       const box = $("sp-body");
       if (!box) return;
-      const evs = [];
-      if (lg === "all" || lg === "cricket") {
-        try {
-          const cr = await bhavinApi("/bhavin/sports?league=cricket&day=0");
-          if (cr?.events) evs.push(...cr.events);
-        } catch {}
-      }
-      const espnMap = [
-        ["soccer/eng.1", "Premier League", ["sky sports premier","sky sports main","tnt sports","usa network","peacock","bein","star sports"]],
-        ["soccer/uefa.champions", "Champions League", ["tnt sports","cbs sports","paramount","sony ten","sony sports","bein"]],
-        ["soccer/esp.1", "LaLiga", ["laliga","premier sports","espn","bein"]],
-        ["basketball/nba", "NBA", ["nba","tnt","espn","sky sports arena"]],
-        ["football/nfl", "NFL", ["nfl","sky sports nfl","espn","fox","cbs","nbc"]],
-        ["hockey/nhl", "NHL", ["nhl","espn","tnt","sportsnet"]],
-        ["racing/f1", "Formula 1", ["sky sports f1","f1","espn"]],
-        ["mma/ufc", "UFC", ["ufc","tnt sports","espn","sony ten"]],
-      ].filter(([id]) => lg === "all" || lg === id);
-      await Promise.all(espnMap.map(async ([path, label, kws]) => {
-        try {
-          const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`);
-          const d = await r.json();
-          for (const ev of (d.events || []).slice(0, 12)) {
-            const comp = (ev.competitions || [])[0] || {};
-            const cs = comp.competitors || [];
-            const hm = cs.find((c) => c.homeAway === "home") || cs[0] || {};
-            const aw = cs.find((c) => c.homeAway === "away") || cs[1] || {};
-            const hName = hm.team?.shortDisplayName || hm.athlete?.displayName || ev.name || "";
-            const aName = aw.team?.shortDisplayName || aw.athlete?.displayName || "";
-            const st = ev.status?.type?.state || "pre";
-            const matched = state.channels.filter((ch) => {
-              const nm = (ch.name || "").toLowerCase();
-              const gp = (ch.group || "").toLowerCase();
-              if (/colors|india today|india tv|dd national|sky cinema|sky news|fox news|bbc news|cnn|star plus|sony max/.test(nm)) return false;
-              if (!/sport|cricket|acestream/.test(gp) && !/sky sports|tnt sport|star sports|espn|willow|bein|dazn|ufc|f1/.test(nm)) return false;
-              return kws.some((k) => nm.includes(k));
-            }).slice(0, 3);
-            evs.push({
-              leagueName: label,
-              status: st,
-              statusText: ev.status?.type?.shortDetail || "",
-              homeTeam: hName,
-              awayTeam: aName,
-              homeScore: hm.score || "",
-              awayScore: aw.score || "",
-              channels: matched,
-              highlightQuery: `${hName} vs ${aName} ${label} highlights`,
-            });
-          }
-        } catch {}
-      }));
-      evs.sort((a, b) => ({ in: 0, pre: 1, post: 2 }[a.status] ?? 1) - ({ in: 0, pre: 1, post: 2 }[b.status] ?? 1));
+      const evs = await fetchSportsFixtures(lg, force);
+      if (state.view !== "sports" || !$("sp-body")) return;
       if (!evs.length) {
         box.innerHTML = `<div class="panel-box" style="color:#9ca3af;">No matches found for this filter right now.</div>`;
         return;
       }
-      box.innerHTML = evs.slice(0, 40).map((ev, idx) => `
-        <div class="channel-row" style="align-items:flex-start;flex-direction:column;gap:6px;">
-          <div style="display:flex;justify-content:space-between;width:100%;">
-            <span style="font-size:11px;font-weight:900;color:${ev.status==="in"?"#ef4444":"#10b981"};">${ev.status==="in"?"● LIVE · ":""}${ev.leagueName} · ${ev.statusText}</span>
-            <span style="font-weight:900;font-size:14px;color:#fff;">${ev.homeTeam} ${ev.homeScore}${ev.awayTeam ? ` — ${ev.awayScore} ${ev.awayTeam}` : ""}</span>
+      const msg = (t) => { const el = $("sp-msg"); if (el) el.textContent = t; };
+      box.innerHTML = evs.slice(0, 40).map((ev, idx) => {
+        const best = (ev.channels || [])[0];
+        const start = fixtureStartSec(ev);
+        return `
+        <div class="channel-row" data-sp-row="${idx}" style="align-items:flex-start;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;width:100%;gap:10px;">
+            <span style="font-size:11px;font-weight:900;color:${ev.status === "in" ? "#ef4444" : "#10b981"};">${esc(ev.leagueName || "Sport")} · ${esc(fixtureStatusText(ev))}${start && ev.status === "pre" ? ` · ${esc(fmtClock(start))}` : ""}</span>
+            <span style="font-weight:900;font-size:14px;color:#fff;text-align:right;">${esc(fixtureScoreText(ev))}</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${(ev.channels || []).slice(0, 3).map((ch, ci) => `<button class="btn secondary" style="padding:4px 9px;font-size:11px;" data-sp-ev="${idx}" data-sp-ch="${ci}">▶ ${ch.name}</button>`).join("") || `<span style="font-size:11px;color:#6b7280;">Tap Live TV to browse sports networks</span>`}
+            ${(ev.channels || []).slice(0, 3).map((ch, ci) => `<button class="btn secondary" style="padding:4px 9px;font-size:11px;" data-sp-ev="${idx}" data-sp-ch="${ci}">▶ ${esc(ch.name)}</button>`).join("") || `<span style="font-size:11px;color:#6b7280;">No matching channel — tap Live TV to browse sports networks</span>`}
+            ${best ? `<button class="btn secondary" style="padding:4px 9px;font-size:11px;" data-sp-multi="${idx}">⊞ Multiview</button>
+            <button class="btn secondary" style="padding:4px 9px;font-size:11px;color:#f87171;" data-sp-rec="${idx}">⏺ Record</button>` : ""}
+            <button class="btn secondary" style="padding:4px 9px;font-size:11px;" data-sp-remind="${idx}">🔔 Remind me</button>
             <button class="btn" style="padding:4px 9px;font-size:11px;background:#dc2626;" data-sp-hl="${idx}">▶ Official Highlights</button>
           </div>
-        </div>`).join("");
+        </div>`;
+      }).join("");
+      const bestChannel = (ev) => {
+        const best = (ev.channels || [])[0];
+        return best ? (state.channels.find((c) => channelKey(c) === channelKey(best)) || best) : null;
+      };
+      box.querySelectorAll("[data-sp-row]").forEach((el) => {
+        el.onclick = () => { if (!watchFixture(evs[Number(el.dataset.spRow)])) msg("No matching channel for that fixture"); };
+      });
       box.querySelectorAll("[data-sp-hl]").forEach((btn) => {
-        btn.onclick = () => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
           const ev = evs[Number(btn.dataset.spHl)];
-          openSmartTubeInApp({ highlightQuery: ev.highlightQuery || `${ev.homeTeam} ${ev.awayTeam} highlights`, title: `${ev.homeTeam} vs ${ev.awayTeam} · Highlights` });
+          openSmartTubeInApp({ highlightQuery: ev.highlightQuery || `${ev.homeTeam} ${ev.awayTeam} highlights`, title: `${fixtureTitle(ev)} · Highlights` });
         };
       });
       box.querySelectorAll("[data-sp-ev]").forEach((btn) => {
-        btn.onclick = () => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
           const ev = evs[Number(btn.dataset.spEv)];
-          const mch = ev.channels[Number(btn.dataset.spCh)];
-          const full = state.channels.find((c) => c.id === mch.id) || mch;
-          if (full?.streams?.length) {
-            openVideoModal({ title: full.name, subtitle: `${ev.leagueName} · ${ev.homeTeam} vs ${ev.awayTeam}`, isLive: true, sources: full.streams, channelIdx: state.channels.indexOf(full) });
-          } else if (mch.streamUrl) {
-            openVideoModal({ title: mch.name, subtitle: ev.leagueName, isLive: true, sources: [{ url: mch.streamUrl, label: mch.quality || "HD" }], channelIdx: 0 });
-          }
+          watchFixture(ev, ev.channels[Number(btn.dataset.spCh)]);
+        };
+      });
+      box.querySelectorAll("[data-sp-multi]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const full = bestChannel(evs[Number(btn.dataset.spMulti)]);
+          if (full?.streams?.length) addChannelToMultiview(full);
+          else msg("That channel can't go in multiview");
+        };
+      });
+      box.querySelectorAll("[data-sp-rec]").forEach((btn) => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const ev = evs[Number(btn.dataset.spRec)];
+          const full = bestChannel(ev);
+          if (!full) { msg("No channel to record"); return; }
+          const start = fixtureStartSec(ev);
+          const r = await recordChannel(full, fixtureTitle(ev), start || undefined, start ? start + 3 * 3600 : undefined);
+          msg(r?.ok ? `⏺ Recording "${fixtureTitle(ev)}"` : "DVR failed");
+        };
+      });
+      box.querySelectorAll("[data-sp-remind]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const ev = evs[Number(btn.dataset.spRemind)];
+          addReminder({ title: fixtureTitle(ev), ch: bestChannel(ev), start: fixtureStartSec(ev) });
+          msg(`🔔 Reminder set for "${fixtureTitle(ev)}" — see Tonight`);
         };
       });
     };
     root.querySelectorAll("[data-splg]").forEach((b) => { b.onclick = () => { state.sportsLeague = b.dataset.splg; renderView(); }; });
-    $("sp-refresh-btn").onclick = () => loadSportsView();
+    $("sp-refresh-btn").onclick = () => loadSportsView(true);
+    $("sp-spoiler-btn").onclick = () => { setSpoilerSafe(!spoilerSafe()); renderView(); };
     $("sp-table-btn").onclick = async () => {
       const box = $("sp-body");
       box.innerHTML = `<div style="color:#9ca3af;">Loading Premier League Standings...</div>`;
@@ -3090,7 +3295,7 @@ async function playCinemaCard(card) {
   const seq = ++cinemaRenderSeq;
   const id = card.imdbId || card.id;
   const langs = getPreferredLangs().join(",");
-  const target = card.type === "series" ? `${id}:1:1` : id;
+  const target = card.type === "series" ? `${id}:${card.season || 1}:${card.episode || 1}` : id;
   const root = $("content");
   if (!root) return;
 
@@ -3168,8 +3373,8 @@ async function playCinemaCard(card) {
         isLive: false,
         sources: streams,
         imdbId: m.imdbId || id,
-        season: card.type === "series" ? 1 : undefined,
-        episode: card.type === "series" ? 1 : undefined,
+        season: card.type === "series" ? (card.season || 1) : undefined,
+        episode: card.type === "series" ? (card.episode || 1) : undefined,
       });
     }
     root.querySelectorAll("[data-cvlc]").forEach((btn) => {
@@ -3188,8 +3393,8 @@ async function playCinemaCard(card) {
           isLive: false,
           sources: streams.slice(idx),
           imdbId: m.imdbId || id,
-          season: card.type === "series" ? 1 : undefined,
-          episode: card.type === "series" ? 1 : undefined,
+          season: card.type === "series" ? (card.season || 1) : undefined,
+          episode: card.type === "series" ? (card.episode || 1) : undefined,
         });
       };
     });
@@ -3290,6 +3495,337 @@ async function openPlaylistDetail(pl) {
   }
 }
 
+
+// ---- Tonight / Sports-aware / Remembered player settings / Stream health ----
+// All state lives in state.prefs (localStorage via savePrefs); no new endpoints.
+const PLAYER_SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+const SUBTITLE_LANGS = ["gu", "hi", "en", "kn", "bho", "off"];
+const AUDIO_LANGS = ["gu", "hi", "en", "kn", "bho"];
+const LANG_NAMES = { gu: "Gujarati", hi: "Hindi", en: "English", kn: "Kannada", bho: "Bhojpuri", off: "Off" };
+let _sleepTimer = null; // { mins, endsAt, timeoutId, tickId } — session only, not persisted
+
+function spoilerSafe() { return Boolean(state.prefs.spoilerSafe); }
+function setSpoilerSafe(on) { state.prefs.spoilerSafe = Boolean(on); savePrefs(); }
+
+function favouriteChannels() {
+  const byKey = new Map(state.channels.map((c) => [channelKey(c), c]));
+  return (state.prefs.iptvFavoriteIds || []).map(String).map((k) => byKey.get(k)).filter(Boolean);
+}
+function recentChannels() {
+  const byKey = new Map(state.channels.map((c) => [channelKey(c), c]));
+  return (state.prefs.iptvRecentIds || []).map(String).map((k) => byKey.get(k)).filter(Boolean);
+}
+function addChannelToMultiview(ch, go = true) {
+  if (!ch) return;
+  const existing = state.mvSlots.findIndex((x) => x && channelKey(x) === channelKey(ch));
+  if (existing < 0) {
+    const empty = state.mvSlots.findIndex((x) => !x);
+    state.mvSlots[empty >= 0 ? empty : 0] = ch;
+  }
+  if (go) { state.view = "multiview"; renderView(); }
+}
+async function recordChannel(ch, title, startTs, stopTs) {
+  if (!ch) return { ok: false };
+  try {
+    return await scheduleCloudDvrDesktop(ch, title || ch.now?.title || ch.name, startTs || ch.now?.start, stopTs || ch.now?.stop, false);
+  } catch { return { ok: false }; }
+}
+
+// Reminders (new, local): { id, title, channelKey, channelName, start, created }
+function tonightReminders() {
+  const now = Date.now() / 1000;
+  return (Array.isArray(state.prefs.tonightReminders) ? state.prefs.tonightReminders : [])
+    .filter((r) => r && r.title && (!r.start || r.start > now - 3 * 3600))
+    .sort((a, b) => (a.start || 0) - (b.start || 0));
+}
+function addReminder({ title, ch = null, start = 0 }) {
+  if (!title) return false;
+  const list = tonightReminders();
+  const key = ch ? channelKey(ch) : "";
+  if (list.some((r) => r.title === title && (r.channelKey || "") === key && Math.abs((r.start || 0) - (start || 0)) < 60)) return true;
+  list.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title, channelKey: key, channelName: ch?.name || "", start: start || 0, created: Date.now() });
+  state.prefs.tonightReminders = list.slice(0, 50);
+  savePrefs();
+  try {
+    if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+  } catch {}
+  return true;
+}
+function removeReminder(id) {
+  state.prefs.tonightReminders = tonightReminders().filter((r) => r.id !== id);
+  savePrefs();
+}
+
+// Continue-watching comes from Nuvio sync (state.prefs.continueWatching); its
+// item shape varies by client, so map defensively and skip finished items.
+function continueWatchingItems() {
+  const raw = Array.isArray(state.prefs.continueWatching) ? state.prefs.continueWatching : [];
+  return raw.map((it) => {
+    if (!it || typeof it !== "object") return null;
+    const id = it.imdbId || it.imdb_id || it.content_id || it.contentId || it.id || "";
+    const title = it.title || it.name || it.content_title || "";
+    if (!title && !id) return null;
+    const pos = Number(it.position ?? it.progress_seconds ?? it.watched_seconds ?? it.current_time ?? 0);
+    const dur = Number(it.duration ?? it.duration_seconds ?? it.total_seconds ?? 0);
+    const pct = dur > 0 && pos > 0 ? Math.min(100, Math.round((pos / dur) * 100))
+      : Number(it.progress_percent ?? it.percent ?? 0) || 0;
+    if (pct >= 95) return null;
+    return {
+      id: String(id), title: String(title || "Continue watching"),
+      poster: it.poster || it.image || it.thumbnail || it.poster_url || "",
+      type: it.type || it.content_type || (it.season || it.episode ? "series" : "movie"),
+      season: it.season, episode: it.episode, pct,
+    };
+  }).filter(Boolean).slice(0, 12);
+}
+
+// Match a fixture to channels by name tokens: EPG now/next titles naming the
+// teams score highest, then league broadcaster keywords in the channel name.
+const SPORTS_LEAGUE_CHANNELS = [
+  ["soccer/eng.1", "Premier League", ["sky sports premier", "sky sports main", "tnt sports", "usa network", "peacock", "bein", "star sports"]],
+  ["soccer/uefa.champions", "Champions League", ["tnt sports", "cbs sports", "paramount", "sony ten", "sony sports", "bein"]],
+  ["soccer/esp.1", "LaLiga", ["laliga", "premier sports", "espn", "bein"]],
+  ["basketball/nba", "NBA", ["nba", "tnt", "espn", "sky sports arena"]],
+  ["football/nfl", "NFL", ["nfl", "sky sports nfl", "espn", "fox", "cbs", "nbc"]],
+  ["hockey/nhl", "NHL", ["nhl", "espn", "tnt", "sportsnet"]],
+  ["racing/f1", "Formula 1", ["sky sports f1", "f1", "espn"]],
+  ["mma/ufc", "UFC", ["ufc", "tnt sports", "espn", "sony ten"]],
+];
+function nameTokens(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+    .filter((t) => t.length > 2 && !["the", "and", "vs", "fc", "live", "sports", "sport"].includes(t));
+}
+function matchChannelsForFixture(ev, keywords = []) {
+  const home = nameTokens(ev.homeTeam), away = nameTokens(ev.awayTeam);
+  const leagueTokens = nameTokens(ev.leagueName);
+  const scored = [];
+  for (const ch of state.channels) {
+    const nm = (ch.name || "").toLowerCase();
+    const gp = (ch.group || "").toLowerCase();
+    if (/colors|india today|india tv|dd national|sky cinema|sky news|fox news|bbc news|cnn|star plus|sony max/.test(nm)) continue;
+    const epg = `${ch.now?.title || ""} ${ch.next?.title || ""}`.toLowerCase();
+    let score = 0;
+    const homeHit = home.length && home.every((t) => epg.includes(t));
+    const awayHit = away.length && away.every((t) => epg.includes(t));
+    if (homeHit && awayHit) score += 100;
+    else if (homeHit || awayHit) score += 55;
+    if (keywords.some((k) => nm.includes(k))) score += 30;
+    if (leagueTokens.some((t) => nm.includes(t))) score += 12;
+    if (/sport|cricket|acestream/.test(gp) || /sky sports|tnt sport|star sports|espn|willow|bein|dazn|ufc|f1|cricket/.test(nm)) score += 8;
+    if (isChannelFavourite(ch)) score += 4;
+    if (score >= 30) scored.push({ ch, score });
+  }
+  // Server-provided cricket channels (ev.channels) keep their place up front.
+  const pre = (ev.channels || []).map((m) => state.channels.find((c) => channelKey(c) === channelKey(m)) || m).filter(Boolean);
+  const seen = new Set();
+  const out = [];
+  for (const ch of [...pre, ...scored.sort((a, b) => b.score - a.score).map((s) => s.ch)]) {
+    const k = channelKey(ch) || ch.name;
+    if (!k || seen.has(k)) continue;
+    seen.add(k); out.push(ch);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+function fixtureStartSec(ev) {
+  const raw = ev.startTs ?? ev.start_ts ?? ev.start ?? ev.date ?? ev.time ?? ev.kickoff ?? 0;
+  const n = Number(raw);
+  if (n > 1e12) return Math.floor(n / 1000);
+  if (n > 1e9) return Math.floor(n);
+  const parsed = Date.parse(String(raw || ""));
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
+}
+function fixtureTitle(ev) {
+  return ev.awayTeam ? `${ev.homeTeam} vs ${ev.awayTeam}` : (ev.homeTeam || ev.leagueName || "Match");
+}
+function watchFixture(ev, ch) {
+  const target = ch || matchChannelsForFixture(ev)[0];
+  if (!target) return false;
+  const full = state.channels.find((c) => channelKey(c) === channelKey(target)) || target;
+  if (full?.streams?.length) {
+    rememberChannel(full);
+    openVideoModal({ title: full.name, subtitle: `${ev.leagueName || "Sport"} · ${fixtureTitle(ev)}`, isLive: true, sources: full.streams, channelIdx: state.channels.indexOf(full) });
+    return true;
+  }
+  if (target.streamUrl) {
+    openVideoModal({ title: target.name, subtitle: ev.leagueName || "Sport", isLive: true, sources: [{ url: target.streamUrl, label: target.quality || "HD" }], channelIdx: 0 });
+    return true;
+  }
+  return false;
+}
+
+// Shared sports loader (existing endpoints only): server cricket + ESPN boards.
+const _sportsCache = new Map(); // league -> { ts, evs } (60s, spoiler toggles re-render)
+async function fetchSportsFixtures(league = "all", force = false) {
+  const cached = _sportsCache.get(league);
+  if (!force && cached && Date.now() - cached.ts < 60000) return cached.evs;
+  const evs = [];
+  if (league === "all" || league === "cricket") {
+    try {
+      const cr = await bhavinApi("/bhavin/sports?league=cricket&day=0");
+      if (cr?.events) evs.push(...cr.events.map((ev) => ({ ...ev, channels: matchChannelsForFixture(ev, ["star sports", "willow", "sky sports cricket", "tnt sports", "sony ten", "bein"]) })));
+    } catch {}
+  }
+  const espnMap = SPORTS_LEAGUE_CHANNELS.filter(([id]) => league === "all" || league === id);
+  await Promise.all(espnMap.map(async ([path, label, kws]) => {
+    try {
+      const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`);
+      const d = await r.json();
+      for (const ev of (d.events || []).slice(0, 12)) {
+        const comp = (ev.competitions || [])[0] || {};
+        const cs = comp.competitors || [];
+        const hm = cs.find((c) => c.homeAway === "home") || cs[0] || {};
+        const aw = cs.find((c) => c.homeAway === "away") || cs[1] || {};
+        const item = {
+          leagueName: label,
+          status: ev.status?.type?.state || "pre",
+          statusText: ev.status?.type?.shortDetail || "",
+          homeTeam: hm.team?.shortDisplayName || hm.athlete?.displayName || ev.name || "",
+          awayTeam: aw.team?.shortDisplayName || aw.athlete?.displayName || "",
+          homeScore: hm.score || "",
+          awayScore: aw.score || "",
+          date: ev.date || comp.date || "",
+          highlightQuery: "",
+          channels: [],
+        };
+        item.highlightQuery = `${item.homeTeam} vs ${item.awayTeam} ${label} highlights`;
+        item.channels = matchChannelsForFixture(item, kws);
+        evs.push(item);
+      }
+    } catch {}
+  }));
+  evs.sort((a, b) => ({ in: 0, pre: 1, post: 2 }[a.status] ?? 1) - ({ in: 0, pre: 1, post: 2 }[b.status] ?? 1));
+  _sportsCache.set(league, { ts: Date.now(), evs });
+  return evs;
+}
+function fixtureScoreText(ev) {
+  if (spoilerSafe()) return fixtureTitle(ev);
+  const hasScore = ev.homeScore !== "" && ev.homeScore != null;
+  return hasScore
+    ? `${ev.homeTeam} ${ev.homeScore}${ev.awayTeam ? ` — ${ev.awayScore} ${ev.awayTeam}` : ""}`
+    : fixtureTitle(ev);
+}
+function fixtureStatusText(ev) {
+  if (spoilerSafe()) return ev.status === "in" ? "● LIVE" : ev.status === "post" ? "Finished" : "Scheduled";
+  return `${ev.status === "in" ? "● LIVE · " : ""}${ev.statusText || (ev.status === "post" ? "Finished" : "Scheduled")}`;
+}
+
+// ---- Remembered player settings (speed / volume / subtitle+audio language) ----
+function playerPrefs() {
+  const speed = PLAYER_SPEEDS.includes(Number(state.prefs.playbackSpeed)) ? Number(state.prefs.playbackSpeed) : 1;
+  const volume = Math.max(0, Math.min(1, Number(state.prefs.playerVolume ?? 1)));
+  const fallbackLang = getPreferredLangs()[0] || "en";
+  const subtitleLang = SUBTITLE_LANGS.includes(state.prefs.subtitleLang) ? state.prefs.subtitleLang : "off";
+  const audioLang = AUDIO_LANGS.includes(state.prefs.audioLang) ? state.prefs.audioLang : (AUDIO_LANGS.includes(fallbackLang) ? fallbackLang : "en");
+  return { speed, volume: Number.isFinite(volume) ? volume : 1, subtitleLang, audioLang };
+}
+function trackMatchesLang(track, lang) {
+  const hay = `${track?.lang || track?.language || ""} ${track?.name || track?.label || ""}`.toLowerCase();
+  const names = { gu: ["gujarati", "guj"], hi: ["hindi", "hin"], en: ["english", "eng"], kn: ["kannada", "kan"], bho: ["bhojpuri", "bihari", "bho"] }[lang] || [lang];
+  return hay.split(/[^a-z]+/).includes(lang) || names.some((n) => hay.includes(n));
+}
+function applyTrackLanguagePrefs() {
+  const { subtitleLang, audioLang } = playerPrefs();
+  const vEl = $("video-el");
+  try {
+    const hls = state.vidHls;
+    if (hls) {
+      if (Array.isArray(hls.subtitleTracks) && hls.subtitleTracks.length) {
+        const idx = subtitleLang === "off" ? -1 : hls.subtitleTracks.findIndex((t) => trackMatchesLang(t, subtitleLang));
+        hls.subtitleDisplay = idx >= 0;
+        if (idx >= 0 || subtitleLang === "off") hls.subtitleTrack = idx;
+      }
+      if (Array.isArray(hls.audioTracks) && hls.audioTracks.length > 1) {
+        const idx = hls.audioTracks.findIndex((t) => trackMatchesLang(t, audioLang));
+        if (idx >= 0) hls.audioTrack = idx;
+      }
+    }
+    if (vEl?.textTracks) {
+      for (const t of vEl.textTracks) {
+        t.mode = subtitleLang !== "off" && trackMatchesLang(t, subtitleLang) ? "showing" : "disabled";
+      }
+    }
+    if (vEl?.audioTracks?.length > 1) {
+      for (const t of vEl.audioTracks) t.enabled = trackMatchesLang(t, audioLang);
+    }
+  } catch {}
+}
+function updatePlayerSettingLabels() {
+  const p = playerPrefs();
+  if ($("vid-speed")) $("vid-speed").textContent = `${p.speed}×`;
+  if ($("vid-cc")) $("vid-cc").textContent = `CC ${p.subtitleLang === "off" ? "Off" : p.subtitleLang.toUpperCase()}`;
+  if ($("vid-audio-lang")) $("vid-audio-lang").textContent = `🔊 ${p.audioLang.toUpperCase()}`;
+  if ($("vid-sleep")) {
+    $("vid-sleep").textContent = _sleepTimer
+      ? `🌙 ${Math.max(1, Math.ceil((_sleepTimer.endsAt - Date.now()) / 60000))}m`
+      : "🌙 Sleep";
+  }
+}
+// Auto-apply on every open. Speed is skipped for FLAC-synced music video,
+// where the sync loop owns playbackRate (applying it would break lip-sync).
+function applyRememberedPlayerSettings() {
+  const p = playerPrefs();
+  const vEl = $("video-el");
+  const yaEl = $("yt-audio-el");
+  if (vEl) {
+    vEl.volume = p.volume;
+    if (p.volume > 0 && !(state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac)) vEl.muted = false;
+    if (!(state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac)) vEl.playbackRate = p.speed;
+  }
+  if (yaEl) { yaEl.volume = p.volume; if (!(state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac)) yaEl.playbackRate = p.speed; }
+  if ($("vid-volume")) $("vid-volume").value = String(Math.round(p.volume * 100));
+  if ($("vid-mute")) $("vid-mute").textContent = p.volume === 0 ? "🔇" : "🔊";
+  applyTrackLanguagePrefs();
+  updatePlayerSettingLabels();
+}
+function setSleepTimer(mins) {
+  if (_sleepTimer) { clearTimeout(_sleepTimer.timeoutId); clearInterval(_sleepTimer.tickId); _sleepTimer = null; }
+  if (!mins) { updatePlayerSettingLabels(); return; }
+  const endsAt = Date.now() + mins * 60000;
+  const timeoutId = setTimeout(() => {
+    _sleepTimer = null;
+    for (const id of ["video-el", "yt-audio-el", "audio-el"]) { try { $(id)?.pause(); } catch {} }
+    if ($("vid-toggle")) $("vid-toggle").textContent = "Play";
+    if ($("audio-play")) $("audio-play").textContent = "▶";
+    if ($("vid-toast")) $("vid-toast").textContent = "🌙 Sleep timer — playback paused";
+    updatePlayerSettingLabels();
+  }, mins * 60000);
+  const tickId = setInterval(updatePlayerSettingLabels, 30000);
+  _sleepTimer = { mins, endsAt, timeoutId, tickId };
+  updatePlayerSettingLabels();
+}
+
+// ---- Stream health (plain English, in the player HUD) ----
+function resetStreamHealth(route = "", quality = "") {
+  state.streamHealth = { status: "Connecting…", route, quality, stalls: 0, reconnects: 0, hasPlayed: false };
+  renderStreamHealth();
+}
+function renderStreamHealth() {
+  const el = $("vid-health");
+  const h = state.streamHealth;
+  if (!el || !h) return;
+  const parts = [h.status];
+  if (h.quality) parts.push(h.quality);
+  if (h.route) parts.push(h.route);
+  if (h.stalls) parts.push(`${h.stalls} stall${h.stalls === 1 ? "" : "s"}`);
+  if (h.reconnects) parts.push(`${h.reconnects} reconnect${h.reconnects === 1 ? "" : "s"}`);
+  el.textContent = parts.join(" · ");
+}
+function setStreamHealth(status, extra = {}) {
+  if (!state.streamHealth) resetStreamHealth();
+  Object.assign(state.streamHealth, extra, { status });
+  renderStreamHealth();
+}
+function streamRouteLabel(url) {
+  const u = String(url || "");
+  if (!u) return "";
+  if (u.includes("/bhavin/vpn-stream")) return "via VPN tunnel";
+  if (wrapVpnStreamUrl(u) !== u) return "via VPN tunnel";
+  if (u.includes("bhavin.lat")) return "via your server";
+  if (u.includes("googlevideo.com")) return "direct from YouTube";
+  return "direct";
+}
+
 // ---- Login & Bootstrap ----
 async function performLogin(url, username, password) {
   const cleanUrl = (url || MA_BASE).replace(/\/+$/, "");
@@ -3383,6 +3919,9 @@ window.addEventListener("DOMContentLoaded", async () => {
       const idx = LANG_PRESETS.findIndex((p) => p.id === cur);
       const next = LANG_PRESETS[(idx + 1) % LANG_PRESETS.length];
       setPreferredLangs(next.id.split(","));
+      state.prefs.audioLang = next.id.split(",")[0];
+      savePrefs();
+      updatePlayerSettingLabels();
       await loadAllData();
     };
   }
@@ -3566,14 +4105,91 @@ window.addEventListener("DOMContentLoaded", async () => {
   $("vid-live").onclick = () => { if (vEl.seekable.length) seekVideoTo(vEl.seekable.end(vEl.seekable.length - 1), "● LIVE"); };
   $("vid-next-src").onclick = () => { if (state.vidCtx) startMainSource((state.vidCtx.idx + 1) % state.vidCtx.sources.length, "Switched backup"); };
   $("vid-pip").onclick = () => { try { vEl.requestPictureInPicture(); } catch {} };
-  if ($("vid-volume")) $("vid-volume").oninput = (e) => { const v = Number(e.target.value) / 100; vEl.volume = v; if (yaEl) yaEl.volume = v; vEl.muted = v === 0; };
+  // Remembered settings: volume / speed / subtitle+audio language persist in
+  // state.prefs and auto-apply on every open (applyRememberedPlayerSettings).
+  if ($("vid-volume")) $("vid-volume").oninput = (e) => {
+    const v = Number(e.target.value) / 100;
+    vEl.volume = v; if (yaEl) yaEl.volume = v;
+    if (!(state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac)) vEl.muted = v === 0;
+    state.prefs.playerVolume = v; savePrefs();
+    if ($("vid-mute")) $("vid-mute").textContent = v === 0 ? "🔇" : "🔊";
+  };
   if ($("vid-mute")) $("vid-mute").onclick = () => { vEl.muted = !vEl.muted; if (yaEl) yaEl.muted = vEl.muted; $("vid-mute").textContent = vEl.muted ? "🔇" : "🔊"; };
-  if ($("vid-speed")) $("vid-speed").onclick = () => { const speeds = [1, 1.25, 1.5, 2, 0.75]; const next = speeds[(speeds.indexOf(vEl.playbackRate) + 1) % speeds.length] || 1; vEl.playbackRate = next; if (yaEl) yaEl.playbackRate = next; $("vid-speed").textContent = `${next}×`; };
+  if ($("vid-speed")) $("vid-speed").onclick = () => {
+    if (state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac) {
+      $("vid-toast").textContent = "Speed is locked to the Hi-Res FLAC sync";
+      return;
+    }
+    const cur = playerPrefs().speed;
+    const next = PLAYER_SPEEDS[(PLAYER_SPEEDS.indexOf(cur) + 1) % PLAYER_SPEEDS.length] || 1;
+    state.prefs.playbackSpeed = next; savePrefs();
+    vEl.playbackRate = next; if (yaEl) yaEl.playbackRate = next;
+    updatePlayerSettingLabels();
+    $("vid-toast").textContent = `Speed ${next}× (remembered)`;
+  };
+  if ($("vid-cc")) $("vid-cc").onclick = () => {
+    const cur = playerPrefs().subtitleLang;
+    const next = SUBTITLE_LANGS[(SUBTITLE_LANGS.indexOf(cur) + 1) % SUBTITLE_LANGS.length];
+    state.prefs.subtitleLang = next; savePrefs();
+    applyTrackLanguagePrefs(); updatePlayerSettingLabels();
+    $("vid-toast").textContent = next === "off" ? "Subtitles off (remembered)" : `Subtitles: ${LANG_NAMES[next]} (remembered, applies when available)`;
+  };
+  if ($("vid-audio-lang")) $("vid-audio-lang").onclick = () => {
+    const cur = playerPrefs().audioLang;
+    const next = AUDIO_LANGS[(AUDIO_LANGS.indexOf(cur) + 1) % AUDIO_LANGS.length];
+    state.prefs.audioLang = next; savePrefs();
+    applyTrackLanguagePrefs(); updatePlayerSettingLabels();
+    $("vid-toast").textContent = `Audio: ${LANG_NAMES[next]} (remembered, applies when available)`;
+  };
+  if ($("vid-sleep")) $("vid-sleep").onclick = () => {
+    const steps = [0, 15, 30, 45, 60];
+    const cur = _sleepTimer?.mins || 0;
+    const next = steps[(steps.indexOf(cur) + 1) % steps.length];
+    setSleepTimer(next);
+    $("vid-toast").textContent = next ? `🌙 Sleep timer: pause in ${next} minutes` : "🌙 Sleep timer off";
+  };
+  // Stream health in plain English (buffering / quality / route / stalls).
+  const healthActive = () => $("video-modal")?.classList.contains("open") && state.vidCtx && state.streamHealth;
+  vEl.addEventListener("waiting", () => {
+    if (!healthActive()) return;
+    if (state.streamHealth.hasPlayed && !vEl.seeking) state.streamHealth.stalls += 1;
+    setStreamHealth("Buffering — waiting for the stream…");
+  });
+  vEl.addEventListener("playing", () => {
+    if (!healthActive()) return;
+    const q = vEl.videoHeight ? `${vEl.videoHeight}p` : state.streamHealth.quality;
+    setStreamHealth("Playing smoothly", { hasPlayed: true, quality: q });
+    applyTrackLanguagePrefs();
+  });
+  vEl.addEventListener("pause", () => { if (healthActive() && !vEl.ended) setStreamHealth("Paused"); });
+  vEl.addEventListener("error", () => {
+    if (healthActive() && (vEl.currentSrc || vEl.src)) setStreamHealth("Stream problem — trying a backup…");
+  });
+  applyRememberedPlayerSettings();
   if ($("vid-aspect")) $("vid-aspect").onclick = () => { const modes = [["contain", "Fit"], ["cover", "Fill"], ["fill", "Stretch"]]; const cur = modes.findIndex((m) => m[0] === vEl.style.objectFit); const next = modes[(cur + 1) % modes.length]; vEl.style.objectFit = next[0]; $("vid-aspect").textContent = next[1]; };
   const zapChannel = (dir) => { const idx = state.vidCtx?.channelIdx; if (typeof idx !== "number" || !state.channels.length) return; const next = (idx + dir + state.channels.length) % state.channels.length; openChannel(state.channels[next]); };
   if ($("vid-ch-prev")) $("vid-ch-prev").onclick = () => zapChannel(-1);
   if ($("vid-ch-next")) $("vid-ch-next").onclick = () => zapChannel(1);
   $("vid-fs").onclick = () => { try { $("video-modal").requestFullscreen(); } catch {} };
+  // Fire due Tonight reminders as desktop notifications (once each).
+  setInterval(() => {
+    const now = Date.now() / 1000;
+    let changed = false;
+    for (const r of tonightReminders()) {
+      if (r.start && !r.notified && r.start <= now && r.start > now - 900) {
+        r.notified = true; changed = true;
+        try {
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification("🔔 Starting now", { body: `${r.title}${r.channelName ? ` on ${r.channelName}` : ""}` });
+          }
+        } catch {}
+        if ($("vid-toast") && $("video-modal")?.classList.contains("open")) {
+          $("vid-toast").textContent = `🔔 Starting now: ${r.title}`;
+        }
+      }
+    }
+    if (changed) { state.prefs.tonightReminders = tonightReminders(); savePrefs(); }
+  }, 60000);
   // Auto-hide Video Modal HUD after 5s of mouse inactivity
   let _vidHudTimer = null;
   const _showVidHud = () => {

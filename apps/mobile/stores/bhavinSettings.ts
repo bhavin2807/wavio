@@ -116,6 +116,12 @@ interface BhavinSettingsStore {
   subtitleSize: BhavinSubtitleSize;
   subtitleColor: BhavinSubtitleColor;
   subtitleBgOpacity: number;
+  // Remembered player choices, auto-applied on every open/source switch.
+  // Speed 1 = normal. Subtitle language: "auto" (player default), "off",
+  // or a language code/label. Audio language: "" = follow preferredLanguages.
+  playerPlaybackSpeed: number;
+  playerSubtitleLanguage: string;
+  playerAudioLanguage: string;
 
   // ---- Symfonium Premium Hardware DSP + Per-Output Memory ----
   dspEnabled: boolean;
@@ -206,6 +212,9 @@ interface BhavinSettingsStore {
   setSubtitleSize: (s: BhavinSubtitleSize) => void;
   setSubtitleColor: (c: BhavinSubtitleColor) => void;
   setSubtitleBgOpacity: (v: number) => void;
+  setPlayerPlaybackSpeed: (v: number) => void;
+  setPlayerSubtitleLanguage: (v: string) => void;
+  setPlayerAudioLanguage: (v: string) => void;
 
   setDspEnabled: (enabled: boolean) => void;
   applyDspPreset: (presetId: string) => void;
@@ -334,6 +343,9 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       subtitleSize: "medium",
       subtitleColor: "white",
       subtitleBgOpacity: 55,
+      playerPlaybackSpeed: 1,
+      playerSubtitleLanguage: "auto",
+      playerAudioLanguage: "",
 
       dspEnabled: false,
       dspPresetId: DEFAULT_AUDIO_PRESET?.id ?? "flat",
@@ -440,6 +452,16 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       setSubtitleSize: (subtitleSize) => set({ subtitleSize }),
       setSubtitleColor: (subtitleColor) => set({ subtitleColor }),
       setSubtitleBgOpacity: (subtitleBgOpacity) => set({ subtitleBgOpacity }),
+      setPlayerPlaybackSpeed: (v) =>
+        set({
+          playerPlaybackSpeed: Number.isFinite(v)
+            ? Math.max(0.5, Math.min(2, v))
+            : 1,
+        }),
+      setPlayerSubtitleLanguage: (v) =>
+        set({ playerSubtitleLanguage: v.trim().toLowerCase() || "auto" }),
+      setPlayerAudioLanguage: (v) =>
+        set({ playerAudioLanguage: v.trim().toLowerCase() }),
 
       setDspEnabled: (dspEnabled) => {
         set({ dspEnabled });
@@ -897,6 +919,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             watchlist: s.watchlist,
             vpnMode: s.vpnMode,
             afrEnabled: s.afrEnabled,
+            playerPlaybackSpeed: s.playerPlaybackSpeed,
+            playerSubtitleLanguage: s.playerSubtitleLanguage,
+            playerAudioLanguage: s.playerAudioLanguage,
+            sportsHideScores: s.sportsHideScores,
             autoSkipIntro: s.autoSkipIntro,
             autoSkipRecap: s.autoSkipRecap,
           },
@@ -938,6 +964,17 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             patch.offlineCacheCapGb = parsed.offlineCacheCapGb;
           if (typeof parsed.afrEnabled === "boolean")
             patch.afrEnabled = parsed.afrEnabled;
+          if (typeof parsed.playerPlaybackSpeed === "number")
+            patch.playerPlaybackSpeed = Math.max(
+              0.5,
+              Math.min(2, parsed.playerPlaybackSpeed),
+            );
+          if (typeof parsed.playerSubtitleLanguage === "string")
+            patch.playerSubtitleLanguage = parsed.playerSubtitleLanguage;
+          if (typeof parsed.playerAudioLanguage === "string")
+            patch.playerAudioLanguage = parsed.playerAudioLanguage;
+          if (typeof parsed.sportsHideScores === "boolean")
+            patch.sportsHideScores = parsed.sportsHideScores;
           set(patch);
           return {
             ok: true,

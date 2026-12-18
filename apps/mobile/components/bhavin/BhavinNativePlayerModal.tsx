@@ -50,6 +50,12 @@ import {
   iosHlsVariantUrl,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
+import {
+  findTrackByLanguage,
+  languageMatchesPreference,
+  languagePreferenceFromTrack,
+  streamHealthLine,
+} from "@/services/bhavinTonight";
 import { fetchIntroDbSegments, type IntroDbSegments } from "@/services/introDb";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useAuth from "@/stores/auth";
@@ -158,10 +164,28 @@ export default function BhavinNativePlayerModal({
     (s) => s.cinemaPreferHindiAudio,
   );
   const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
-  const preferredAudioLangsCsv = useMemo(
-    () => preferredLanguages.join(","),
-    [preferredLanguages],
+  const savedSpeed = useBhavinSettings((s) => s.playerPlaybackSpeed);
+  const setSavedSpeed = useBhavinSettings((s) => s.setPlayerPlaybackSpeed);
+  const savedSubtitleLanguage = useBhavinSettings(
+    (s) => s.playerSubtitleLanguage,
   );
+  const setSavedSubtitleLanguage = useBhavinSettings(
+    (s) => s.setPlayerSubtitleLanguage,
+  );
+  const savedAudioLanguage = useBhavinSettings((s) => s.playerAudioLanguage);
+  const setSavedAudioLanguage = useBhavinSettings(
+    (s) => s.setPlayerAudioLanguage,
+  );
+  // Remembered audio language first, then the language profile order.
+  const preferredAudioLangsCsv = useMemo(
+    () =>
+      [
+        ...new Set([savedAudioLanguage, ...preferredLanguages].filter(Boolean)),
+      ].join(","),
+    [savedAudioLanguage, preferredLanguages],
+  );
+  const savedSpeedRef = useRef(savedSpeed);
+  savedSpeedRef.current = savedSpeed;
   const authUsername = useAuth((s) => s.username);
   const authPassword = useAuth((s) => s.password);
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
@@ -200,7 +224,10 @@ export default function BhavinNativePlayerModal({
   const [hudTick, setHudTick] = useState(0);
   const [videoInfo, setVideoInfo] = useState("");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
-  const [speed, setSpeed] = useState(1.0);
+  const [speed, setSpeed] = useState(savedSpeed);
+  // Stream-health counters for the plain-English status line.
+  const [bufferCount, setBufferCount] = useState(0);
+  const [reconnectCount, setReconnectCount] = useState(0);
   const [activeExtSubUrl, setActiveExtSubUrl] = useState<string | undefined>(
     undefined,
   );
@@ -214,6 +241,10 @@ export default function BhavinNativePlayerModal({
   const failCountRef = useRef(0);
   const consecutiveChannelFailsRef = useRef(0);
   const keepBannerOnNextResetRef = useRef(false);
+  const prevBufferingRef = useRef(true);
+  const hasPlayedRef = useRef(false);
+  const audioLangAppliedKeyRef = useRef("");
+  const subtitleLangAppliedKeyRef = useRef("");
   const posRef = useRef(startPositionMs);
   const durRef = useRef(0);
 
@@ -242,12 +273,20 @@ export default function BhavinNativePlayerModal({
     setShowHud(true);
     setIsBuffering(true);
     if (keepBannerOnNextResetRef.current) {
+      // Auto channel-skip after failures: keep health counters running.
       keepBannerOnNextResetRef.current = false;
     } else {
       setStatusBanner(null);
       consecutiveChannelFailsRef.current = 0;
+      setBufferCount(0);
+      setReconnectCount(0);
     }
-    setSpeed(1.0);
+    prevBufferingRef.current = true;
+    hasPlayedRef.current = false;
+    audioLangAppliedKeyRef.current = "";
+    subtitleLangAppliedKeyRef.current = "";
+    // Remembered playback speed, not a reset to 1x.
+    setSpeed(savedSpeedRef.current || 1);
     setAudioOnly(false);
     setUpNextDismissed(false);
     autoPlayedNextRef.current = false;
@@ -369,6 +408,15 @@ export default function BhavinNativePlayerModal({
     }
     return JSON.stringify(merged);
   }, [activeSource?.headers, isLive, customUserAgent]);
+
+  // Auto-apply remembered playback speed once the native view has the
+  // stream (and again after a source/route switch, where rate resets).
+  useEffect(() => {
+    // Speed is a VOD control (hidden for live), so never apply it to live.
+    if (!visible || isLive || !effectivePlayUrl || speed === 1) return;
+    const timer = setTimeout(() => sendCmd(`speed:${speed}`), 700);
+    return () => clearTimeout(timer);
+  }, [visible, isLive, effectivePlayUrl, speed, sendCmd]);
 
   // Fetch IntroDB Skip Intro / Recap / Outro timestamps for Cinema & Series
   useEffect(() => {
@@ -578,6 +626,7 @@ export default function BhavinNativePlayerModal({
       ) {
         const nextRoute = routeIdxRef.current + 1;
         routeIdxRef.current = nextRoute;
+        setReconnectCount((c) => c + 1);
         setRouteIdx(nextRoute);
         setIsBuffering(true);
         setStatusBanner(
@@ -592,6 +641,7 @@ export default function BhavinNativePlayerModal({
         failCountRef.current < sources.length - 1
       ) {
         failCountRef.current += 1;
+        setReconnectCount((c) => c + 1);
         const nextIdx = (sourceIdx + 1) % sources.length;
         switchSource(
           nextIdx,
@@ -611,6 +661,7 @@ export default function BhavinNativePlayerModal({
         consecutiveChannelFailsRef.current < 10
       ) {
         consecutiveChannelFailsRef.current += 1;
+        setReconnectCount((c) => c + 1);
         keepBannerOnNextResetRef.current = true;
         setStatusBanner(
           `${errLabel} on ${title} — auto-switching to next channel...`,
@@ -740,7 +791,17 @@ export default function BhavinNativePlayerModal({
           setPositionMs(p);
           setDurationMs(d);
           setIsPlaying(Boolean(msg.isPlaying));
-          setIsBuffering(Boolean(msg.isBuffering));
+          const bufferingNow = Boolean(msg.isBuffering);
+          if (
+            bufferingNow &&
+            !prevBufferingRef.current &&
+            hasPlayedRef.current
+          ) {
+            setBufferCount((c) => c + 1);
+          }
+          prevBufferingRef.current = bufferingNow;
+          if (msg.isPlaying) hasPlayedRef.current = true;
+          setIsBuffering(bufferingNow);
           if (msg.height && msg.height > 0) {
             const fpsStr =
               showFrameRate && msg.fps && msg.fps > 1
@@ -863,6 +924,77 @@ export default function BhavinNativePlayerModal({
     );
   }, []);
 
+  // Auto-apply remembered audio/subtitle language once per open/source,
+  // as soon as the native track list (or external subtitles) is known.
+  // Manual picks in the drawers update the saved preference and are not
+  // fought: the applied-key for this source is already set by then.
+  useEffect(() => {
+    if (!visible) return;
+    const key = `${title}|${sourceIdx}`;
+    if (savedAudioLanguage && audioLangAppliedKeyRef.current !== key) {
+      const track = findTrackByLanguage(audioTracks, savedAudioLanguage);
+      if (track) {
+        audioLangAppliedKeyRef.current = key;
+        if (!track.selected) {
+          sendCmd(`selectAudio:${track.groupIndex}:${track.trackIndex}`);
+        }
+      }
+    }
+    if (
+      savedSubtitleLanguage &&
+      savedSubtitleLanguage !== "auto" &&
+      subtitleLangAppliedKeyRef.current !== key
+    ) {
+      if (savedSubtitleLanguage === "off") {
+        subtitleLangAppliedKeyRef.current = key;
+        setActiveExtSubUrl(undefined);
+        sendCmd("selectSubtitle:off");
+      } else {
+        const embedded = findTrackByLanguage(subTracks, savedSubtitleLanguage);
+        const external = externalSubtitles.find((es) =>
+          languageMatchesPreference(es.lang, es.lang, savedSubtitleLanguage),
+        );
+        if (embedded) {
+          subtitleLangAppliedKeyRef.current = key;
+          setActiveExtSubUrl(undefined);
+          if (!embedded.selected) {
+            sendCmd(
+              `selectSubtitle:${embedded.groupIndex}:${embedded.trackIndex}`,
+            );
+          }
+        } else if (external) {
+          subtitleLangAppliedKeyRef.current = key;
+          setActiveExtSubUrl(external.url);
+        } else if (subTracks.length > 0) {
+          // Track list is known and has no match: stop retrying.
+          subtitleLangAppliedKeyRef.current = key;
+        }
+      }
+    }
+  }, [
+    visible,
+    title,
+    sourceIdx,
+    savedAudioLanguage,
+    savedSubtitleLanguage,
+    audioTracks,
+    subTracks,
+    externalSubtitles,
+    sendCmd,
+  ]);
+
+  const healthLine = streamHealthLine({
+    routeLabel: effectivePlayUrl ? describeStreamRoute(effectivePlayUrl) : "",
+    isBuffering,
+    isPlaying,
+    bufferCount,
+    reconnectCount,
+    sourceIndex: sourceIdx,
+    sourceCount: sources.length,
+    routeIndex: routeIdx,
+    routeCount: playRoutes.length,
+  });
+
   const displayPosMs = scrubMs !== null ? scrubMs : positionMs;
   const progressRatio =
     !isLive && durationMs > 0
@@ -931,9 +1063,21 @@ export default function BhavinNativePlayerModal({
                 bottom: 0,
                 alignItems: "center",
                 justifyContent: "center",
+                gap: 10,
+                paddingHorizontal: 24,
               }}
             >
               <ActivityIndicator size="large" color={PLAYER_ACCENT} />
+              <Text
+                style={{
+                  color: "#d1d5db",
+                  fontSize: 12,
+                  fontWeight: "700",
+                  textAlign: "center",
+                }}
+              >
+                {healthLine}
+              </Text>
             </View>
           )}
 
@@ -1269,6 +1413,17 @@ export default function BhavinNativePlayerModal({
                   style={{ color: "#d1d5db", fontSize: 12, marginTop: 2 }}
                 >
                   {[subtitle, activeSource?.label].filter(Boolean).join(" · ")}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: PLAYER_ACCENT_TEXT,
+                    fontSize: 10.5,
+                    fontWeight: "700",
+                    marginTop: 1,
+                  }}
+                >
+                  {healthLine}
                 </Text>
               </View>
 
@@ -2113,6 +2268,9 @@ export default function BhavinNativePlayerModal({
                           sendCmd(
                             `selectAudio:${at.groupIndex}:${at.trackIndex}`,
                           );
+                          setSavedAudioLanguage(
+                            languagePreferenceFromTrack(at.language, at.label),
+                          );
                           setDrawer("none");
                         }}
                         style={{
@@ -2248,6 +2406,7 @@ export default function BhavinNativePlayerModal({
                     onPress={() => {
                       setActiveExtSubUrl(undefined);
                       sendCmd("selectSubtitle:off");
+                      setSavedSubtitleLanguage("off");
                       setDrawer("none");
                     }}
                     style={{
@@ -2268,6 +2427,10 @@ export default function BhavinNativePlayerModal({
                       onPress={() => {
                         sendCmd(
                           `selectSubtitle:${st.groupIndex}:${st.trackIndex}`,
+                        );
+                        setActiveExtSubUrl(undefined);
+                        setSavedSubtitleLanguage(
+                          languagePreferenceFromTrack(st.language, st.label),
                         );
                         setDrawer("none");
                       }}
@@ -2297,6 +2460,7 @@ export default function BhavinNativePlayerModal({
                       key={`ext-${es.id}-${i}`}
                       onPress={() => {
                         setActiveExtSubUrl(es.url);
+                        setSavedSubtitleLanguage(es.lang);
                         setDrawer("none");
                       }}
                       style={{
@@ -2334,6 +2498,7 @@ export default function BhavinNativePlayerModal({
                     key={sp}
                     onPress={() => {
                       setSpeed(sp);
+                      setSavedSpeed(sp);
                       sendCmd(`speed:${sp}`);
                       setDrawer("none");
                     }}
@@ -2366,6 +2531,12 @@ export default function BhavinNativePlayerModal({
                       setSleepEndAt(
                         mins > 0 ? Date.now() + mins * 60_000 : null,
                       );
+                      setStatusBanner(
+                        mins > 0
+                          ? `Sleep timer on — playback stops in ${mins} minutes`
+                          : "Sleep timer off",
+                      );
+                      setTimeout(() => setStatusBanner(null), 2800);
                       setDrawer("none");
                     }}
                     style={{

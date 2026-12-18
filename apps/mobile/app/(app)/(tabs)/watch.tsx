@@ -11,6 +11,7 @@ import HardDrive from "lucide-react-native/icons/hard-drive";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Mic from "lucide-react-native/icons/mic";
+import Moon from "lucide-react-native/icons/moon";
 import Play from "lucide-react-native/icons/play";
 import RadioIcon from "lucide-react-native/icons/radio";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
@@ -51,6 +52,7 @@ import {
   BhavinOneCalendarView,
   BhavinSportsHubView,
 } from "@/components/bhavin/BhavinSportsAndCalendarViews";
+import BhavinTonightView from "@/components/bhavin/BhavinTonightView";
 import {
   BhavinActorFilmographyModal,
   BhavinCategoryBuilderModal,
@@ -109,6 +111,7 @@ import useBhavinSettings, {
 } from "@/stores/bhavinSettings";
 
 type WatchMode =
+  | "tonight"
   | "livetv"
   | "epg"
   | "sports"
@@ -979,6 +982,19 @@ export default function BhavinWatchTabScreen() {
     [sportsChannels, visibleChannels, persistMultiLineup],
   );
 
+  const addChannelToMultiview = useCallback(
+    (ch: BhavinIptvChannel) => {
+      setMultiSlots((prev) => {
+        const next = [...prev];
+        next[0] = ch;
+        persistMultiLineup(next);
+        return next;
+      });
+      setMode("multiview");
+    },
+    [persistMultiLineup],
+  );
+
   const openEpgGuide = useCallback(async (ch: BhavinIptvChannel) => {
     setEpgModalChannel(ch);
     setEpgLoading(true);
@@ -1780,6 +1796,7 @@ export default function BhavinWatchTabScreen() {
         >
           {(
             [
+              { id: "tonight", label: "Tonight", Icon: Moon },
               {
                 id: "livetv",
                 label: isTabletLayout ? "Live TV" : "Live",
@@ -1955,6 +1972,35 @@ export default function BhavinWatchTabScreen() {
           </View>
         )}
       </View>
+
+      {/* ==================== MODE 0: TONIGHT PLANNER ==================== */}
+      {mode === "tonight" && (
+        <BhavinTonightView
+          visibleChannels={visibleChannels}
+          bottomPad={bottomPad}
+          favouriteIds={iptvFavoriteIds}
+          recentIds={iptvRecentIds}
+          reminders={iptvReminders}
+          continueWatching={continueWatchingList}
+          cinemaRows={orderedCinemaRows}
+          watchlistCount={watchlist.length}
+          onPlayChannel={(ch, matchOverlay) =>
+            openChannelPlayer(ch, matchOverlay)
+          }
+          onAddToMultiview={addChannelToMultiview}
+          onRecordChannel={(ch, title, startSec, stopSec) =>
+            void handleScheduleDvr(ch, title, startSec, stopSec)
+          }
+          onOpenCinema={(card) => {
+            setMode("cinema");
+            void openCinemaDetail(card);
+          }}
+          onOpenMode={(nextMode) => {
+            setPreviewChannel(null);
+            setMode(nextMode);
+          }}
+        />
+      )}
 
       {/* ==================== MODE 1: TIVIMATE LIVE TV + MINI-PREVIEW + EPG ==================== */}
       {mode === "livetv" && (
@@ -3734,15 +3780,10 @@ export default function BhavinWatchTabScreen() {
           onPlayChannel={(ch, matchOverlay) =>
             openChannelPlayer(ch, matchOverlay)
           }
-          onAddToMultiview={(ch) => {
-            setMultiSlots((prev) => {
-              const next = [...prev];
-              next[0] = ch;
-              persistMultiLineup(next);
-              return next;
-            });
-            setMode("multiview");
-          }}
+          onAddToMultiview={addChannelToMultiview}
+          onRecordChannel={(ch, title, startSec, stopSec) =>
+            void handleScheduleDvr(ch, title, startSec, stopSec)
+          }
           onLaunchSixSports={() => {
             fillSixMultiview("sports");
             setMultiviewLayout("1+5");

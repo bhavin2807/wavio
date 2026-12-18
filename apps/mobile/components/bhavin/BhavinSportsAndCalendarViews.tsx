@@ -23,6 +23,7 @@ import type {
   BhavinCinemaCard,
   BhavinIptvChannel,
 } from "@/services/bhavinMediaHub";
+import { matchChannelsByNameTokens } from "@/services/bhavinTonight";
 import {
   BHAVIN_SPORTS_LEAGUES,
   type BhavinSportsEvent,
@@ -50,6 +51,12 @@ interface BhavinSportsHubViewProps {
     matchOverlay?: BhavinLiveMatchOverlay,
   ) => void;
   onAddToMultiview: (ch: BhavinIptvChannel) => void;
+  onRecordChannel?: (
+    ch: BhavinIptvChannel,
+    title: string,
+    startSec: number,
+    stopSec: number,
+  ) => void;
   onLaunchSixSports: () => void;
   onPlayHighlight: (query: string, title: string) => void;
 }
@@ -60,6 +67,7 @@ export function BhavinSportsHubView({
   bottomPad,
   onPlayChannel,
   onAddToMultiview,
+  onRecordChannel,
   onLaunchSixSports,
   onPlayHighlight,
 }: BhavinSportsHubViewProps) {
@@ -68,6 +76,7 @@ export function BhavinSportsHubView({
   const [loading, setLoading] = useState(false);
   const [events, setEvents] = useState<BhavinSportsEvent[]>([]);
   const [myTeamsOnly, setMyTeamsOnly] = useState(false);
+  const [selectedFixture, setSelectedFixture] = useState<string | null>(null);
 
   // League Table / Standings Modal
   const [tableModalOpen, setTableModalOpen] = useState(false);
@@ -84,6 +93,9 @@ export function BhavinSportsHubView({
   );
   const hideScores = useBhavinSettings((s) => s.sportsHideScores);
   const setHideScores = useBhavinSettings((s) => s.setSportsHideScores);
+  const setCalendarHideSpoilers = useBhavinSettings(
+    (s) => s.setCalendarHideSpoilers,
+  );
   const iptvReminders = useBhavinSettings((s) => s.iptvReminders);
   const toggleIptvReminder = useBhavinSettings((s) => s.toggleIptvReminder);
 
@@ -144,10 +156,39 @@ export function BhavinSportsHubView({
     [visibleChannels],
   );
 
+  const spoilerSafeStatus = (ev: BhavinSportsEvent) =>
+    hideScores
+      ? ev.status === "in"
+        ? "LIVE"
+        : ev.status === "post"
+          ? "FINISHED"
+          : "UPCOMING"
+      : ev.statusText;
+
+  // Pre-matched channel from the feed, else fall back to matching the
+  // fixture's team/broadcast/league name tokens against loaded channels.
+  const matchForFixture = useCallback(
+    (ev: BhavinSportsEvent): BhavinIptvChannel | null => {
+      const preMatched = ev.channels[0]
+        ? channelById.get(ev.channels[0].id)
+        : undefined;
+      if (preMatched) return preMatched;
+      return (
+        matchChannelsByNameTokens(visibleChannels, [
+          ev.homeTeam,
+          ev.awayTeam,
+          ...ev.broadcasts,
+          ev.leagueName,
+        ])[0] ?? null
+      );
+    },
+    [channelById, visibleChannels],
+  );
+
   const launchGameChannel = (ev: BhavinSportsEvent, matchedId?: string) => {
-    const targetId = matchedId ?? ev.channels[0]?.id;
-    const ch =
-      (targetId ? channelById.get(targetId) : undefined) ?? sportsChannels[0];
+    const ch = matchedId
+      ? channelById.get(matchedId)
+      : (matchForFixture(ev) ?? sportsChannels[0]);
     if (!ch) return;
     onPlayChannel(ch, {
       league: ev.leagueName,
@@ -155,7 +196,7 @@ export function BhavinSportsHubView({
       awayTeam: ev.awayTeam,
       homeScore: hideScores ? "—" : ev.homeScore,
       awayScore: hideScores ? "—" : ev.awayScore,
-      statusText: ev.statusText,
+      statusText: spoilerSafeStatus(ev),
     });
   };
 
@@ -268,7 +309,10 @@ export function BhavinSportsHubView({
             </Pressable>
 
             <Pressable
-              onPress={() => setHideScores(!hideScores)}
+              onPress={() => {
+                setHideScores(!hideScores);
+                setCalendarHideSpoilers(!hideScores);
+              }}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -464,8 +508,8 @@ export function BhavinSportsHubView({
                         }}
                       >
                         {isLive
-                          ? `● ${ev.statusText || "LIVE"}`
-                          : ev.statusText || "UPCOMING"}
+                          ? `● ${spoilerSafeStatus(ev) || "LIVE"}`
+                          : spoilerSafeStatus(ev) || "UPCOMING"}
                       </Text>
                     </View>
                     <Text
@@ -514,9 +558,15 @@ export function BhavinSportsHubView({
                   </View>
                 </View>
 
-                {/* Scoreboard Row */}
+                {/* Scoreboard Row: tap a fixture to choose Watch / Multiview / Record */}
                 <Pressable
-                  onPress={() => launchGameChannel(ev)}
+                  onPress={() =>
+                    setSelectedFixture((cur) =>
+                      cur === `${ev.leagueId}-${ev.id}`
+                        ? null
+                        : `${ev.leagueId}-${ev.id}`,
+                    )
+                  }
                   style={{ gap: 6 }}
                 >
                   <View
@@ -611,6 +661,79 @@ export function BhavinSportsHubView({
                     </View>
                   ) : null}
                 </Pressable>
+
+                {selectedFixture === `${ev.leagueId}-${ev.id}` &&
+                  (() => {
+                    const matched = matchForFixture(ev);
+                    const recStart = Math.max(
+                      Math.floor(Date.now() / 1000),
+                      startUnix,
+                    );
+                    return (
+                      <View style={{ gap: 6 }}>
+                        <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                          {matched
+                            ? `Matched channel: ${matched.name}`
+                            : "No matching channel found in your list yet"}
+                        </Text>
+                        <View style={{ flexDirection: "row", gap: 6 }}>
+                          {(
+                            [
+                              {
+                                label: "▶ Watch",
+                                disabled: !matched,
+                                onPress: () => launchGameChannel(ev),
+                              },
+                              {
+                                label: "▦ Multiview",
+                                disabled: !matched,
+                                onPress: () =>
+                                  matched && onAddToMultiview(matched),
+                              },
+                              {
+                                label: "⏺ Record",
+                                disabled: !matched || !onRecordChannel,
+                                onPress: () =>
+                                  matched &&
+                                  onRecordChannel?.(
+                                    matched,
+                                    ev.name,
+                                    recStart,
+                                    recStart + 3 * 3600,
+                                  ),
+                              },
+                            ] as const
+                          ).map((btn) => (
+                            <Pressable
+                              key={btn.label}
+                              disabled={btn.disabled}
+                              onPress={btn.onPress}
+                              style={{
+                                flex: 1,
+                                paddingVertical: 8,
+                                borderRadius: 9,
+                                alignItems: "center",
+                                backgroundColor: btn.disabled
+                                  ? "#1f2636"
+                                  : "#10b981",
+                                opacity: btn.disabled ? 0.55 : 1,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: btn.disabled ? "#9ca3af" : "#000",
+                                  fontSize: 11.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                {btn.label}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      </View>
+                    );
+                  })()}
 
                 {/* Auto-Matched IPTV Channels & Official Highlights */}
                 <View
@@ -1090,6 +1213,7 @@ export function BhavinOneCalendarView({
   const continueWatching = useBhavinSettings((s) => s.continueWatching);
   const hideSpoilers = useBhavinSettings((s) => s.calendarHideSpoilers);
   const setHideSpoilers = useBhavinSettings((s) => s.setCalendarHideSpoilers);
+  const setSportsHideScores = useBhavinSettings((s) => s.setSportsHideScores);
   const followedTeams = useBhavinSettings((s) => s.followedSportsTeams);
 
   useEffect(() => {
@@ -1145,7 +1269,10 @@ export function BhavinOneCalendarView({
             </Text>
           </View>
           <Pressable
-            onPress={() => setHideSpoilers(!hideSpoilers)}
+            onPress={() => {
+              setHideSpoilers(!hideSpoilers);
+              setSportsHideScores(!hideSpoilers);
+            }}
             style={{
               flexDirection: "row",
               alignItems: "center",
@@ -1450,7 +1577,14 @@ export function BhavinOneCalendarView({
                         fontWeight: "900",
                       }}
                     >
-                      {ev.leagueName} · {ev.statusText || "TODAY"}
+                      {ev.leagueName} ·{" "}
+                      {hideSpoilers
+                        ? ev.status === "in"
+                          ? "LIVE"
+                          : ev.status === "post"
+                            ? "FINISHED"
+                            : "UPCOMING"
+                        : ev.statusText || "TODAY"}
                       {isMine ? " · ★ MY TEAM" : ""}
                     </Text>
                     <Text

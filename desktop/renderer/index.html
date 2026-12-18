@@ -37,6 +37,7 @@
           <small id="edition-badge">v6.5 Super-App</small>
         </div>
       </div>
+      <button class="nav-btn" data-view="tonight">🌙 Tonight</button>
       <button class="nav-btn active" data-view="music">🎵 Indian Music &amp; Hi-Res</button>
       <button class="nav-btn" data-view="playlists">🎶 Playlists</button>
       <button class="nav-btn" data-view="ai-playlist">✨ AI Playlist Generator</button>
@@ -104,6 +105,7 @@
         <div id="vid-sub" style="font-size:12px;color:#10b981;"></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
+        <span id="vid-health" title="Stream health" style="font-size:11px;color:#9ca3af;font-weight:700;white-space:nowrap;"></span>
         <span id="vid-toast" style="font-size:11px;color:#6ee7b7;font-weight:700;"></span>
         <button id="vid-audio-mode" class="btn" style="display:none;" title="Toggle Hi-Res FLAC Audio vs YouTube Audio">🔊 Hi-Res FLAC</button>
         <button id="vid-ver-btn" class="btn secondary" style="display:none;" title="Switch Music Video Version">Video 1/5</button>
@@ -129,6 +131,9 @@
         <input id="vid-volume" type="range" min="0" max="100" value="100" title="Volume" style="width:80px;accent-color:#10b981;" />
         <button id="vid-speed" class="btn secondary" title="Playback speed">1×</button>
         <button id="vid-aspect" class="btn secondary" title="Fit / fill / stretch">Fit</button>
+        <button id="vid-cc" class="btn secondary" title="Subtitle language (remembered)">CC Off</button>
+        <button id="vid-audio-lang" class="btn secondary" title="Audio language (remembered)">🔊 GU</button>
+        <button id="vid-sleep" class="btn secondary" title="Sleep timer">🌙 Sleep</button>
         <button id="vid-ch-prev" class="btn secondary" title="Previous channel">CH−</button>
         <button id="vid-ch-next" class="btn secondary" title="Next channel">CH+</button>
         <span id="vid-sync-controls" style="display:none;align-items:center;gap:6px;">
