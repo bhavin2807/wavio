@@ -4100,7 +4100,7 @@ export default function BhavinWatchTabScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 14.5, fontWeight: "900" }}
                   >
-                    TeleDrive (Main) Cloud DVR + Device PVR
+                    TeleDrive Cloud DVR + Device PVR
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
                     Auto-Archives to TeleDrive (/Bhavin-DVR) · Never Uses Google

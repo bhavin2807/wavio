@@ -15,7 +15,7 @@ import {
   teleDriveErrorForStatus,
 } from "@/services/cloudStorage";
 
-// TeleDrive client — the MAIN cloud (see services/cloudStorage.ts).
+// TeleDrive client — optional secondary cloud (see services/cloudStorage.ts).
 //
 // Auth is the signed-in user's own ma.bhavin.lat session token, exactly like
 // the DVR/IPTV calls in services/bhavinMediaHub.ts. No credential is embedded

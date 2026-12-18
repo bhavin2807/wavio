@@ -109,7 +109,7 @@ export default function AutoBackupSettings() {
   };
 
   const handleToggle = async (value: boolean) => {
-    // TeleDrive (Main) needs no folder grant; other providers do.
+    // TeleDrive needs no folder grant; Google Drive (Main)/folder providers do.
     if (value && !toTeleDrive && !folderUri && !(await chooseFolder())) return;
     useAppBase.getState().setAutoBackupEnabled(value);
   };

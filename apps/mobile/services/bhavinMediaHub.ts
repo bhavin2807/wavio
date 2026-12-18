@@ -595,7 +595,7 @@ export async function fetchCinemaSubtitles(
   return rsp.data?.subtitles ?? [];
 }
 
-// Cloud DVR archives to TeleDrive (Main) server-side (/Bhavin-DVR); the
+// Cloud DVR archives to TeleDrive server-side (/Bhavin-DVR); the
 // client only talks to ma.bhavin.lat with the signed-in user's own session.
 // The *Detailed variants surface *why* a call failed — the plain wrappers
 // keep their old shapes for existing callers, but an empty list / false must

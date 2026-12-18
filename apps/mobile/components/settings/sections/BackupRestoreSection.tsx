@@ -33,12 +33,11 @@ import { useAuthBase } from "@/stores/auth";
 import { useServersBase } from "@/stores/servers";
 import { logError } from "@/utils/log";
 
-// TeleDrive (ma.bhavin.lat) is the MAIN cloud and is always listed first;
-// Google Drive is an optional secondary reached through the OS share sheet /
-// document picker (there is no Drive API client, and nothing falls back to
-// Drive silently — its free tier is ~15 GB). A picked device folder remains
-// available for automatic backups. Existing Drive/file restores keep working
-// exactly as before, below the TeleDrive actions.
+// Google Drive is the MAIN cloud and is always listed first (reached through
+// the OS share sheet / document picker — there is no Drive API client).
+// TeleDrive (ma.bhavin.lat) is an optional secondary; its backup/restore/
+// delete actions remain below. A picked device folder remains available for
+// automatic backups. Existing Drive/file restores keep working as before.
 const PROVIDER_LABEL_KEYS: Record<CloudStorageProvider, string> = {
   teledrive: "app.settings.backupSettings.providerTeleDriveLabel",
   "google-drive": "app.settings.backupSettings.providerGoogleDriveLabel",

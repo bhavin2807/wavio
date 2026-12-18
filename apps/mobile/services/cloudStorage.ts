@@ -1,10 +1,10 @@
 // Cloud storage provider policy (pure logic, no native imports so it is
 // unit-testable and safe to import from stores).
 //
-// TeleDrive (the user's own server, ma.bhavin.lat) is the MAIN/default cloud
-// for DVR archives, backup/restore, cloud downloads and sync. Google Drive is
-// an optional secondary only: its free tier is ~15 GB, so nothing may fall
-// back to it silently. There is no Google Drive API client in the app —
+// Google Drive is the MAIN/default cloud for backup/restore, cloud downloads
+// and sync (Bhavin's decision 2026-12-18, despite its ~15 GB free tier).
+// TeleDrive (the user's own server, ma.bhavin.lat) remains available as an
+// optional secondary, and DVR archives still land on TeleDrive server-side. There is no Google Drive API client in the app —
 // "google-drive" means the OS share sheet (export) and the document picker
 // (restore), both of which can reach Drive, plus Android's OS backup.
 // "device-folder" is the SAF folder the user picked for automatic backups /
@@ -12,18 +12,19 @@
 // Google Drive SAF tree could never have been persisted as that choice.
 
 export type CloudStorageProvider =
-  | "teledrive"
   | "google-drive"
+  | "teledrive"
   | "device-folder";
 
-/** Settings order: TeleDrive first, always. */
+/** Settings order: Google Drive (Main) first, TeleDrive secondary. */
 export const CLOUD_STORAGE_PROVIDERS: readonly CloudStorageProvider[] = [
-  "teledrive",
   "google-drive",
+  "teledrive",
   "device-folder",
 ];
 
-export const DEFAULT_CLOUD_STORAGE_PROVIDER: CloudStorageProvider = "teledrive";
+export const DEFAULT_CLOUD_STORAGE_PROVIDER: CloudStorageProvider =
+  "google-drive";
 
 export function isCloudStorageProvider(
   value: unknown,
@@ -58,10 +59,11 @@ export function isGoogleDriveTreeUri(uri: unknown): boolean {
  *
  * - An explicit choice (the user tapped a provider in Settings) always wins,
  *   including an explicit Google Drive choice.
- * - Otherwise TeleDrive is the default — first run and every existing user
- *   who never chose. The one exception: an existing user who already turned
- *   on automatic backups into a folder they picked, or pointed downloads at
- *   a folder, made an explicit destination choice; keep it as
+ * - Otherwise Google Drive is the default — first run and every existing
+ *   user who never chose (including anyone briefly defaulted to TeleDrive
+ *   without choosing it). The one exception: an existing user who already
+ *   turned on automatic backups into a folder they picked, or pointed
+ *   downloads at a folder, made an explicit destination choice; keep it as
  *   "device-folder" instead of silently moving their backups. They can
  *   switch to TeleDrive in Settings with one tap.
  * - A persisted Google Drive folder URI (impossible via the pickers, but

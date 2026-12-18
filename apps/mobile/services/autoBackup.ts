@@ -34,10 +34,10 @@ import { probeWritableTree } from "@/services/writableTree";
 import { useAppBase } from "@/stores/app";
 
 // Daily automatic backups (issue #262). Destination follows the main-cloud
-// provider (stores/app.ts): TeleDrive by default — uploaded to
-// ma.bhavin.lat, no folder needed — or a folder the user picked when they
-// explicitly chose "device-folder" (or Google Drive, which has no API
-// client here and so can only be a picked folder / manual share).
+// provider (stores/app.ts): Google Drive (Main) by default — which has no
+// API client here, so it uses a folder the user picked / manual share — or
+// TeleDrive (optional secondary, uploaded to ma.bhavin.lat, no folder
+// needed) when explicitly chosen, or a picked "device-folder".
 //
 // The OS schedules the run (modules/auto-backup: WorkManager on Android), not
 // a JS timer, so it fires with the app closed. Persisted state only changes

@@ -9,13 +9,13 @@ import {
 } from "@/services/cloudStorage";
 
 describe("cloud storage provider policy", () => {
-  it("lists TeleDrive (Main) first", () => {
-    expect(CLOUD_STORAGE_PROVIDERS[0]).toBe("teledrive");
+  it("lists Google Drive (Main) first", () => {
+    expect(CLOUD_STORAGE_PROVIDERS[0]).toBe("google-drive");
   });
 
-  it("defaults first-run and never-chose existing users to TeleDrive", () => {
+  it("defaults first-run and never-chose existing users to Google Drive", () => {
     expect(resolveCloudStorageProvider({})).toEqual({
-      provider: "teledrive",
+      provider: "google-drive",
       chosen: false,
     });
     expect(
@@ -24,7 +24,7 @@ describe("cloud storage provider policy", () => {
         autoBackupFolderUri: null,
         downloadLocationUri: null,
       }),
-    ).toEqual({ provider: "teledrive", chosen: false });
+    ).toEqual({ provider: "google-drive", chosen: false });
   });
 
   it("keeps an explicit Google Drive choice", () => {
@@ -65,7 +65,7 @@ describe("cloud storage provider policy", () => {
         cloudStorageProvider: "google-drive",
         cloudStorageProviderChosen: false,
       }),
-    ).toEqual({ provider: "teledrive", chosen: false });
+    ).toEqual({ provider: "google-drive", chosen: false });
   });
 });
 

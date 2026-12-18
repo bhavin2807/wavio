@@ -340,10 +340,11 @@ interface AppStore {
   // each run. Clamped to AUTO_BACKUP_KEEP_MIN..MAX.
   autoBackupKeepCount: number;
   setAutoBackupKeepCount: (keepCount: number) => void;
-  // Main cloud for backup/restore, DVR archives, cloud downloads and sync.
-  // TeleDrive (ma.bhavin.lat) is the default; Google Drive is an optional
-  // secondary (share-sheet export / document-picker restore — there is no
-  // Drive API client) and "device-folder" is a picked SAF folder.
+  // Main cloud for backup/restore, cloud downloads and sync.
+  // Google Drive is the default (share-sheet export / document-picker
+  // restore — there is no Drive API client); TeleDrive (ma.bhavin.lat) is an
+  // optional secondary (DVR archives still land there server-side) and
+  // "device-folder" is a picked SAF folder.
   // cloudStorageProviderChosen distinguishes "the user picked this" from
   // "this is just the default", so a future default change never overrides
   // an explicit choice. See resolveCloudStorageProvider for the v5 migration.

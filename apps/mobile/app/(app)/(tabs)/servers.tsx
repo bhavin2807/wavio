@@ -3526,7 +3526,7 @@ export default function BhavinSuperHubScreen() {
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
                   Transfers EQ, Pinned Groups, Sports Teams, Reminders, Folders
-                  & Watchlist in 1 tap. Main cloud backup is TeleDrive (Main) in
+                  & Watchlist in 1 tap. Main cloud backup is Google Drive in
                   Settings → Backup & restore — Google Drive is optional only
                   and never used automatically.
                 </Text>

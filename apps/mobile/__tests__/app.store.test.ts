@@ -284,8 +284,8 @@ describe("app store", () => {
     const persisted = JSON.parse(storage.getItem("app") as string);
     expect(persisted.version).toBe(5);
     expect(persisted.state.autoSignOutOnServerUnreachable).toBe(false);
-    // v5: never chose a cloud provider -> TeleDrive (Main) by default.
-    expect(persisted.state.cloudStorageProvider).toBe("teledrive");
+    // v5: never chose a cloud provider -> Google Drive (Main) by default.
+    expect(persisted.state.cloudStorageProvider).toBe("google-drive");
     expect(persisted.state.cloudStorageProviderChosen).toBe(false);
   });
 
