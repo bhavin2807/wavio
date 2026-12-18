@@ -42,6 +42,22 @@ jobs:
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"
     steps:
+      # Run #42 (86c5199) died with "No space left on device" in both matrix
+      # jobs during assembleRelease. Reclaim runner disk before installing
+      # the Android SDK/NDK and node_modules.
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/share/powershell /usr/local/share/chromium \
+            /opt/microsoft /opt/hostedtoolcache/CodeQL \
+            "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images" \
+            "$ANDROID_HOME/platforms/android-34" "$ANDROID_HOME/platforms/android-35" \
+            "$ANDROID_HOME/build-tools/34.0.0" "$ANDROID_HOME/build-tools/35.0.0" || true
+          sudo docker image prune --all --force || true
+          sudo apt-get clean || true
+          df -h /
+
       - name: Checkout repository
         uses: actions/checkout@v6
 
