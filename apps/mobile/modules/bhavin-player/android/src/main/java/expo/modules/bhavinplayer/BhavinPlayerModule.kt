@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -24,6 +25,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -42,6 +44,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -98,6 +101,12 @@ class BhavinNativeMediaPlayerView(
   private var lastSyncRate: Float = 1.0f
   private var lastSyncDriftMs: Long = 0L
   private var pendingNeedsRebuild: Boolean = false
+  // Last rendered video frame (decoder-stall detection): audio can keep
+  // playing over a frozen picture with position advancing and no error /
+  // buffering event, so JS needs frame advance, not just position.
+  // Written on the playback thread, read by the progress ticker.
+  @Volatile private var lastVideoFramePtsMs: Long = -1L
+  @Volatile private var lastVideoFrameAtMs: Long = 0L
 
   private val pendingLoadRunnable = Runnable {
     if (currentUrl.isNullOrBlank()) return@Runnable
@@ -194,6 +203,11 @@ class BhavinNativeMediaPlayerView(
             if (p.currentLiveOffset == C.TIME_UNSET) -1L else p.currentLiveOffset
           )
           put("isBuffering", p.playbackState == Player.STATE_BUFFERING)
+          put("videoFrameMs", lastVideoFramePtsMs)
+          put(
+            "videoFrameAgeMs",
+            if (lastVideoFrameAtMs > 0L) System.currentTimeMillis() - lastVideoFrameAtMs else -1L
+          )
           put("width", vf?.width ?: 0)
           put("height", vf?.height ?: 0)
           put("fps", if ((vf?.frameRate ?: -1f) > 0f) vf!!.frameRate.toDouble() else 0.0)
@@ -397,6 +411,25 @@ class BhavinNativeMediaPlayerView(
     }
 
     exo.volume = if (isMuted) 0f else 1f
+    // Throttled to ~4/s: JS only needs "frames still advancing", and this
+    // callback runs per rendered frame on the playback thread. Note it
+    // only fires for the default MediaCodec renderer; if an extension
+    // renderer wins, no frames are reported and JS skips the frame check
+    // (frameSeen stays false) rather than false-triggering.
+    exo.setVideoFrameMetadataListener(object : VideoFrameMetadataListener {
+      override fun onVideoFrameAboutToBeRendered(
+        presentationTimeUs: Long,
+        releaseTimeNs: Long,
+        format: Format,
+        mediaFormat: MediaFormat?
+      ) {
+        val now = System.currentTimeMillis()
+        if (now - lastVideoFrameAtMs >= 250L) {
+          lastVideoFrameAtMs = now
+          lastVideoFramePtsMs = presentationTimeUs / 1000L
+        }
+      }
+    })
     exo.addListener(object : Player.Listener {
       override fun onTracksChanged(tracks: Tracks) {
         emitTracks(tracks)
@@ -606,6 +639,8 @@ class BhavinNativeMediaPlayerView(
 
     userPaused = false
     userPausedAtMs = 0L
+    lastVideoFramePtsMs = -1L
+    lastVideoFrameAtMs = 0L
     val startPos = if (!isLiveMode && startPositionMs > 0) startPositionMs else C.TIME_UNSET
     val videoItem = itemBuilder.build()
     val audUrl = currentAudioTrackUrl

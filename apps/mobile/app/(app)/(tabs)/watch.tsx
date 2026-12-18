@@ -1402,9 +1402,13 @@ export default function BhavinWatchTabScreen() {
   const renderMultiviewPane = (slotIdx: number, compact = false) => {
     const ch = multiSlots[slotIdx];
     const sIdx = multiStreamIdxs[slotIdx] ?? 0;
-    const streamUrl = wrapLiveUrl(
-      ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url,
-    );
+    // Unmount multiview players while the fullscreen player is open: an
+    // RN Modal does not unmount what is behind it, so up to 9 lite
+    // ExoPlayers kept decoding/streaming (decoder + bandwidth + panel
+    // connections) against the fullscreen channel — a freeze cause.
+    const streamUrl = playerState.visible
+      ? undefined
+      : wrapLiveUrl(ch?.streams[sIdx]?.url ?? ch?.streams[0]?.url);
     const audioOn = multiAudioSlot === slotIdx;
 
     return (
@@ -2077,7 +2081,7 @@ export default function BhavinWatchTabScreen() {
           )}
           <View style={{ flex: 1 }}>
             {/* TiviMate-Style Live Mini-Preview Window while browsing guide */}
-            {previewChannel && (
+            {previewChannel && !playerState.visible && (
               <View
                 style={{
                   marginHorizontal: 16,

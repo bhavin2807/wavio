@@ -44,6 +44,10 @@ import {
 } from "@/modules/bhavin-player";
 import { setImmersiveFullscreen } from "@/modules/bhavin-webview";
 import {
+  decideLiveFreezeRecovery,
+  LIVE_FREEZE_HEALTHY_RESET_MS,
+} from "@/services/bhavinLiveFreeze";
+import {
   BHAVIN_IPTV_USER_AGENT,
   type BhavinCinemaSubtitle,
   describeStreamRoute,
@@ -144,6 +148,7 @@ export default function BhavinNativePlayerModal({
 }: BhavinNativePlayerModalProps) {
   const defaultAspect = useBhavinSettings((s) => s.videoAspectMode);
   const autoBackup = useBhavinSettings((s) => s.iptvAutoBackup);
+  const autoReconnect = useBhavinSettings((s) => s.iptvAutoReconnect);
   const showFrameRate = useBhavinSettings((s) => s.iptvShowFrameRate);
   const timeshiftEnabled = useBhavinSettings((s) => s.iptvTimeshiftEnabled);
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
@@ -254,6 +259,32 @@ export default function BhavinNativePlayerModal({
   const subtitleLangAppliedKeyRef = useRef("");
   const posRef = useRef(startPositionMs);
   const durRef = useRef(0);
+  // Live freeze watchdog: wall times of last position / rendered-frame
+  // advance. The buffering watchdog below cannot see a READY-state freeze
+  // (dead proxy socket, decoder stall with audio continuing), so this
+  // tracks advance directly. See services/bhavinLiveFreeze.ts.
+  const freezeLastPosAtRef = useRef(Date.now());
+  const freezeLastPosValueRef = useRef(-1);
+  const freezeLastFrameAtRef = useRef(Date.now());
+  const freezeLastFrameValueRef = useRef(-1);
+  const freezeFrameSeenRef = useRef(false);
+  const freezeRouteStartedAtRef = useRef(Date.now());
+  const freezeLastRecoveryAtRef = useRef(0);
+  const freezeConsecutiveRef = useRef(0);
+  const freezeHealthySinceRef = useRef<number | null>(null);
+  const freezeFpsRef = useRef(0);
+  const nativePlayWhenReadyRef = useRef(true);
+  const freezeEffectUrlRef = useRef("");
+  const resetFreezeWatch = useCallback(() => {
+    const now = Date.now();
+    freezeLastPosAtRef.current = now;
+    freezeLastPosValueRef.current = -1;
+    freezeLastFrameAtRef.current = now;
+    freezeLastFrameValueRef.current = -1;
+    freezeFrameSeenRef.current = false;
+    freezeRouteStartedAtRef.current = now;
+    freezeHealthySinceRef.current = null;
+  }, []);
 
   const sendCmd = useCallback((body: string) => {
     cmdSeqRef.current += 1;
@@ -265,8 +296,10 @@ export default function BhavinNativePlayerModal({
     userPausedRef.current = nextPaused;
     setUserPaused(nextPaused);
     setIsPlaying(!nextPaused);
+    // Resuming from a deliberate pause must not look like a freeze.
+    if (!nextPaused) resetFreezeWatch();
     sendCmd(nextPaused ? "pause" : "play");
-  }, [sendCmd]);
+  }, [sendCmd, resetFreezeWatch]);
 
   const seekByLive = useCallback(
     (deltaMs: number) => {
@@ -321,7 +354,17 @@ export default function BhavinNativePlayerModal({
     setPositionMs(startPositionMs);
     posRef.current = startPositionMs;
     failCountRef.current = 0;
-  }, [visible, title, initialSourceIdx, defaultAspect, startPositionMs]);
+    freezeConsecutiveRef.current = 0;
+    freezeLastRecoveryAtRef.current = 0;
+    resetFreezeWatch();
+  }, [
+    visible,
+    title,
+    initialSourceIdx,
+    defaultAspect,
+    startPositionMs,
+    resetFreezeWatch,
+  ]);
 
   // Fix PiP exit stopping playback: whenever returning from Android PiP (AppState active
   // or window expanding back from tiny PiP dimensions), rebind ExoPlayer surface & resume!
@@ -333,6 +376,9 @@ export default function BhavinNativePlayerModal({
     }
     const subApp = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
+        // JS timers pause in background/PiP; stale advance timestamps from
+        // before would otherwise read as an instant freeze on return.
+        resetFreezeWatch();
         setImmersiveFullscreen(true);
         sendCmd("resumeFromPip");
         inPipRef.current = false;
@@ -356,7 +402,7 @@ export default function BhavinNativePlayerModal({
       subApp.remove();
       subDim.remove();
     };
-  }, [visible, sendCmd]);
+  }, [visible, sendCmd, resetFreezeWatch]);
 
   // Immersive landscape fullscreen ignoring camera hole/notch
   useEffect(() => {
@@ -651,8 +697,9 @@ export default function BhavinNativePlayerModal({
         reason ?? `Switched to ${sources[nextIdx]?.label ?? "source"}`,
       );
       setTimeout(() => setStatusBanner(null), 3000);
+      resetFreezeWatch();
     },
-    [sources, isLive],
+    [sources, isLive, resetFreezeWatch],
   );
 
   const triggerAutoFailover = useCallback(
@@ -792,7 +839,13 @@ export default function BhavinNativePlayerModal({
     // A deliberate seek-back re-buffers from the DVR window; give it longer
     // than a cold-start stall before failing over and losing the position.
     const seekGraceMs =
-      isLive && Date.now() - lastLiveSeekAtRef.current < 15000 ? 25000 : 9000;
+      isLive && Date.now() - lastLiveSeekAtRef.current < 15000
+        ? 25000
+        : // A freeze-watchdog reload of the same route gets time to
+          // reconnect before this watchdog escalates to route/backup.
+          isLive && Date.now() - freezeLastRecoveryAtRef.current < 30000
+          ? 20000
+          : 9000;
     const timer = setTimeout(
       () => {
         triggerAutoFailover("Stream timeout");
@@ -812,6 +865,112 @@ export default function BhavinNativePlayerModal({
     triggerAutoFailover,
   ]);
 
+  // Freeze watchdog: position/frame not advancing while live and not
+  // user-paused (incl. no progress events at all — this interval is
+  // independent of native events). Recovery ladder: reload same
+  // channel/route -> next route -> backup source -> backed-off reloads.
+  // Never fights pause/timeshift (position advances when timeshifted-
+  // playing; paused is exempt), an open drawer, or background/PiP.
+  useEffect(() => {
+    if (!visible || !isLive || !effectivePlayUrl) return;
+    // Only a real route/source change resets the stale clocks; effect
+    // re-runs from other deps (drawer, callbacks) must not, or a parent
+    // re-render could keep postponing freeze detection forever.
+    if (freezeEffectUrlRef.current !== effectivePlayUrl) {
+      freezeEffectUrlRef.current = effectivePlayUrl;
+      resetFreezeWatch();
+    }
+    const id = setInterval(() => {
+      const now = Date.now();
+      if (
+        userPausedRef.current ||
+        drawer !== "none" ||
+        AppState.currentState !== "active" ||
+        inPipRef.current ||
+        !nativePlayWhenReadyRef.current
+      ) {
+        // Exempt right now: push the stale clocks forward so the end of
+        // the exemption does not instantly read as a freeze.
+        freezeLastPosAtRef.current = now;
+        freezeLastFrameAtRef.current = now;
+        freezeHealthySinceRef.current = null;
+        return;
+      }
+      const advancing =
+        now - freezeLastPosAtRef.current < 2000 &&
+        (!freezeFrameSeenRef.current ||
+          audioOnly ||
+          now - freezeLastFrameAtRef.current < 2000);
+      if (hasPlayedRef.current && advancing) {
+        if (freezeHealthySinceRef.current === null) {
+          freezeHealthySinceRef.current = now;
+        } else if (
+          now - freezeHealthySinceRef.current >=
+          LIVE_FREEZE_HEALTHY_RESET_MS
+        ) {
+          freezeConsecutiveRef.current = 0;
+          freezeHealthySinceRef.current = now;
+        }
+      } else if (now - freezeLastPosAtRef.current >= 3000) {
+        freezeHealthySinceRef.current = null;
+      }
+      const decision = decideLiveFreezeRecovery({
+        nowMs: now,
+        lastPositionAdvanceAtMs: freezeLastPosAtRef.current,
+        lastFrameAdvanceAtMs: freezeFrameSeenRef.current
+          ? freezeLastFrameAtRef.current
+          : null,
+        frameSeen: freezeFrameSeenRef.current,
+        fps: freezeFpsRef.current,
+        audioOnly,
+        userPaused: userPausedRef.current,
+        isBuffering: prevBufferingRef.current,
+        hasPlayed: hasPlayedRef.current,
+        routeStartedAtMs: freezeRouteStartedAtRef.current,
+        lastSeekAtMs: lastLiveSeekAtRef.current,
+        lastRecoveryAtMs: freezeLastRecoveryAtRef.current,
+        consecutiveRecoveries: freezeConsecutiveRef.current,
+        hasNextRouteOrBackup:
+          routeIdxRef.current + 1 < playRoutes.length ||
+          (autoBackup &&
+            sources.length > 1 &&
+            failCountRef.current < sources.length - 1),
+        autoReconnect,
+        appActive: AppState.currentState === "active" && !inPipRef.current,
+        drawerOpen: drawer !== "none",
+      });
+      if (decision.action === "none") return;
+      const attempt = freezeConsecutiveRef.current + 1;
+      freezeConsecutiveRef.current = attempt;
+      freezeLastRecoveryAtRef.current = now;
+      freezeHealthySinceRef.current = null;
+      resetFreezeWatch();
+      setIsBuffering(true);
+      if (decision.action === "failover") {
+        // Existing ladder: next route, then backup source.
+        triggerAutoFailover("Frozen — reconnecting");
+      } else {
+        setReconnectCount((c) => c + 1);
+        setStatusBanner(`Frozen — reconnecting… (attempt ${attempt})`);
+        sendCmd("reload");
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [
+    visible,
+    isLive,
+    effectivePlayUrl,
+    drawer,
+    audioOnly,
+    autoReconnect,
+    autoBackup,
+    playRoutes.length,
+    sources.length,
+    triggerAutoFailover,
+    sendCmd,
+    resetFreezeWatch,
+  ]);
+
   const handlePlayerEvent = useCallback(
     (ev: BhavinPlayerEvent) => {
       try {
@@ -824,6 +983,7 @@ export default function BhavinNativePlayerModal({
           seekable?: boolean;
           liveOffsetMs?: number;
           isBuffering?: boolean;
+          videoFrameMs?: number;
           width?: number;
           height?: number;
           fps?: number;
@@ -840,6 +1000,34 @@ export default function BhavinNativePlayerModal({
         if (msg.type === "progress") {
           const p = msg.positionMs ?? 0;
           const d = msg.durationMs ?? 0;
+          // Freeze-watchdog advance tracking (live only).
+          if (isLive) {
+            const nowMs = Date.now();
+            if (typeof msg.playWhenReady === "boolean") {
+              nativePlayWhenReadyRef.current = msg.playWhenReady;
+            }
+            if (msg.fps && msg.fps > 0) freezeFpsRef.current = msg.fps;
+            if (
+              freezeLastPosValueRef.current < 0 ||
+              p > freezeLastPosValueRef.current + 250 ||
+              p < freezeLastPosValueRef.current - 5000
+            ) {
+              freezeLastPosValueRef.current = p;
+              freezeLastPosAtRef.current = nowMs;
+            }
+            const frameMs = msg.videoFrameMs;
+            if (typeof frameMs === "number" && frameMs >= 0) {
+              if (
+                !freezeFrameSeenRef.current ||
+                frameMs > freezeLastFrameValueRef.current + 250 ||
+                frameMs < freezeLastFrameValueRef.current - 5000
+              ) {
+                freezeFrameSeenRef.current = true;
+                freezeLastFrameValueRef.current = frameMs;
+                freezeLastFrameAtRef.current = nowMs;
+              }
+            }
+          }
           posRef.current = p;
           durRef.current = d;
           setPositionMs(p);
@@ -1812,7 +2000,10 @@ export default function BhavinNativePlayerModal({
                 )}
 
                 <Pressable
-                  onPress={() => sendCmd("reload")}
+                  onPress={() => {
+                    resetFreezeWatch();
+                    sendCmd("reload");
+                  }}
                   style={{
                     width: 34,
                     height: 34,
@@ -2074,6 +2265,8 @@ export default function BhavinNativePlayerModal({
                         userPausedRef.current = false;
                         setUserPaused(false);
                         setIsPlaying(true);
+                        lastLiveSeekAtRef.current = Date.now();
+                        resetFreezeWatch();
                         sendCmd("liveEdge");
                       }}
                       style={{
