@@ -93,6 +93,7 @@ class BhavinNativeMediaPlayerView(
   private var pinchZoomEnabled: Boolean = true
   private var zoomScale: Float = 1.0f
   private var userPaused: Boolean = false
+  private var userPausedAtMs: Long = 0L
   private var lastSyncHardSeekAt: Long = 0L
   private var lastSyncRate: Float = 1.0f
   private var lastSyncDriftMs: Long = 0L
@@ -183,6 +184,15 @@ class BhavinNativeMediaPlayerView(
           put("durationMs", if (p.duration == C.TIME_UNSET) 0L else p.duration.coerceAtLeast(0L))
           put("bufferedMs", p.bufferedPosition.coerceAtLeast(0L))
           put("isPlaying", p.isPlaying)
+          put("playWhenReady", p.playWhenReady)
+          // Live timeshift: raw MPEG-TS windows are NOT seekable in ExoPlayer
+          // (seekTo is dropped / resets to the live edge); HLS windows are.
+          // JS uses this to explain instead of silently doing nothing.
+          put("seekable", p.isCurrentWindowSeekable)
+          put(
+            "liveOffsetMs",
+            if (p.currentLiveOffset == C.TIME_UNSET) -1L else p.currentLiveOffset
+          )
           put("isBuffering", p.playbackState == Player.STATE_BUFFERING)
           put("width", vf?.width ?: 0)
           put("height", vf?.height ?: 0)
@@ -301,10 +311,13 @@ class BhavinNativeMediaPlayerView(
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     } else if (isLiveMode) {
-      // Ultra-low-latency Live TV with 2-minute live timeshift/rewind back-buffer!
+      // Live TV timeshift: 60s forward buffer so pausing keeps downloading
+      // (a 15s cap meant resume after a short pause hit a dead/stale socket
+      // and the JS watchdog failed over to a backup/next channel), plus a
+      // 60s back-buffer for instant seek-back inside the HLS window.
       DefaultLoadControl.Builder()
-        .setBufferDurationsMs(1000, 15000, 350, 750)
-        .setBackBuffer(120_000, true)
+        .setBufferDurationsMs(1000, 60_000, 350, 750)
+        .setBackBuffer(60_000, true)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     } else {
@@ -561,6 +574,21 @@ class BhavinNativeMediaPlayerView(
     val exo = player ?: return
 
     val itemBuilder = MediaItem.Builder().setUri(Uri.parse(u))
+    if (isLiveMode && !isLiteMode && !isUltraLiteMode) {
+      // Timeshift must stick: default live config speed-adjusts (0.97-1.03x)
+      // back to the target offset and force-seeks to the live edge once the
+      // offset exceeds maxOffset, undoing pause/rewind. Pin speed to 1x and
+      // allow up to 10 minutes behind live; "● LIVE" rejoins the edge.
+      itemBuilder.setLiveConfiguration(
+        MediaItem.LiveConfiguration.Builder()
+          .setTargetOffsetMs(15_000)
+          .setMinOffsetMs(6_000)
+          .setMaxOffsetMs(600_000)
+          .setMinPlaybackSpeed(1.0f)
+          .setMaxPlaybackSpeed(1.0f)
+          .build()
+      )
+    }
     val sub = currentSubUrl
     if (!sub.isNullOrBlank()) {
       val mime = when {
@@ -577,6 +605,7 @@ class BhavinNativeMediaPlayerView(
     }
 
     userPaused = false
+    userPausedAtMs = 0L
     val startPos = if (!isLiveMode && startPositionMs > 0) startPositionMs else C.TIME_UNSET
     val videoItem = itemBuilder.build()
     val audUrl = currentAudioTrackUrl
@@ -781,7 +810,17 @@ class BhavinNativeMediaPlayerView(
     mainHandler.post {
       when (action) {
         "play" -> {
+          val pausedForMs =
+            if (userPausedAtMs > 0L) System.currentTimeMillis() - userPausedAtMs else 0L
           userPaused = false
+          userPausedAtMs = 0L
+          if (isLiveMode && pausedForMs > 30_000L && !exo.isCurrentWindowSeekable) {
+            // Raw TS cannot timeshift: after a long pause the socket is stale
+            // and resuming just stalls until failover skips the channel.
+            // Rejoin at the live edge with a fresh connection instead.
+            loadCurrentMedia()
+            return@post
+          }
           if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) {
             exo.prepare()
           }
@@ -790,6 +829,7 @@ class BhavinNativeMediaPlayerView(
         }
         "pause" -> {
           userPaused = true
+          userPausedAtMs = System.currentTimeMillis()
           exo.playWhenReady = false
           exo.pause()
         }
@@ -818,11 +858,31 @@ class BhavinNativeMediaPlayerView(
         }
         "seekBy" -> {
           val delta = parts.getOrNull(1)?.toLongOrNull() ?: return@post
-          val nextPos = (exo.currentPosition + delta).coerceAtLeast(0L)
+          if (!exo.isCurrentWindowSeekable) {
+            // Progressive MPEG-TS: no seekable window, seekTo would be
+            // dropped/reset. Tell JS so it can say so instead of faking it.
+            emitEvent(JSONObject().put("type", "timeshiftUnavailable"))
+            return@post
+          }
+          var nextPos = (exo.currentPosition + delta).coerceAtLeast(0L)
+          val dur = exo.duration
+          if (dur != C.TIME_UNSET && dur > 0L) {
+            // Stay inside the DVR window (leave a small live-edge margin).
+            nextPos = nextPos.coerceAtMost((dur - 500L).coerceAtLeast(0L))
+          }
           exo.seekTo(nextPos)
         }
         "liveEdge" -> {
-          exo.seekToDefaultPosition()
+          userPaused = false
+          userPausedAtMs = 0L
+          if (exo.isCurrentWindowSeekable) {
+            exo.seekToDefaultPosition()
+            exo.playWhenReady = true
+            exo.play()
+          } else {
+            // Unseekable TS: only a fresh load rejoins the live edge.
+            loadCurrentMedia()
+          }
         }
         "videoEnabled" -> {
           val enableVid = parts.getOrNull(1) != "false"

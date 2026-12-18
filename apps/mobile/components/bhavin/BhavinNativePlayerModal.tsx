@@ -214,6 +214,13 @@ export default function BhavinNativePlayerModal({
   const [drawer, setDrawer] = useState<DrawerMode>("none");
   const [command, setCommand] = useState("");
   const [isPlaying, setIsPlaying] = useState(true);
+  // User-intended pause (live timeshift). Distinct from native isPlaying,
+  // which is also false while buffering: the stall watchdog / failover must
+  // never fire while the user has deliberately paused or rewound live TV.
+  const [userPaused, setUserPaused] = useState(false);
+  const userPausedRef = useRef(false);
+  const lastLiveSeekAtRef = useRef(0);
+  const [liveOffsetMs, setLiveOffsetMs] = useState(-1);
   const [isBuffering, setIsBuffering] = useState(true);
   const [positionMs, setPositionMs] = useState(startPositionMs);
   const [durationMs, setDurationMs] = useState(0);
@@ -253,6 +260,22 @@ export default function BhavinNativePlayerModal({
     setCommand(`${cmdSeqRef.current}:${body}`);
   }, []);
 
+  const togglePlayPause = useCallback(() => {
+    const nextPaused = !userPausedRef.current;
+    userPausedRef.current = nextPaused;
+    setUserPaused(nextPaused);
+    setIsPlaying(!nextPaused);
+    sendCmd(nextPaused ? "pause" : "play");
+  }, [sendCmd]);
+
+  const seekByLive = useCallback(
+    (deltaMs: number) => {
+      lastLiveSeekAtRef.current = Date.now();
+      sendCmd(`seekBy:${deltaMs}`);
+    },
+    [sendCmd],
+  );
+
   // Reset state whenever modal opens or content/channel changes
   useEffect(() => {
     if (!visible) {
@@ -271,6 +294,9 @@ export default function BhavinNativePlayerModal({
     setAspectMode(defaultAspect);
     setDrawer("none");
     setShowHud(true);
+    setUserPaused(false);
+    userPausedRef.current = false;
+    setLiveOffsetMs(-1);
     setIsBuffering(true);
     if (keepBannerOnNextResetRef.current) {
       // Auto channel-skip after failures: keep health counters running.
@@ -350,7 +376,11 @@ export default function BhavinNativePlayerModal({
 
   const activeSource = sources[sourceIdx] ?? sources[0] ?? null;
   // Ordered playback routes for the active source. Android/ExoPlayer plays
-  // the raw stream (incl. MPEG-TS) so it keeps the single existing route.
+  // the raw stream (incl. MPEG-TS) — but a progressive TS window is not
+  // seekable in ExoPlayer, so pause/rewind timeshift silently did nothing.
+  // With timeshift enabled Android therefore tries the panel's HLS variant
+  // first (seekable DVR window) and falls back to raw TS on error/stall via
+  // the route chain below. Timeshift off keeps low-latency raw TS only.
   // iOS/AVPlayer cannot play raw TS and panels often whitelist only the
   // Android player's UA, so iOS tries: HLS variant (respecting VPN mode) →
   // original (respecting VPN mode) → HLS via VPN proxy → HLS direct →
@@ -368,7 +398,13 @@ export default function BhavinNativePlayerModal({
         authUsername,
         authPassword,
       );
-    if (Platform.OS !== "ios") return [wrap(raw)];
+    if (Platform.OS !== "ios") {
+      if (!timeshiftEnabled) return [wrap(raw)];
+      const hlsAndroid = iosHlsVariantUrl(raw);
+      return hlsAndroid
+        ? [...new Set([wrap(hlsAndroid), wrap(raw)])]
+        : [wrap(raw)];
+    }
     const hls = iosHlsVariantUrl(raw);
     const forceVpn = (u: string) =>
       wrapBhavinVpnStreamUrl(
@@ -388,6 +424,7 @@ export default function BhavinNativePlayerModal({
   }, [
     activeSource?.url,
     isLive,
+    timeshiftEnabled,
     vpnMode,
     vpnAllowLan,
     authUsername,
@@ -601,6 +638,9 @@ export default function BhavinNativePlayerModal({
       if (!isLive && posRef.current > 2000) {
         setResumeOffsetMs(posRef.current);
       }
+      setUserPaused(false);
+      userPausedRef.current = false;
+      setLiveOffsetMs(-1);
       setSourceIdx(nextIdx);
       setRouteIdx(0);
       routeIdxRef.current = 0;
@@ -617,13 +657,17 @@ export default function BhavinNativePlayerModal({
 
   const triggerAutoFailover = useCallback(
     (errLabel: string) => {
-      // Layer 0 (iOS live): same source, next route (HLS/direct/VPN variant)
+      // Never fail over / skip channel while the user has paused (timeshift):
+      // a paused live stream buffering or erroring is not a dead channel.
+      if (userPausedRef.current) {
+        setIsBuffering(false);
+        setStatusBanner(`${errLabel} — paused, tap Play to resume.`);
+        return;
+      }
+      // Layer 0 (live): same source, next route (HLS/direct/VPN variant)
       // before touching backup sources — format/UA blocks are route-specific.
-      if (
-        Platform.OS === "ios" &&
-        isLive &&
-        routeIdxRef.current + 1 < playRoutes.length
-      ) {
+      // Android uses this too now: HLS (timeshift) → raw TS fallback.
+      if (isLive && routeIdxRef.current + 1 < playRoutes.length) {
         const nextRoute = routeIdxRef.current + 1;
         routeIdxRef.current = nextRoute;
         setReconnectCount((c) => c + 1);
@@ -742,16 +786,23 @@ export default function BhavinNativePlayerModal({
   // Buffering stall watchdog: live 9s, movies 14s (AVPlayer hangs on MKV
   // without an error event, so VOD needs this to fail over to next source).
   useEffect(() => {
-    if (!visible || !isBuffering || !activeSource?.url) return;
+    // User-paused (timeshift) live TV may sit in BUFFERING indefinitely
+    // (seek while paused, paused during load) — that must not fail over.
+    if (!visible || userPaused || !isBuffering || !activeSource?.url) return;
+    // A deliberate seek-back re-buffers from the DVR window; give it longer
+    // than a cold-start stall before failing over and losing the position.
+    const seekGraceMs =
+      isLive && Date.now() - lastLiveSeekAtRef.current < 15000 ? 25000 : 9000;
     const timer = setTimeout(
       () => {
         triggerAutoFailover("Stream timeout");
       },
-      isLive ? 9000 : 14000,
+      isLive ? seekGraceMs : 14000,
     );
     return () => clearTimeout(timer);
   }, [
     visible,
+    userPaused,
     isLive,
     isBuffering,
     activeSource?.url,
@@ -769,6 +820,9 @@ export default function BhavinNativePlayerModal({
           positionMs?: number;
           durationMs?: number;
           isPlaying?: boolean;
+          playWhenReady?: boolean;
+          seekable?: boolean;
+          liveOffsetMs?: number;
           isBuffering?: boolean;
           width?: number;
           height?: number;
@@ -790,7 +844,13 @@ export default function BhavinNativePlayerModal({
           durRef.current = d;
           setPositionMs(p);
           setDurationMs(d);
-          setIsPlaying(Boolean(msg.isPlaying));
+          // Label reflects user intent: native isPlaying is false while
+          // buffering, which flipped Pause→Play mid-stall and made the
+          // button send a no-op "play" instead of pausing.
+          setIsPlaying(!userPausedRef.current);
+          if (typeof msg.liveOffsetMs === "number") {
+            setLiveOffsetMs(msg.liveOffsetMs);
+          }
           const bufferingNow = Boolean(msg.isBuffering);
           if (
             bufferingNow &&
@@ -813,7 +873,6 @@ export default function BhavinNativePlayerModal({
             failCountRef.current = 0;
             consecutiveChannelFailsRef.current = 0;
             if (
-              Platform.OS === "ios" &&
               isLive &&
               routeIdxRef.current > 0 &&
               !routeSuccessShownRef.current
@@ -838,6 +897,11 @@ export default function BhavinNativePlayerModal({
             slateSkippedUrlRef.current = activeSource.url;
             triggerAutoFailover("Debrid infringing_file slate skipped");
           }
+        } else if (msg.type === "timeshiftUnavailable") {
+          setStatusBanner(
+            "Timeshift isn't available on this stream (no DVR window) — Pause still works, ● LIVE rejoins live.",
+          );
+          setTimeout(() => setStatusBanner(null), 4000);
         } else if (msg.type === "tracks") {
           setAudioTracks(msg.audio ?? []);
           setVideoTracks(msg.video ?? []);
@@ -862,7 +926,13 @@ export default function BhavinNativePlayerModal({
           } else if (msg.key === "channel_down" && isLive && onChannelStep) {
             onChannelStep(1);
           } else if (msg.key === "play_pause") {
-            sendCmd(isPlaying ? "pause" : "play");
+            togglePlayPause();
+            setShowHud(true);
+          } else if (msg.key === "ff" && isLive && timeshiftEnabled) {
+            seekByLive(10000);
+            setShowHud(true);
+          } else if (msg.key === "rew" && isLive && timeshiftEnabled) {
+            seekByLive(-10000);
             setShowHud(true);
           } else if (msg.key === "ff" && !isLive) {
             const target = Math.min(
@@ -910,7 +980,9 @@ export default function BhavinNativePlayerModal({
       nextEpisodeAutoPlay,
       upNextDismissed,
       onPlayNextEpisode,
-      isPlaying,
+      togglePlayPause,
+      seekByLive,
+      timeshiftEnabled,
       sendCmd,
       onChannelStep,
       effectivePlayUrl,
@@ -1914,7 +1986,7 @@ export default function BhavinNativePlayerModal({
                     <Pressable
                       onPress={() =>
                         isLive
-                          ? sendCmd("seekBy:-10000")
+                          ? seekByLive(-10000)
                           : sendCmd(`seek:${Math.max(0, positionMs - 15000)}`)
                       }
                       style={{
@@ -1941,7 +2013,7 @@ export default function BhavinNativePlayerModal({
                   )}
 
                   <Pressable
-                    onPress={() => sendCmd(isPlaying ? "pause" : "play")}
+                    onPress={togglePlayPause}
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
@@ -1968,7 +2040,7 @@ export default function BhavinNativePlayerModal({
                     <Pressable
                       onPress={() =>
                         isLive
-                          ? sendCmd("seekBy:10000")
+                          ? seekByLive(10000)
                           : sendCmd(
                               `seek:${Math.min(durationMs, positionMs + 15000)}`,
                             )
@@ -1998,7 +2070,12 @@ export default function BhavinNativePlayerModal({
 
                   {isLive && timeshiftEnabled && (
                     <Pressable
-                      onPress={() => sendCmd("liveEdge")}
+                      onPress={() => {
+                        userPausedRef.current = false;
+                        setUserPaused(false);
+                        setIsPlaying(true);
+                        sendCmd("liveEdge");
+                      }}
                       style={{
                         paddingHorizontal: 9,
                         paddingVertical: 7,
@@ -2013,7 +2090,9 @@ export default function BhavinNativePlayerModal({
                           fontWeight: "900",
                         }}
                       >
-                        ● LIVE
+                        {liveOffsetMs > 20000
+                          ? `● LIVE -${Math.round(liveOffsetMs / 1000)}s`
+                          : "● LIVE"}
                       </Text>
                     </Pressable>
                   )}

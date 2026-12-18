@@ -509,7 +509,17 @@ final class BhavinIosMediaPlayerView: ExpoView {
       case "seekBy":
         if let deltaMs = Double(parts.dropFirst().first ?? "") {
           let cur = CMTimeGetSeconds(av.currentTime())
-          let t = CMTime(seconds: max(0, cur + deltaMs / 1000.0), preferredTimescale: 600)
+          var target = max(0, cur + deltaMs / 1000.0)
+          // Live HLS: clamp inside the seekable DVR window — seeking before
+          // it (or past the live edge) with zero tolerance just stalls.
+          if let range = av.currentItem?.seekableTimeRanges.last?.timeRangeValue {
+            let start = CMTimeGetSeconds(range.start)
+            let end = CMTimeGetSeconds(CMTimeRangeGetEnd(range))
+            if start.isFinite && end.isFinite && end > start {
+              target = min(max(target, start), max(start, end - 0.5))
+            }
+          }
+          let t = CMTime(seconds: target, preferredTimescale: 600)
           av.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
           self.audioPlayer?.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
         }
@@ -549,6 +559,8 @@ final class BhavinIosMediaPlayerView: ExpoView {
         if let range = av.currentItem?.seekableTimeRanges.last?.timeRangeValue {
           av.seek(to: CMTimeRangeGetEnd(range))
         }
+        av.play()
+        self.audioPlayer?.play()
       case "speed":
         if let spd = Float(parts.dropFirst().first ?? "") {
           let clamped = min(max(spd, 0.5), 2.5)

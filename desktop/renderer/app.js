@@ -847,10 +847,10 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       hls = new window.Hls({
         lowLatencyMode: false,
         enableWorker: true,
-        maxBufferLength: isMultiview ? 6 : Math.max(30, bufferSeconds || 0),
+        maxBufferLength: isMultiview ? 6 : Math.max(isLive ? 60 : 30, bufferSeconds || 0),
         maxMaxBufferLength: isMultiview ? 12 : Math.max(60, (bufferSeconds || 0) * 2),
         maxBufferSize: isMultiview ? 30 * 1000 * 1000 : 160 * 1000 * 1000,
-        backBufferLength: isMultiview ? 6 : 30,
+        backBufferLength: isMultiview ? 6 : 60,
         capLevelToPlayerSize: isMultiview,
         maxStarvationDelay: isMultiview ? 8 : 4,
         manifestLoadingTimeOut: 10000,
@@ -896,9 +896,12 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
           enableStashBuffer: true,
           stashInitialSize: isMultiview ? 128 : 384,
           autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: isMultiview ? 12 : 25,
-          autoCleanupMinBackwardDuration: 4,
-          liveBufferLatencyChasing: !isMultiview,
+          autoCleanupMaxBackwardDuration: isMultiview ? 12 : 90,
+          autoCleanupMinBackwardDuration: isMultiview ? 4 : 60,
+          // Latency chasing seeks to the live edge whenever >4.5s behind,
+          // which undoes every pause/rewind (timeshift). Off for the main
+          // player; the LIVE button rejoins the edge manually.
+          liveBufferLatencyChasing: false,
           liveMaxLatencyChasing: 4.5,
           fixAudioTimestampGap: true,
         },
@@ -952,7 +955,10 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
           if (!noWatchdogNudge && stuckMs >= 4500 && nudges < 2 && videoEl.buffered && videoEl.buffered.length) {
             try {
               const edge = videoEl.buffered.end(videoEl.buffered.length - 1);
-              if (edge - cur > 0.4) {
+              // Only nudge a stall near the live edge. Far behind = user
+              // timeshifted (paused/rewound); jumping to edge-0.35 would
+              // throw away their position.
+              if (edge - cur > 0.4 && edge - cur <= 12) {
                 videoEl.currentTime = Math.max(0, edge - 0.35);
                 videoEl.play().catch(() => {});
                 nudges += 1;
@@ -960,7 +966,13 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
               }
             } catch {}
           }
-          if (stuckMs >= maxStuck) {
+          // Timeshifted playback gets longer to recover before failover
+          // discards the position.
+          let behindSec = 0;
+          try {
+            if (videoEl.buffered?.length) behindSec = videoEl.buffered.end(videoEl.buffered.length - 1) - cur;
+          } catch {}
+          if (stuckMs >= (isLive && behindSec > 15 ? 20000 : maxStuck)) {
             failOnce("Stalled");
           }
         }
@@ -4055,7 +4067,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     try {
       vEl.currentTime = clamped;
       if (yaEl?.src) yaEl.currentTime = clamped;
-      if (vEl.paused) {
+      // Live seek while paused stays paused (timeshift scrub); VOD resumes.
+      if (vEl.paused && !state.vidCtx?.isLive) {
         vEl.play().catch(() => {});
         if (yaEl?.src) yaEl.play().catch(() => {});
         $("vid-toggle").textContent = "Pause";
@@ -4220,6 +4233,20 @@ window.addEventListener("DOMContentLoaded", async () => {
   };
   vEl.ontimeupdate = () => {
     const dur = getVidDur();
+    if (state.vidCtx?.isLive && !state.vidDragging) {
+      // Live DVR seekbar over the seekable window (HLS playlist / TS buffer).
+      try {
+        if (vEl.seekable?.length) {
+          const start = vEl.seekable.start(0);
+          const end = vEl.seekable.end(vEl.seekable.length - 1);
+          if (end - start > 15) {
+            $("vid-seek").value = String(Math.max(0, Math.min(1000, Math.round(((vEl.currentTime - start) / (end - start)) * 1000))));
+            const behind = Math.max(0, Math.round(end - vEl.currentTime));
+            $("vid-time").textContent = behind > 12 ? `-${behind}s behind live` : "LIVE";
+          }
+        }
+      } catch {}
+    }
     if (!state.vidCtx?.isLive && dur > 0) {
       if (state.vidCtx?.imdbId && dur > 4 && dur < 95 && state.vidCtx.sources.length > 1 && state.vidCtx.failCount < state.vidCtx.sources.length - 1) {
         state.vidCtx.failCount += 1;
@@ -4249,6 +4276,18 @@ window.addEventListener("DOMContentLoaded", async () => {
   const vidSeekEl = $("vid-seek");
   let vidScrubCommitted = true;
   const vidSeekPreview = () => {
+    if (state.vidCtx?.isLive) {
+      try {
+        if (vEl.seekable?.length) {
+          const start = vEl.seekable.start(0);
+          const end = vEl.seekable.end(vEl.seekable.length - 1);
+          const target = start + (Number(vidSeekEl.value) / 1000) * (end - start);
+          $("vid-time").textContent = `-${Math.max(0, Math.round(end - target))}s behind live`;
+          return;
+        }
+      } catch {}
+      return;
+    }
     const dur = getVidDur();
     if (dur > 0) $("vid-time").textContent = `${fmtTime((Number(vidSeekEl.value) / 1000) * dur)} / ${fmtTime(dur)}`;
   };
@@ -4257,7 +4296,18 @@ window.addEventListener("DOMContentLoaded", async () => {
     vidScrubCommitted = true;
     state.vidDragging = false;
     const dur = getVidDur();
-    if (state.vidCtx?.isLive || dur <= 0) return;
+    if (state.vidCtx?.isLive) {
+      // Commit over the live seekable (DVR) window instead of ignoring it.
+      try {
+        if (vEl.seekable?.length) {
+          const start = vEl.seekable.start(0);
+          const end = vEl.seekable.end(vEl.seekable.length - 1);
+          if (end - start > 15) seekVideoTo(start + (Number(vidSeekEl.value) / 1000) * (end - start), "⏪ Timeshift");
+        }
+      } catch {}
+      return;
+    }
+    if (dur <= 0) return;
     const target = (Number(vidSeekEl.value) / 1000) * dur;
     if (state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac && state.vidCtx.seekSongToVideoSec) {
       state.vidCtx.seekSongToVideoSec(target);
