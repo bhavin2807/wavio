@@ -28,6 +28,10 @@ export interface BhavinIptvChannel {
   quality: string;
   streams: BhavinIptvStreamSource[];
   backupCount: number;
+  /** Ids of duplicate entries merged into this channel (client-side). */
+  aliasIds?: string[];
+  /** Distinct stream providers (hosts) behind `streams`, set client-side. */
+  providerCount?: number;
   now?: BhavinEpgProgramme | null;
   next?: BhavinEpgProgramme | null;
 }

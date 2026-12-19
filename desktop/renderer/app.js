@@ -28,11 +28,19 @@ const DSP_PRESETS = [
   { id: "night", name: "Late Night Warm", tag: "Soft", bands: [2.5,2,1.5,0.5,0,-0.5,-1,-1.5,-2,-2] },
 ];
 
+// Corrupt/truncated persisted JSON must not kill the renderer at boot:
+// fall back to signed-out / default prefs instead of throwing here.
+function parseStoredJson(key, fallback) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || "null");
+    return parsed ?? fallback;
+  } catch { return fallback; }
+}
 const state = {
   buildCfg: { edition: "friends", nuvioAnonKey: "", autoUser: "", autoPass: "" },
-  auth: JSON.parse(localStorage.getItem("bhavin_auth") || "null"),
-  nuvio: JSON.parse(localStorage.getItem("bhavin_nuvio") || "null"),
-  prefs: JSON.parse(localStorage.getItem("bhavin_prefs") || "{}"),
+  auth: parseStoredJson("bhavin_auth", null),
+  nuvio: parseStoredJson("bhavin_nuvio", null),
+  prefs: parseStoredJson("bhavin_prefs", {}),
   view: "music",
   channels: [],
   groups: [],
@@ -222,11 +230,11 @@ function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function channelKey(ch) { return String(ch?.id || ch?.name || ""); }
-function isChannelFavourite(ch) { return (state.prefs.iptvFavoriteIds || []).map(String).includes(channelKey(ch)); }
+function isChannelFavourite(ch) { return (state.prefs.iptvFavoriteIds || []).some((id) => channelMatchesId(ch, id)); }
 function toggleChannelFavourite(ch) {
   const key = channelKey(ch); if (!key) return;
   const cur = (state.prefs.iptvFavoriteIds || []).map(String);
-  state.prefs.iptvFavoriteIds = cur.includes(key) ? cur.filter((x) => x !== key) : [key, ...cur].slice(0, 500);
+  state.prefs.iptvFavoriteIds = isChannelFavourite(ch) ? cur.filter((x) => !channelMatchesId(ch, x)) : [key, ...cur].slice(0, 500);
   savePrefs();
 }
 function rememberChannel(ch) {
@@ -234,6 +242,183 @@ function rememberChannel(ch) {
   state.prefs.iptvLastChannelId = key;
   state.prefs.iptvRecentIds = [key, ...(state.prefs.iptvRecentIds || []).map(String).filter((x) => x !== key)].slice(0, 80);
   savePrefs();
+}
+// ---- IPTV provider redundancy (mirror of mobile bhavinStreamRedundancy) ----
+// Duplicate channels from several playlists merge into one channel carrying
+// every distinct link; per-stream health (decayed success/failure, keyed by
+// URL hash so credentials in Xtream URLs are never persisted) orders links
+// working-provider-first with provider diversity; multi-provider channels
+// get a gentle list boost. One provider down never kills the channel.
+const STREAM_DEAD_WINDOW_MS = 6 * 60 * 60 * 1000;
+function streamHealthKey(url) {
+  const raw = String(url || "").trim();
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(36)}.${h2.toString(36)}`;
+}
+function streamProviderId(url) {
+  let raw = String(url || "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    const inner = parsed.searchParams.get("url");
+    if (inner && /vpn-stream|mediaflow|proxy/i.test(parsed.pathname)) raw = inner;
+    const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
+    if (host) return host;
+  } catch {}
+  const m = raw.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([^/:?#]+)/i);
+  return (m?.[1] || "").toLowerCase().replace(/^www\./, "");
+}
+function streamHealthMap() {
+  if (!state.prefs.iptvStreamHealth || typeof state.prefs.iptvStreamHealth !== "object") state.prefs.iptvStreamHealth = {};
+  return state.prefs.iptvStreamHealth;
+}
+function recordStreamHealth(url, ok) {
+  if (!url) return;
+  const health = streamHealthMap();
+  const key = streamHealthKey(url);
+  const now = Date.now();
+  const prev = health[key];
+  const decay = prev?.lastAt ? Math.pow(0.5, Math.max(0, now - prev.lastAt) / (7 * 24 * 3600 * 1000)) : 1;
+  health[key] = {
+    ok: (prev?.ok || 0) * decay + (ok ? 1 : 0),
+    fail: (prev?.fail || 0) * decay + (ok ? 0 : 1),
+    lastOkAt: ok ? now : (prev?.lastOkAt || 0),
+    lastFailAt: ok ? (prev?.lastFailAt || 0) : now,
+    lastAt: now,
+  };
+  const keys = Object.keys(health);
+  if (keys.length > 800) {
+    keys.sort((a, b) => (health[a]?.lastAt || 0) - (health[b]?.lastAt || 0))
+      .slice(0, keys.length - 800).forEach((k) => delete health[k]);
+  }
+  savePrefs();
+}
+function streamHealthScore(url, now = Date.now()) {
+  const e = streamHealthMap()[streamHealthKey(url)];
+  if (!e) return 0;
+  const decay = Math.pow(0.5, Math.max(0, now - e.lastAt) / (7 * 24 * 3600 * 1000));
+  const ok = e.ok * decay, fail = e.fail * decay;
+  let score = (ok - fail * 1.5) / (ok + fail + 1);
+  if (e.lastOkAt > e.lastFailAt && e.lastOkAt > 0) score += 0.6 * Math.pow(0.5, Math.max(0, now - e.lastOkAt) / (24 * 3600 * 1000));
+  else if (e.lastFailAt > e.lastOkAt && e.lastFailAt > 0) score -= (now - e.lastFailAt < STREAM_DEAD_WINDOW_MS) ? 1 : 0.3 * decay;
+  return score;
+}
+function isStreamCurrentlyDead(url, now = Date.now()) {
+  const e = streamHealthMap()[streamHealthKey(url)];
+  return Boolean(e && e.lastFailAt > e.lastOkAt && now - e.lastFailAt < STREAM_DEAD_WINDOW_MS);
+}
+function orderStreamsByHealth(streams) {
+  const list = [...(streams || [])];
+  if (list.length < 2) return list;
+  const now = Date.now();
+  const remaining = list.map((stream, index) => ({ stream, index, score: streamHealthScore(stream.url, now), provider: streamProviderId(stream.url) }));
+  const out = [];
+  let lastProvider = "";
+  while (remaining.length) {
+    let bestIdx = 0, bestValue = -Infinity;
+    remaining.forEach((cand, i) => {
+      const penalty = out.length && cand.provider && cand.provider === lastProvider ? 0.45 : 0;
+      const value = cand.score - penalty - cand.index * 0.001;
+      if (value > bestValue) { bestValue = value; bestIdx = i; }
+    });
+    const [picked] = remaining.splice(bestIdx, 1);
+    out.push(picked.stream);
+    lastProvider = picked.provider;
+  }
+  return out;
+}
+const QUALITY_TOKENS = new Set(["hd","fhd","uhd","sd","4k","8k","720p","1080p","2160p","480p","360p","hevc","h265","h264","x265","x264","50fps","60fps","25fps","30fps"]);
+function normaliseChannelName(name) {
+  const cleaned = String(name || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/^\s*\d{1,5}\s*[|:\-.)]\s*/, " ")
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, (tag) => {
+      const inner = tag.slice(1, -1).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      return inner.length && inner.every((t) => QUALITY_TOKENS.has(t)) ? " " : ` ${inner.join(" ")} `;
+    })
+    .replace(/[^a-z0-9]+/g, " ").trim();
+  return cleaned.split(" ").filter((t) => t && !QUALITY_TOKENS.has(t)).join(" ");
+}
+function usableTvgId(tvgId) {
+  const id = String(tvgId || "").trim().toLowerCase().split(".").filter((s) => s && !QUALITY_TOKENS.has(s)).join(".");
+  return id.length < 3 || /^\d+$/.test(id) ? "" : id;
+}
+function isSameChannel(a, b) {
+  const aTvg = usableTvgId(a.tvgId), bTvg = usableTvgId(b.tvgId);
+  if (aTvg && bTvg) return aTvg === bTvg;
+  const aName = normaliseChannelName(a.name), bName = normaliseChannelName(b.name);
+  return aName.length >= 2 && aName === bName;
+}
+function mergeDuplicateChannels(channels) {
+  const merged = [], byTvg = new Map(), byName = new Map();
+  const indexChannel = (ch) => {
+    const tvg = usableTvgId(ch.tvgId);
+    if (tvg && !byTvg.has(tvg)) byTvg.set(tvg, ch);
+    const name = normaliseChannelName(ch.name);
+    if (name) {
+      const list = byName.get(name) || [];
+      if (!list.includes(ch)) list.push(ch);
+      byName.set(name, list);
+    }
+  };
+  const dedupe = (streams) => {
+    const seen = new Set(), out = [];
+    for (const s of streams || []) {
+      const url = String(s?.url || "").trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url); out.push(s);
+    }
+    return out;
+  };
+  for (const raw of channels || []) {
+    if (!raw?.name) continue;
+    const tvg = usableTvgId(raw.tvgId);
+    let target = tvg ? byTvg.get(tvg) : undefined;
+    if (!target) target = (byName.get(normaliseChannelName(raw.name)) || []).find((c) => isSameChannel(c, raw));
+    if (!target) {
+      const ch = { ...raw, streams: dedupe(raw.streams), aliasIds: [...(raw.aliasIds || [])] };
+      merged.push(ch); indexChannel(ch); continue;
+    }
+    target.streams = dedupe([...target.streams, ...(raw.streams || [])]);
+    if (raw.id && raw.id !== target.id) target.aliasIds = [...new Set([...(target.aliasIds || []), raw.id])];
+    if (!target.logo && raw.logo) target.logo = raw.logo;
+    if (!target.tvgId && raw.tvgId) target.tvgId = raw.tvgId;
+    if (!target.now && raw.now) target.now = raw.now;
+    if (!target.next && raw.next) target.next = raw.next;
+    indexChannel(target);
+  }
+  for (const ch of merged) {
+    ch.streams = orderStreamsByHealth(ch.streams).map((s, i) => ({ ...s, isPrimary: i === 0 }));
+    ch.backupCount = Math.max(0, ch.streams.length - 1);
+    ch.providerCount = new Set(ch.streams.map((s) => streamProviderId(s.url)).filter(Boolean)).size;
+  }
+  return merged;
+}
+function channelMatchesId(ch, id) { return channelKey(ch) === String(id) || (ch?.aliasIds || []).map(String).includes(String(id)); }
+function channelWorkingProviderCount(ch) {
+  const now = Date.now(), working = new Set();
+  for (const s of ch?.streams || []) {
+    const p = streamProviderId(s.url);
+    if (p && !isStreamCurrentlyDead(s.url, now)) working.add(p);
+  }
+  return working.size;
+}
+function boostMultiProviderChannels(list) {
+  return list.map((ch, index) => ({ ch, index, boost: Math.min(Math.max(channelWorkingProviderCount(ch), 1), 4) - 1 }))
+    .sort((a, b) => (a.index - a.boost * 6) - (b.index - b.boost * 6) || a.index - b.index)
+    .map((x) => x.ch);
+}
+function sortChannelsByWorkingProviders(list) {
+  return list.map((ch, index) => ({ ch, index, providers: channelWorkingProviderCount(ch) }))
+    .sort((a, b) => b.providers - a.providers || a.index - b.index)
+    .map((x) => x.ch);
+}
+function backupBadge(ch) {
+  return ch.backupCount ? `<span class="badge">+${ch.backupCount} bkp${(ch.providerCount || 0) > 1 ? ` · ${ch.providerCount}P` : ""}</span>` : "";
 }
 function epgProgress(slot) {
   const start = Number(slot?.start || 0), stop = Number(slot?.stop || 0), now = Date.now() / 1000;
@@ -1159,11 +1344,13 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
 async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season, episode, channelIdx, forceInApp = false }) {
   stopAllMedia("video");
   stopMainVideoOnly();
+  // Working provider first, including for the external VLC hand-off.
+  if (isLive) sources = orderStreamsByHealth(sources || []);
   if (!forceInApp && state.hasVlc && state.useVlcDefault && sources?.[0]?.url) {
     openStreamExternal(sources[0].url, title);
     return;
   }
-  state.vidCtx = { title, subtitle, isLive, sources, idx: 0, failCount: 0, imdbId, season, episode, channelIdx };
+  state.vidCtx = { title, subtitle, isLive, sources, idx: 0, failCount: 0, healthRecorded: new Set(), imdbId, season, episode, channelIdx };
   state.skipSegs = null;
   $("skip-intro-btn").style.display = "none";
   $("vid-title").textContent = title;
@@ -1204,6 +1391,12 @@ function startMainSource(idx, toast = "") {
     ctx.sources[idx].url,
     (err) => {
       if (state.streamHealth) state.streamHealth.reconnects += 1;
+      // Demote the dead link so a working provider leads next time.
+      const deadUrl = ctx.sources[ctx.idx]?.url;
+      if (ctx.isLive && deadUrl && !ctx.healthRecorded?.has(`fail:${deadUrl}`)) {
+        ctx.healthRecorded?.add(`fail:${deadUrl}`);
+        recordStreamHealth(deadUrl, false);
+      }
       setStreamHealth("Stream problem — switching to a backup…");
       if (ctx.failCount < ctx.sources.length - 1) {
         ctx.failCount += 1;
@@ -2047,7 +2240,9 @@ async function loadAllData() {
       } catch {}
     }
     const hidden = new Set(state.prefs.iptvHiddenChannelNames || []);
-    state.channels = merged.filter((c) => !hidden.has(c.name));
+    // Provider redundancy: duplicates across playlists become backup links
+    // on one channel; multi-provider channels float up gently.
+    state.channels = boostMultiProviderChannels(mergeDuplicateChannels(merged)).filter((c) => !hidden.has(c.name));
     const groupNames = [...new Set(state.channels.map((c) => c.group).filter(Boolean))];
     state.groups = groupNames.map((name) => ({ name }));
     if (!state.selectedChannelId) state.selectedChannelId = state.prefs.iptvLastChannelId || channelKey(state.channels[0]);
@@ -2381,7 +2576,7 @@ async function renderView() {
       }).catch(() => null),
     ]);
     const songs = mRes?.searchResult3?.song || [];
-    const tvMatches = state.channels.filter((c) => fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, q)).slice(0, 24);
+    const tvMatches = sortChannelsByWorkingProviders(state.channels.filter((c) => fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, q))).slice(0, 24);
     const movies = [...(cRes?.movies || []), ...(cRes?.series || [])].slice(0, 18);
     const podcasts = (podRes?.data?.search?.podcastSeries || []).slice(0, 12);
     const books = (abRes?.books || []).slice(0, 12);
@@ -2483,7 +2678,7 @@ async function renderView() {
         <div class="channel-row" data-ti="${i}">
           <img src="${ch.logo || "../assets/icon.png"}" />
           <div class="info">
-            <div style="font-weight:800;font-size:13px;">${ch.name} <span class="badge">${ch.quality || "HD"}</span>${ch.backupCount ? `<span class="badge">+${ch.backupCount} bkp</span>` : ""}</div>
+            <div style="font-weight:800;font-size:13px;">${ch.name} <span class="badge">${ch.quality || "HD"}</span>${backupBadge(ch)}</div>
             <div style="font-size:11px;color:#10b981;">${ch.now?.title || ch.group}</div>
           </div>
           <div style="display:flex;gap:6px;">
@@ -2532,12 +2727,14 @@ async function renderView() {
     const q = (state.tvSearch || "").trim();
     let list = state.channels.filter((c) => {
       if (q) return fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""} ${c.next?.title || ""}`, q);
-      if (state.selectedGroup === "★ Favourites") return favIds.has(channelKey(c));
-      if (state.selectedGroup === "Recent") return recentIds.includes(channelKey(c));
+      if (state.selectedGroup === "★ Favourites") return [...favIds].some((id) => channelMatchesId(c, id));
+      if (state.selectedGroup === "Recent") return recentIds.some((id) => channelMatchesId(c, id));
       if (state.selectedGroup !== "ALL" && c.group !== state.selectedGroup) return false;
       return true;
     });
-    if (state.selectedGroup === "Recent" && !q) list.sort((a, b) => recentIds.indexOf(channelKey(a)) - recentIds.indexOf(channelKey(b)));
+    if (q) list = sortChannelsByWorkingProviders(list);
+    else if (state.selectedGroup === "Recent") list.sort((a, b) => recentIds.findIndex((id) => channelMatchesId(a, id)) - recentIds.findIndex((id) => channelMatchesId(b, id)));
+    else if (state.selectedGroup !== "ALL") list = boostMultiProviderChannels(list);
     const total = list.length;
     list = list.slice(0, 500);
     const selected = state.channels.find((c) => channelKey(c) === state.selectedChannelId) || list[0] || state.channels[0];
@@ -2575,7 +2772,7 @@ async function renderView() {
           ${selected ? `
             <img class="istb-detail-logo" src="${esc(selected.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
             <h2>${esc(selected.name)}</h2>
-            <div class="istb-muted">${esc(selected.group || "Live TV")} · ${esc(selected.quality || "HD")}${selected.backupCount ? ` · +${selected.backupCount} backups` : ""}</div>
+            <div class="istb-muted">${esc(selected.group || "Live TV")} · ${esc(selected.quality || "HD")}${selected.backupCount ? ` · +${selected.backupCount} backups${(selected.providerCount || 0) > 1 ? ` · ${selected.providerCount} providers` : ""}` : ""}</div>
             <div class="istb-now">
               <div class="istb-kicker">● NOW ${selected.now ? `${fmtClock(selected.now.start)}–${fmtClock(selected.now.stop)}` : ""}</div>
               <div class="istb-programme">${esc(selected.now?.title || "Live programme")}</div>
@@ -2639,7 +2836,7 @@ async function renderView() {
         <div class="istb-number">${idx + 1}</div>
         <img src="${esc(ch.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
         <div class="info">
-          <div style="font-weight:800;font-size:13px;">${esc(ch.name)} <span class="badge">${esc(ch.quality || "HD")}</span>${ch.backupCount ? `<span class="badge">+${ch.backupCount} bkp</span>` : ""}</div>
+          <div style="font-weight:800;font-size:13px;">${esc(ch.name)} <span class="badge">${esc(ch.quality || "HD")}</span>${backupBadge(ch)}</div>
           <div style="font-size:11px;color:#10b981;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ch.now?.title || ch.group || "")}</div>
           <div style="font-size:10.5px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Next: ${esc(ch.next?.title || "—")}</div>
           <div class="istb-progress small"><span style="width:${epgProgress(ch.now)}%"></span></div>
@@ -2994,6 +3191,7 @@ async function renderView() {
           vid,
           stUrl,
           () => {
+            if (stUrl) recordStreamHealth(stUrl, false);
             tries += 1;
             if (tries < ch.streams.length) {
               sIdx = (sIdx + 1) % ch.streams.length;
@@ -3849,13 +4047,16 @@ let _sleepTimer = null; // { mins, endsAt, timeoutId, tickId } — session only,
 function spoilerSafe() { return Boolean(state.prefs.spoilerSafe); }
 function setSpoilerSafe(on) { state.prefs.spoilerSafe = Boolean(on); savePrefs(); }
 
+function channelBySavedId(id) { return state.channels.find((c) => channelMatchesId(c, id)); }
 function favouriteChannels() {
-  const byKey = new Map(state.channels.map((c) => [channelKey(c), c]));
-  return (state.prefs.iptvFavoriteIds || []).map(String).map((k) => byKey.get(k)).filter(Boolean);
+  const seen = new Set();
+  return (state.prefs.iptvFavoriteIds || []).map(String).map(channelBySavedId)
+    .filter((c) => c && !seen.has(channelKey(c)) && seen.add(channelKey(c)));
 }
 function recentChannels() {
-  const byKey = new Map(state.channels.map((c) => [channelKey(c), c]));
-  return (state.prefs.iptvRecentIds || []).map(String).map((k) => byKey.get(k)).filter(Boolean);
+  const seen = new Set();
+  return (state.prefs.iptvRecentIds || []).map(String).map(channelBySavedId)
+    .filter((c) => c && !seen.has(channelKey(c)) && seen.add(channelKey(c)));
 }
 function addChannelToMultiview(ch, go = true) {
   if (!ch) return;
@@ -4125,6 +4326,7 @@ function setSleepTimer(mins) {
   if (!mins) { updatePlayerSettingLabels(); return; }
   const endsAt = Date.now() + mins * 60000;
   const timeoutId = setTimeout(() => {
+    if (_sleepTimer) clearInterval(_sleepTimer.tickId);
     _sleepTimer = null;
     for (const id of ["video-el", "yt-audio-el", "audio-el"]) { try { $(id)?.pause(); } catch {} }
     if ($("vid-toggle")) $("vid-toggle").textContent = "Play";
@@ -4500,6 +4702,12 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   vEl.addEventListener("playing", () => {
     if (!healthActive()) return;
+    const ctx = state.vidCtx;
+    const okUrl = ctx?.sources?.[ctx.idx]?.url;
+    if (ctx?.isLive && okUrl && !ctx.healthRecorded?.has(`ok:${okUrl}`)) {
+      ctx.healthRecorded?.add(`ok:${okUrl}`);
+      recordStreamHealth(okUrl, true);
+    }
     const q = vEl.videoHeight ? `${vEl.videoHeight}p` : state.streamHealth.quality;
     setStreamHealth("Playing smoothly", { hasPlayed: true, quality: q });
     applyTrackLanguagePrefs();

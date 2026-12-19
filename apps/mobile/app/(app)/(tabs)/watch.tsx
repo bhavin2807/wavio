@@ -100,6 +100,12 @@ import {
   stopBhavinDvrDetailed,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
+import {
+  boostMultiProviderChannels,
+  channelMatchesId,
+  mergeDuplicateChannels,
+  sortChannelsByWorkingProviders,
+} from "@/services/bhavinStreamRedundancy";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useAuth from "@/stores/auth";
@@ -258,6 +264,10 @@ export default function BhavinWatchTabScreen() {
 
   // Settings & persisted watch data
   const iptvFavoriteIds = useBhavinSettings((s) => s.iptvFavoriteIds);
+  const iptvStreamHealth = useBhavinSettings((s) => s.iptvStreamHealth);
+  const recordIptvStreamHealth = useBhavinSettings(
+    (s) => s.recordIptvStreamHealth,
+  );
   const iptvFavoriteFolders = useBhavinSettings((s) => s.iptvFavoriteFolders);
   const toggleChannelInFolder = useBhavinSettings(
     (s) => s.toggleChannelInFolder,
@@ -565,22 +575,21 @@ export default function BhavinWatchTabScreen() {
         fetchIptvChannels({ sports: true }),
       ]);
       let merged = allRsp?.channels ?? [];
-      const seenUrls = new Set(
-        merged.flatMap((c) => c.streams.map((s) => s.url)),
-      );
 
       // Merge 3rd playlist from user's Nuvio backup: https://ace.bhavin.lat/play.m3u
+      // Duplicates are not dropped here: mergeDuplicateChannels below folds
+      // them into the matching channel as backup links instead.
       if (iptvMergeAcePlaylist) {
         try {
           const aceExtra = await parseCustomIptvM3u(ACE_PLAY2_URL);
-          const uniqueAce = aceExtra
-            .filter((c) => c.streams[0]?.url && !seenUrls.has(c.streams[0].url))
+          const aceChannels = aceExtra
+            .filter((c) => c.streams[0]?.url)
             .map((c, idx) => ({
               ...c,
               id: `ace2_${idx}_${c.id}`,
               group: c.group.replace(/^Custom · /, "") || "ACE PLAY2",
             }));
-          merged = [...merged, ...uniqueAce];
+          merged = [...merged, ...aceChannels];
         } catch {
           // ignore if ace.bhavin.lat unreachable
         }
@@ -607,15 +616,40 @@ export default function BhavinWatchTabScreen() {
         }
       }
 
+      // Provider redundancy: fold duplicate channels from every playlist
+      // into one channel with all distinct links (health-ordered, working
+      // provider first), then gently float multi-provider channels up.
+      // Health is read via getState so recording playback outcomes does not
+      // retrigger a channel reload.
+      const streamHealth = useBhavinSettings.getState().iptvStreamHealth;
+      merged = boostMultiProviderChannels(
+        mergeDuplicateChannels(merged, streamHealth),
+        streamHealth,
+      );
       setChannels(merged);
       setGroups(allRsp?.groups ?? []);
-      const sp = sportsRsp?.channels ?? [];
+      // Sports channels gain the same backups by merging against the full
+      // list, keeping only the entries the sports feed asked for.
+      const sportsRaw = sportsRsp?.channels ?? [];
+      const sportsIds = new Set(sportsRaw.map((c) => c.id));
+      const sp = mergeDuplicateChannels(
+        [...sportsRaw, ...merged],
+        streamHealth,
+      ).filter(
+        (c) =>
+          sportsIds.has(c.id) ||
+          (c.aliasIds ?? []).some((id) => sportsIds.has(id)),
+      );
       setSportsChannels(sp);
 
       // Seed up to 9 simultaneous Multiview slots from saved lineup or top Sports/Indian channels!
       if (!seededMultiRef.current && merged.length > 0) {
         seededMultiRef.current = true;
-        const byId = new Map(merged.map((c) => [c.id, c]));
+        const byId = new Map<string, BhavinIptvChannel>();
+        for (const c of merged) {
+          byId.set(c.id, c);
+          for (const alias of c.aliasIds ?? []) byId.set(alias, c);
+        }
         const restored = multiviewSavedIds
           .slice(0, 9)
           .map((id) => (id ? (byId.get(id) ?? null) : null));
@@ -773,28 +807,55 @@ export default function BhavinWatchTabScreen() {
   const filteredChannels = useMemo(() => {
     const q = iptvQuery.trim();
     // Global typo-tolerant search ALWAYS searches ALL visible channels & EPG titles!
+    // Search relevance is a filter, so working-provider count breaks ties:
+    // channels with several working providers surface first, singles remain.
     if (q) {
-      return visibleChannels.filter((c) =>
-        fuzzyMatch(
-          `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
-          q,
+      return sortChannelsByWorkingProviders(
+        visibleChannels.filter((c) =>
+          fuzzyMatch(
+            `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
+            q,
+          ),
         ),
+        iptvStreamHealth,
       );
     }
     let list = visibleChannels;
     if (selectedGroup === "FAVORITES") {
-      list = visibleChannels.filter((c) => iptvFavoriteIds.includes(c.id));
+      list = boostMultiProviderChannels(
+        visibleChannels.filter((c) =>
+          iptvFavoriteIds.some((id) => channelMatchesId(c, id)),
+        ),
+        iptvStreamHealth,
+      );
     } else if (selectedGroup.startsWith("FOLDER:")) {
       const folderName = selectedGroup.slice("FOLDER:".length);
       const ids = iptvFavoriteFolders[folderName] ?? [];
-      list = visibleChannels.filter((c) => ids.includes(c.id));
+      list = boostMultiProviderChannels(
+        visibleChannels.filter((c) =>
+          ids.some((id) => channelMatchesId(c, id)),
+        ),
+        iptvStreamHealth,
+      );
     } else if (selectedGroup === "RECENT") {
-      const byId = new Map(visibleChannels.map((c) => [c.id, c]));
+      const byId = new Map<string, BhavinIptvChannel>();
+      for (const c of visibleChannels) {
+        byId.set(c.id, c);
+        for (const alias of c.aliasIds ?? []) byId.set(alias, c);
+      }
+      const seen = new Set<string>();
       list = iptvRecentIds
         .map((id) => byId.get(id))
-        .filter((c): c is BhavinIptvChannel => Boolean(c));
+        .filter((c): c is BhavinIptvChannel => {
+          if (!c || seen.has(c.id)) return false;
+          seen.add(c.id);
+          return true;
+        });
     } else if (selectedGroup !== "ALL") {
-      list = visibleChannels.filter((c) => c.group === selectedGroup);
+      list = boostMultiProviderChannels(
+        visibleChannels.filter((c) => c.group === selectedGroup),
+        iptvStreamHealth,
+      );
     }
     return list;
   }, [
@@ -804,28 +865,43 @@ export default function BhavinWatchTabScreen() {
     iptvFavoriteIds,
     iptvFavoriteFolders,
     iptvRecentIds,
+    iptvStreamHealth,
   ]);
 
   // EPG Typo-Tolerant Search-filtered channels (searches channel name, group, Live Now & Up Next EPG titles!)
   const epgFilteredChannels = useMemo(() => {
     const q = epgQuery.trim();
     const withEpg = visibleChannels.filter((c) => c.now || c.next);
-    if (!q) return withEpg.slice(0, 120);
-    return withEpg
-      .filter((c) =>
+    if (!q)
+      return boostMultiProviderChannels(withEpg, iptvStreamHealth).slice(
+        0,
+        120,
+      );
+    return sortChannelsByWorkingProviders(
+      withEpg.filter((c) =>
         fuzzyMatch(
           `${c.name} ${c.group} ${c.now?.title ?? ""} ${c.next?.title ?? ""}`,
           q,
         ),
-      )
-      .slice(0, 180);
-  }, [visibleChannels, epgQuery]);
+      ),
+      iptvStreamHealth,
+    ).slice(0, 180);
+  }, [visibleChannels, epgQuery, iptvStreamHealth]);
 
   const recentChannelItems = useMemo(() => {
-    const byId = new Map(visibleChannels.map((c) => [c.id, c]));
+    const byId = new Map<string, BhavinIptvChannel>();
+    for (const c of visibleChannels) {
+      byId.set(c.id, c);
+      for (const alias of c.aliasIds ?? []) byId.set(alias, c);
+    }
+    const seen = new Set<string>();
     return iptvRecentIds
       .map((id) => byId.get(id))
-      .filter((c): c is BhavinIptvChannel => Boolean(c))
+      .filter((c): c is BhavinIptvChannel => {
+        if (!c || seen.has(c.id)) return false;
+        seen.add(c.id);
+        return true;
+      })
       .map((c) => ({ id: c.id, name: c.name }));
   }, [visibleChannels, iptvRecentIds]);
 
@@ -895,6 +971,9 @@ export default function BhavinWatchTabScreen() {
     (slotIdx: number) => {
       const ch = multiSlots[slotIdx];
       const curStreamIdx = multiStreamIdxs[slotIdx] ?? 0;
+      // Demote the dead link in the health store so it stops leading.
+      const deadUrl = ch?.streams[curStreamIdx]?.url;
+      if (deadUrl) recordIptvStreamHealth(deadUrl, false);
       if (ch && curStreamIdx + 1 < ch.streams.length) {
         setMultiStreamIdxs((prev) => {
           const next = [...prev];
@@ -920,7 +999,13 @@ export default function BhavinWatchTabScreen() {
         return next;
       });
     },
-    [multiSlots, multiStreamIdxs, sportsChannels, visibleChannels],
+    [
+      multiSlots,
+      multiStreamIdxs,
+      sportsChannels,
+      visibleChannels,
+      recordIptvStreamHealth,
+    ],
   );
 
   const promoteMultiviewSlotToMain = useCallback(
@@ -2655,6 +2740,9 @@ export default function BhavinWatchTabScreen() {
                               }}
                             >
                               +{ch.backupCount} BK
+                              {(ch.providerCount ?? 0) > 1
+                                ? ` · ${ch.providerCount}P`
+                                : ""}
                             </Text>
                           </View>
                         )}
@@ -4643,7 +4731,10 @@ export default function BhavinWatchTabScreen() {
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 12 }}>
                   {epgModalChannel?.group} ·{" "}
-                  {(epgModalChannel?.backupCount ?? 0) + 1} verified streams
+                  {epgModalChannel?.streams.length ?? 0} stream links
+                  {(epgModalChannel?.providerCount ?? 0) > 1
+                    ? ` · ${epgModalChannel?.providerCount} providers`
+                    : ""}
                 </Text>
               </View>
               <Pressable onPress={() => setEpgModalChannel(null)}>

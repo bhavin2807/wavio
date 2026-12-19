@@ -895,7 +895,9 @@ export function BhavinSportsHubView({
                 style={{ color: ch.now ? "#10b981" : "#9ca3af", fontSize: 11 }}
               >
                 {ch.now?.title ?? ch.group}
-                {ch.backupCount > 0 ? ` · +${ch.backupCount} backups` : ""}
+                {ch.backupCount > 0
+                  ? ` · +${ch.backupCount} backups${(ch.providerCount ?? 0) > 1 ? ` · ${ch.providerCount} providers` : ""}`
+                  : ""}
               </Text>
             </View>
             <Pressable

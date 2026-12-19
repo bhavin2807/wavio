@@ -60,6 +60,7 @@ import {
   languagePreferenceFromTrack,
   streamHealthLine,
 } from "@/services/bhavinTonight";
+import { resolveActiveSkipPrompt } from "@/services/bhavinSkipSegments";
 import { fetchIntroDbSegments, type IntroDbSegments } from "@/services/introDb";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useAuth from "@/stores/auth";
@@ -148,6 +149,9 @@ export default function BhavinNativePlayerModal({
 }: BhavinNativePlayerModalProps) {
   const defaultAspect = useBhavinSettings((s) => s.videoAspectMode);
   const autoBackup = useBhavinSettings((s) => s.iptvAutoBackup);
+  const recordIptvStreamHealth = useBhavinSettings(
+    (s) => s.recordIptvStreamHealth,
+  );
   const autoReconnect = useBhavinSettings((s) => s.iptvAutoReconnect);
   const showFrameRate = useBhavinSettings((s) => s.iptvShowFrameRate);
   const timeshiftEnabled = useBhavinSettings((s) => s.iptvTimeshiftEnabled);
@@ -251,6 +255,10 @@ export default function BhavinNativePlayerModal({
 
   const cmdSeqRef = useRef(0);
   const failCountRef = useRef(0);
+  // Per-open health recording guards: one success / one failure per source
+  // URL, so progress ticks and repeated watchdog fires cannot spam the
+  // persisted health store. Reset when the modal opens a channel.
+  const healthRecordedRef = useRef<Set<string>>(new Set());
   const consecutiveChannelFailsRef = useRef(0);
   const keepBannerOnNextResetRef = useRef(false);
   const prevBufferingRef = useRef(true);
@@ -354,6 +362,7 @@ export default function BhavinNativePlayerModal({
     setPositionMs(startPositionMs);
     posRef.current = startPositionMs;
     failCountRef.current = 0;
+    healthRecordedRef.current = new Set();
     freezeConsecutiveRef.current = 0;
     freezeLastRecoveryAtRef.current = 0;
     resetFreezeWatch();
@@ -549,52 +558,18 @@ export default function BhavinNativePlayerModal({
     }
   }, [isRecording, activeSource?.url, headersJson, title]);
 
-  // Active IntroDB skip window at current playback position
-  const activeSkipPrompt = useMemo(() => {
-    if (isLive || !skipSegments) return null;
-    const checks: {
-      key: string;
-      label: string;
-      auto: boolean;
-      win: { startMs: number; endMs: number } | null;
-    }[] = [
-      {
-        key: "recap",
-        label: "Skip Recap",
-        auto: autoSkipRecap,
-        win: skipSegments.recap,
-      },
-      {
-        key: "intro",
-        label: "Skip Intro",
-        auto: autoSkipIntro,
-        win: skipSegments.intro,
-      },
-      {
-        key: "outro",
-        label: "Skip Outro",
-        auto: autoSkipOutro,
-        win: skipSegments.outro,
-      },
-    ];
-    for (const c of checks) {
-      if (
-        c.win &&
-        positionMs >= c.win.startMs &&
-        positionMs < c.win.endMs - 1500
-      ) {
-        return { key: c.key, label: c.label, auto: c.auto, endMs: c.win.endMs };
-      }
-    }
-    return null;
-  }, [
-    isLive,
-    skipSegments,
-    positionMs,
-    autoSkipIntro,
-    autoSkipRecap,
-    autoSkipOutro,
-  ]);
+  // Active IntroDB skip window (incl. skip-to-post-credits) at position
+  const activeSkipPrompt = useMemo(
+    () =>
+      isLive
+        ? null
+        : resolveActiveSkipPrompt(skipSegments, positionMs, {
+            autoSkipIntro,
+            autoSkipRecap,
+            autoSkipOutro,
+          }),
+    [isLive, skipSegments, positionMs, autoSkipIntro, autoSkipRecap, autoSkipOutro],
+  );
 
   // Auto-skip intro/recap/outro seamlessly when enabled
   useEffect(() => {
@@ -725,6 +700,17 @@ export default function BhavinNativePlayerModal({
         );
         return;
       }
+      // Every route for this source failed (error, stall timeout or freeze
+      // escalation): demote the link in the persisted health store so a
+      // working provider leads next time. Route-only failures above do not
+      // count against the provider.
+      if (isLive) {
+        const deadUrl = sources[sourceIdx]?.url;
+        if (deadUrl && !healthRecordedRef.current.has(`fail:${deadUrl}`)) {
+          healthRecordedRef.current.add(`fail:${deadUrl}`);
+          recordIptvStreamHealth(deadUrl, false);
+        }
+      }
       // Layer 1: Try all remaining verified backups of the current channel/movie first
       if (
         autoBackup &&
@@ -777,6 +763,7 @@ export default function BhavinNativePlayerModal({
       onChannelStep,
       title,
       playRoutes,
+      recordIptvStreamHealth,
     ],
   );
 
@@ -1060,6 +1047,15 @@ export default function BhavinNativePlayerModal({
           if (msg.isPlaying) {
             failCountRef.current = 0;
             consecutiveChannelFailsRef.current = 0;
+            // Remember the working provider: this link leads next time.
+            if (
+              isLive &&
+              activeSource?.url &&
+              !healthRecordedRef.current.has(`ok:${activeSource.url}`)
+            ) {
+              healthRecordedRef.current.add(`ok:${activeSource.url}`);
+              recordIptvStreamHealth(activeSource.url, true);
+            }
             if (
               isLive &&
               routeIdxRef.current > 0 &&
@@ -1175,6 +1171,7 @@ export default function BhavinNativePlayerModal({
       onChannelStep,
       effectivePlayUrl,
       playRoutes.length,
+      recordIptvStreamHealth,
     ],
   );
 
@@ -1547,6 +1544,8 @@ export default function BhavinNativePlayerModal({
           {/* Nuvio IntroDB Floating Skip Intro / Recap / Outro Button */}
           {activeSkipPrompt && (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={activeSkipPrompt.label}
               onPress={() => {
                 autoSkippedRef.current.add(activeSkipPrompt.key);
                 sendCmd(`seek:${activeSkipPrompt.endMs}`);

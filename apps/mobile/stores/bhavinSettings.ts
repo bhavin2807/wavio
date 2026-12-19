@@ -7,6 +7,10 @@ import {
   type BhavinAudioOutputKind,
   getActiveBhavinAudioOutput,
 } from "@/modules/bhavin-dsp";
+import {
+  type BhavinStreamHealthMap,
+  recordStreamHealth,
+} from "@/services/bhavinStreamRedundancy";
 import createSelectors from "@/utils/createSelectors";
 
 export type BhavinAudioOutputMode = "pcm_32_192" | "hires_flac";
@@ -173,6 +177,8 @@ interface BhavinSettingsStore {
   iptvHiddenChannelNames: string[];
   iptvHiddenGroups: string[];
   iptvCustomM3uUrl: string;
+  /** Per-stream playback health, keyed by URL hash (never the URL itself). */
+  iptvStreamHealth: BhavinStreamHealthMap;
   multiviewLayout: BhavinMultiviewLayout;
   multiviewSavedChannelIds: string[];
   savedMultiviewPresets: BhavinMultiviewPreset[];
@@ -263,6 +269,7 @@ interface BhavinSettingsStore {
   toggleIptvReminder: (rem: BhavinIptvReminder) => void;
   dismissIptvReminder: (id: string) => void;
   recordIptvRecent: (channelId: string) => void;
+  recordIptvStreamHealth: (url: string, ok: boolean) => void;
   toggleHideIptvChannel: (name: string) => void;
   setHiddenIptvChannelNames: (names: string[]) => void;
   resetHiddenIptvChannels: () => void;
@@ -405,6 +412,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       ],
       iptvHiddenGroups: [],
       iptvCustomM3uUrl: "",
+      iptvStreamHealth: {},
       multiviewLayout: "1+5",
       multiviewSavedChannelIds: [],
       savedMultiviewPresets: [],
@@ -607,6 +615,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             channelId,
             ...s.iptvRecentIds.filter((id) => id !== channelId),
           ].slice(0, 20),
+        })),
+      recordIptvStreamHealth: (url, ok) =>
+        set((s) => ({
+          iptvStreamHealth: recordStreamHealth(s.iptvStreamHealth, url, ok),
         })),
       toggleHideIptvChannel: (name) =>
         set((s) => ({
