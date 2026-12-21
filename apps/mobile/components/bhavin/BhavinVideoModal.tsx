@@ -94,14 +94,14 @@ export default function BhavinVideoModal({
   const [playerCmd, setPlayerCmd] = useState<string>("");
   const [jsCommand, setJsCommand] = useState<string>("");
   const [showHud, setShowHud] = useState(true);
-  const [hudTouchTick, setHudTouchTick] = useState(0);
+  const [, setHudTouchTick] = useState(0);
 
   // Auto-hide landscape HUD panel after 5 seconds (tap anywhere on screen to bring it back)
   useEffect(() => {
     if (!visible || !isLandscape || !showHud) return;
     const timer = setTimeout(() => setShowHud(false), 5000);
     return () => clearTimeout(timer);
-  }, [visible, isLandscape, showHud, hudTouchTick]);
+  }, [visible, isLandscape, showHud]);
 
   const cmdSeqRef = useRef(0);
   const nativeSeqRef = useRef(0);
@@ -201,7 +201,7 @@ export default function BhavinVideoModal({
         );
       }
     }
-  }, [effectiveAutoOffset, sendNativeCmd, sendJs]);
+  }, [effectiveAutoOffset, sendNativeCmd, sendJs, isNativeEngine]);
 
   // Unified Play/Pause button works in BOTH Hi-Res FLAC mode AND YT Audio mode
   const handleTogglePlayback = useCallback(() => {
@@ -218,7 +218,7 @@ export default function BhavinVideoModal({
     } else {
       togglePlayPause();
     }
-  }, [ytFreePlaying, sendNativeCmd, sendJs]);
+  }, [ytFreePlaying, sendNativeCmd, sendJs, isNativeEngine]);
 
   const cleanupAndClose = useCallback(() => {
     sendNativeCmd("pause");
@@ -413,6 +413,7 @@ export default function BhavinVideoModal({
     computeInterpolatedAudioPos,
     sendNativeCmd,
     sendJs,
+    isNativeEngine,
   ]);
 
   const forceResyncNow = useCallback(() => {
@@ -447,6 +448,7 @@ export default function BhavinVideoModal({
     effectiveAutoOffset,
     sendNativeCmd,
     sendJs,
+    isNativeEngine,
   ]);
 
   // Continuous 160ms interpolated PLL sync loop (ONLY active in Hi-Res FLAC mode!)
@@ -480,6 +482,7 @@ export default function BhavinVideoModal({
     btSyncLeadMs,
     sendNativeCmd,
     sendJs,
+    isNativeEngine,
   ]);
 
   // Tier 2 VPS HLS fallback URL
@@ -506,7 +509,7 @@ export default function BhavinVideoModal({
       Math.round((pos + (selectedVideo?.auto_offset ?? 0)) * 1000),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeVideoId]);
+  }, [activeVideoId, selectedVideo?.auto_offset, computeInterpolatedAudioPos]);
 
   const handleNativeEvent = useCallback(
     (ev: BhavinPlayerEvent) => {
@@ -604,7 +607,6 @@ export default function BhavinVideoModal({
   }, [
     visible,
     engine,
-    isLandscape,
     ytPlayerUrl,
     ytFreePlaying,
     effectiveAutoOffset,

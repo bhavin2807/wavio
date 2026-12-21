@@ -1,67 +1,82 @@
-import type { IntroDbSegments, IntroDbWindow } from "@/services/introDb";
-
-export type BhavinSkipKind = "recap" | "intro" | "outro";
+import type { IntroDbSegments } from "@/services/introDb";
 
 export interface BhavinSkipPrompt {
-  /** Stable id of the window being offered, e.g. "intro". */
-  key: BhavinSkipKind;
-  /** Button label shown on the floating skip pill. */
+  key: "recap" | "intro" | "outro";
   label: string;
-  /** Where the skip lands, in milliseconds. */
-  endMs: number;
-  /** True when the matching auto-skip setting is on. */
   auto: boolean;
+  /** Seek target. For credits before a post-credits scene this is the
+   * scene's start, never the credits end, so the scene is not skipped. */
+  endMs: number;
+  targetsPostCredits: boolean;
 }
 
-export interface BhavinSkipSettings {
+export interface BhavinSkipPreferences {
   autoSkipIntro: boolean;
   autoSkipRecap: boolean;
   autoSkipOutro: boolean;
 }
 
-const SKIP_LABELS: Record<BhavinSkipKind, string> = {
-  recap: "Skip Recap",
-  intro: "Skip Intro",
-  outro: "Skip Outro",
-};
-
-function isInsideWindow(window: IntroDbWindow | null | undefined, posMs: number) {
-  if (!window) return false;
-  if (!Number.isFinite(posMs)) return false;
-  return posMs >= window.startMs && posMs <= window.endMs;
-}
-
-/**
- * Which IntroDB skip window (recap / intro / outro) the playhead is inside right
- * now, plus whether auto-skip is enabled for it. Returns null when the position
- * is in none of the known windows (or no segments were fetched).
- *
- * Recap is checked before intro because some episodes have a cold-open recap
- * that ends where the intro starts; checking recap first keeps the earlier
- * window from being shadowed on the boundary frame.
- */
+/** Pure skip-prompt resolution (IntroDB windows), shared/testable. */
 export function resolveActiveSkipPrompt(
-  segments: IntroDbSegments | null | undefined,
+  segments: IntroDbSegments | null,
   positionMs: number,
-  settings: BhavinSkipSettings,
+  prefs: BhavinSkipPreferences,
 ): BhavinSkipPrompt | null {
-  if (!segments) return null;
-
-  const order: BhavinSkipKind[] = ["recap", "intro", "outro"];
-  for (const key of order) {
-    const window = segments[key];
-    if (!isInsideWindow(window, positionMs) || !window) continue;
-    const auto =
-      key === "recap"
-        ? settings.autoSkipRecap
-        : key === "intro"
-          ? settings.autoSkipIntro
-          : settings.autoSkipOutro;
+  if (!segments || !Number.isFinite(positionMs) || positionMs < 0) return null;
+  // Never prompt inside the post-credits scene itself.
+  const scene = segments.postCredits;
+  if (scene && positionMs >= scene.startMs && positionMs < scene.endMs) {
+    return null;
+  }
+  const checks: {
+    key: BhavinSkipPrompt["key"];
+    label: string;
+    auto: boolean;
+    win: IntroDbSegments["intro"];
+  }[] = [
+    {
+      key: "recap",
+      label: "Skip Recap",
+      auto: prefs.autoSkipRecap,
+      win: segments.recap,
+    },
+    {
+      key: "intro",
+      label: "Skip Intro",
+      auto: prefs.autoSkipIntro,
+      win: segments.intro,
+    },
+    {
+      key: "outro",
+      label: "Skip Outro",
+      auto: prefs.autoSkipOutro,
+      win: segments.outro,
+    },
+  ];
+  for (const c of checks) {
+    if (!c.win) continue;
+    // Keep the last 1.5s of a window prompt-free (nearly over anyway).
+    if (positionMs < c.win.startMs || positionMs >= c.win.endMs - 1500) {
+      continue;
+    }
+    if (c.key === "outro" && scene && scene.startMs >= c.win.startMs) {
+      // Credits run into a post-credits scene: land on the scene.
+      // If the scene starts before the credits window ends, seeking to
+      // outro.endMs would jump straight past it.
+      return {
+        key: c.key,
+        label: "Skip to post-credits",
+        auto: c.auto,
+        endMs: Math.max(scene.startMs, positionMs),
+        targetsPostCredits: true,
+      };
+    }
     return {
-      key,
-      label: SKIP_LABELS[key],
-      endMs: window.endMs,
-      auto,
+      key: c.key,
+      label: c.label,
+      auto: c.auto,
+      endMs: c.win.endMs,
+      targetsPostCredits: false,
     };
   }
   return null;

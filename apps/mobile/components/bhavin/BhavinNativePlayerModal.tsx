@@ -54,13 +54,13 @@ import {
   iosHlsVariantUrl,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
+import { resolveActiveSkipPrompt } from "@/services/bhavinSkipSegments";
 import {
   findTrackByLanguage,
   languageMatchesPreference,
   languagePreferenceFromTrack,
   streamHealthLine,
 } from "@/services/bhavinTonight";
-import { resolveActiveSkipPrompt } from "@/services/bhavinSkipSegments";
 import { fetchIntroDbSegments, type IntroDbSegments } from "@/services/introDb";
 import { pause as pauseMusicPlayer } from "@/services/player";
 import useAuth from "@/stores/auth";
@@ -516,8 +516,7 @@ export default function BhavinNativePlayerModal({
   const effectivePlayUrl =
     playRoutes[Math.min(routeIdx, Math.max(0, playRoutes.length - 1))] ?? "";
   const usingPrivadoVpn =
-    Boolean(effectivePlayUrl) &&
-    effectivePlayUrl !== activeSource?.url;
+    Boolean(effectivePlayUrl) && effectivePlayUrl !== activeSource?.url;
   const headersJson = useMemo(() => {
     const merged: Record<string, string> = { ...(activeSource?.headers ?? {}) };
     if (isLive && !merged["User-Agent"]) {
@@ -595,7 +594,14 @@ export default function BhavinNativePlayerModal({
             autoSkipRecap,
             autoSkipOutro,
           }),
-    [isLive, skipSegments, positionMs, autoSkipIntro, autoSkipRecap, autoSkipOutro],
+    [
+      isLive,
+      skipSegments,
+      positionMs,
+      autoSkipIntro,
+      autoSkipRecap,
+      autoSkipOutro,
+    ],
   );
 
   // Auto-skip intro/recap/outro seamlessly when enabled
@@ -1320,6 +1326,21 @@ export default function BhavinNativePlayerModal({
     routeCount: playRoutes.length,
   });
 
+  const channelGroups = useMemo(() => {
+    const seen: string[] = [];
+    for (const ch of channelDirectory) {
+      if (!seen.includes(ch.group)) seen.push(ch.group);
+    }
+    return seen;
+  }, [channelDirectory]);
+  const visibleOverlayChannels = useMemo(
+    () =>
+      channelGroup === "ALL"
+        ? channelDirectory
+        : channelDirectory.filter((ch) => ch.group === channelGroup),
+    [channelDirectory, channelGroup],
+  );
+
   const displayPosMs = scrubMs !== null ? scrubMs : positionMs;
   const progressRatio =
     !isLive && durationMs > 0
@@ -1361,6 +1382,25 @@ export default function BhavinNativePlayerModal({
         {/* Tap overlay to toggle HUD */}
         <Pressable
           onPress={() => {
+            if (channelOverlay) {
+              setChannelOverlay(false);
+              return;
+            }
+            const now = Date.now();
+            const isDoubleTap = now - lastTapAtRef.current <= 320;
+            lastTapAtRef.current = isDoubleTap ? 0 : now;
+            if (
+              isDoubleTap &&
+              isLive &&
+              channelDirectory.length > 0 &&
+              onSelectChannel
+            ) {
+              setDrawer("none");
+              setChannelGroup("ALL");
+              setChannelOverlay(true);
+              setShowHud(false);
+              return;
+            }
             if (drawer !== "none") {
               setDrawer("none");
             } else {
@@ -2897,6 +2937,130 @@ export default function BhavinNativePlayerModal({
                     </Text>
                   </Pressable>
                 ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Double-tap Live TV channel list, grouped by category */}
+        {channelOverlay && (
+          <View
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: "rgba(6, 9, 16, 0.96)",
+              paddingHorizontal: 20,
+              paddingTop: 24,
+              paddingBottom: 20,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 12,
+              }}
+            >
+              <Text style={{ color: "#fff", fontSize: 18, fontWeight: "900" }}>
+                Channels ({channelDirectory.length})
+              </Text>
+              <Pressable
+                onPress={() => setChannelOverlay(false)}
+                hitSlop={12}
+                style={{
+                  padding: 8,
+                  borderRadius: 999,
+                  backgroundColor: "#1b2130",
+                  borderWidth: 1,
+                  borderColor: "#262d3d",
+                }}
+              >
+                <X size={18} color="#fff" />
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ flexGrow: 0, marginBottom: 12 }}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {["ALL", ...channelGroups].map((g) => (
+                <Pressable
+                  key={g}
+                  onPress={() => setChannelGroup(g)}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 999,
+                    backgroundColor:
+                      channelGroup === g ? PLAYER_ACCENT_SOFT : "#1b2130",
+                    borderWidth: 1,
+                    borderColor: channelGroup === g ? PLAYER_ACCENT : "#262d3d",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: channelGroup === g ? PLAYER_ACCENT : "#d1d5db",
+                      fontSize: 12.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {g === "ALL" ? "All" : g}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
+            >
+              {visibleOverlayChannels.map((ch) => (
+                <Pressable
+                  key={ch.id}
+                  onPress={() => {
+                    setChannelOverlay(false);
+                    onSelectChannel?.(ch.id);
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    borderRadius: 12,
+                    backgroundColor: "#121826",
+                    borderWidth: 1,
+                    borderColor: "#232b3d",
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: "#fff",
+                      fontSize: 14,
+                      fontWeight: "700",
+                      flex: 1,
+                    }}
+                  >
+                    {ch.name}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: "#8b93a7",
+                      fontSize: 11,
+                      fontWeight: "700",
+                      marginLeft: 12,
+                      maxWidth: 160,
+                    }}
+                  >
+                    {ch.group}
+                  </Text>
+                </Pressable>
+              ))}
             </ScrollView>
           </View>
         )}
