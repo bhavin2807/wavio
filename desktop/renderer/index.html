@@ -68,7 +68,7 @@
         <button id="voice-search-btn" class="btn secondary" title="Speak to Search">🎙</button>
         <button id="global-search-btn" class="btn">Search All</button>
         <button id="lang-cycle-btn" class="btn secondary" title="Switch Language Profile">🌐 GU+HI</button>
-        <button id="vpn-toggle-btn" class="btn" title="PrivadoVPN HTTP Stream Tunnel on VPS 1">🛡 VPN: HTTP</button>
+        <button id="vpn-toggle-btn" class="btn" title="PrivadoVPN stream tunnel on VPS 1 — click to cycle: HTTP → ALL (HTTP+HTTPS) → OFF">🛡 VPN: HTTP</button>
         <button id="vlc-default-btn" class="btn secondary" style="display:none;" title="Toggle Bundled Hardware VLC as Default Video Player">🎬 Player: Built-in</button>
         <button id="quick-sync-btn" class="btn secondary">☁️ Nuvio Sync</button>
       </header>
@@ -111,6 +111,7 @@
         <button id="vid-audio-mode" class="btn" style="display:none;" title="Toggle Hi-Res FLAC Audio vs YouTube Audio">🔊 Hi-Res FLAC</button>
         <button id="vid-ver-btn" class="btn secondary" style="display:none;" title="Switch Music Video Version">Video 1/5</button>
         <button id="vid-stream-btn" class="btn secondary" style="display:none;" title="Select YouTube stream quality / video version">⚙ Auto</button>
+        <button id="vid-ch-btn" class="btn secondary" style="display:none;" title="Channel list by category (double-click the video too)">☰ Channels</button>
         <button id="vid-next-src" class="btn secondary">Switch Backup</button>
         <button id="vid-ext" class="btn secondary" title="Open stream in VLC / External Player">↗ VLC</button>
         <button id="vid-pip" class="btn secondary">PiP</button>
@@ -119,7 +120,7 @@
       </div>
     </div>
     <div id="vid-stream-menu" class="vid-stream-menu" style="display:none;"></div>
-    <video id="video-el" autoplay playsinline></video>
+    <video id="video-el" autoplay playsinline title="Double-click for channel list"></video>
     <audio id="yt-audio-el" style="display:none;"></audio>
     <button id="skip-intro-btn" class="skip-pill">Skip Intro ⏭</button>
     <div class="video-hud-bot">
@@ -146,6 +147,24 @@
       </div>
       <input id="vid-seek" type="range" min="0" max="1000" step="1" value="0" title="Seek (drag or click)" aria-label="Seek video" />
       <span id="vid-time" style="font-size:12px;color:#e5e7eb;min-width:95px;text-align:right;">LIVE</span>
+    </div>
+  </div>
+
+  <!-- Premium TiviMate-style channel list picker: live player overlay + multiview tiles -->
+  <div id="ch-picker" class="ch-picker" style="display:none;">
+    <div class="ch-picker-head">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <span class="ch-picker-title">📺 Channel List</span>
+        <span id="ch-picker-sub" class="ch-picker-sub"></span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input id="ch-picker-q" class="field ch-picker-search" placeholder="Search channels or shows…" />
+        <button id="ch-picker-close" class="btn danger">✕ Close</button>
+      </div>
+    </div>
+    <div class="ch-picker-body">
+      <div id="ch-picker-cats" class="ch-picker-cats"></div>
+      <div id="ch-picker-rows" class="ch-picker-rows"></div>
     </div>
   </div>
 

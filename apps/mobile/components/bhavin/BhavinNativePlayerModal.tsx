@@ -99,6 +99,9 @@ interface BhavinNativePlayerModalProps {
   recentChannels?: { id: string; name: string }[];
   onSelectRecentChannel?: (channelId: string) => void;
   onChannelStep?: (delta: -1 | 1) => void;
+  /** Live TV channel directory (grouped) for the double-tap category list. */
+  channelDirectory?: { id: string; name: string; group: string }[];
+  onSelectChannel?: (channelId: string) => void;
   onProgressSave?: (positionMs: number, durationMs: number) => void;
   onClose: () => void;
 }
@@ -144,6 +147,8 @@ export default function BhavinNativePlayerModal({
   recentChannels = [],
   onSelectRecentChannel,
   onChannelStep,
+  channelDirectory = [],
+  onSelectChannel,
   onProgressSave,
   onClose,
 }: BhavinNativePlayerModalProps) {
@@ -221,6 +226,10 @@ export default function BhavinNativePlayerModal({
     useState<BhavinPlayerAspectMode>(defaultAspect);
   const [showHud, setShowHud] = useState(true);
   const [drawer, setDrawer] = useState<DrawerMode>("none");
+  // Double-tap channel list overlay (grouped by category).
+  const [channelOverlay, setChannelOverlay] = useState(false);
+  const [channelGroup, setChannelGroup] = useState("ALL");
+  const lastTapAtRef = useRef(0);
   const [command, setCommand] = useState("");
   const [isPlaying, setIsPlaying] = useState(true);
   // User-intended pause (live timeshift). Distinct from native isPlaying,
@@ -283,6 +292,15 @@ export default function BhavinNativePlayerModal({
   const freezeFpsRef = useRef(0);
   const nativePlayWhenReadyRef = useRef(true);
   const freezeEffectUrlRef = useRef("");
+  // Cinema / VOD auto-switcher: when playback has started but the position
+  // stops moving (dead source, silent AVPlayer/ExoPlayer hang), move to the
+  // next stream automatically — same idea as the live freeze watchdog.
+  const vodLastPosAtRef = useRef(Date.now());
+  const vodLastPosValueRef = useRef(-1);
+  const resetVodWatch = useCallback(() => {
+    vodLastPosAtRef.current = Date.now();
+    vodLastPosValueRef.current = -1;
+  }, []);
   const resetFreezeWatch = useCallback(() => {
     const now = Date.now();
     freezeLastPosAtRef.current = now;
@@ -334,6 +352,9 @@ export default function BhavinNativePlayerModal({
     routeSuccessShownRef.current = false;
     setAspectMode(defaultAspect);
     setDrawer("none");
+    setChannelOverlay(false);
+    setChannelGroup("ALL");
+    lastTapAtRef.current = 0;
     setShowHud(true);
     setUserPaused(false);
     userPausedRef.current = false;
@@ -365,6 +386,7 @@ export default function BhavinNativePlayerModal({
     healthRecordedRef.current = new Set();
     freezeConsecutiveRef.current = 0;
     freezeLastRecoveryAtRef.current = 0;
+    resetVodWatch();
     resetFreezeWatch();
   }, [
     visible,
@@ -372,6 +394,7 @@ export default function BhavinNativePlayerModal({
     initialSourceIdx,
     defaultAspect,
     startPositionMs,
+    resetVodWatch,
     resetFreezeWatch,
   ]);
 
@@ -444,7 +467,6 @@ export default function BhavinNativePlayerModal({
   const playRoutes = useMemo<string[]>(() => {
     const raw = activeSource?.url ?? "";
     if (!raw) return [];
-    if (!isLive) return [raw];
     const wrap = (u: string) =>
       wrapBhavinVpnStreamUrl(
         u,
@@ -453,14 +475,20 @@ export default function BhavinNativePlayerModal({
         authUsername,
         authPassword,
       );
-    if (Platform.OS !== "ios") {
-      if (!timeshiftEnabled) return [wrap(raw)];
-      const hlsAndroid = iosHlsVariantUrl(raw);
-      return hlsAndroid
-        ? [...new Set([wrap(hlsAndroid), wrap(raw)])]
-        : [wrap(raw)];
+    if (!isLive) {
+      // Cinema / VOD / DVR: VPN when it is on, with the direct URL as the
+      // fallback route (local file:// URLs are returned untouched by wrap).
+      return [...new Set([wrap(raw), raw].filter(Boolean))];
     }
     const hls = iosHlsVariantUrl(raw);
+    if (Platform.OS !== "ios") {
+      // Android/ExoPlayer: timeshift-on starts with the seekable HLS variant,
+      // then raw TS. Every VPN route is followed by its direct twin, so a
+      // tunnel that fails or is blocked by the provider falls back to direct
+      // playback instead of dead-ending ("VPN not working" before).
+      const bases = timeshiftEnabled && hls ? [hls, raw] : [raw];
+      return [...new Set([...bases.map(wrap), ...bases].filter(Boolean))];
+    }
     const forceVpn = (u: string) =>
       wrapBhavinVpnStreamUrl(
         u,
@@ -488,7 +516,6 @@ export default function BhavinNativePlayerModal({
   const effectivePlayUrl =
     playRoutes[Math.min(routeIdx, Math.max(0, playRoutes.length - 1))] ?? "";
   const usingPrivadoVpn =
-    isLive &&
     Boolean(effectivePlayUrl) &&
     effectivePlayUrl !== activeSource?.url;
   const headersJson = useMemo(() => {
@@ -672,9 +699,10 @@ export default function BhavinNativePlayerModal({
         reason ?? `Switched to ${sources[nextIdx]?.label ?? "source"}`,
       );
       setTimeout(() => setStatusBanner(null), 3000);
+      resetVodWatch();
       resetFreezeWatch();
     },
-    [sources, isLive, resetFreezeWatch],
+    [sources, isLive, resetVodWatch, resetFreezeWatch],
   );
 
   const triggerAutoFailover = useCallback(
@@ -958,6 +986,35 @@ export default function BhavinNativePlayerModal({
     resetFreezeWatch,
   ]);
 
+  // Cinema / VOD stuck-playback watchdog (auto-switcher): once playback has
+  // begun, a position that does not advance for 15s means the stream is dead
+  // (silent hang, no error/ended event) — fail over to the next stream.
+  useEffect(() => {
+    if (!visible || isLive || !effectivePlayUrl || !onProgressSave) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      if (
+        !hasPlayedRef.current ||
+        userPausedRef.current ||
+        AppState.currentState !== "active" ||
+        inPipRef.current ||
+        scrubMsRef.current !== null
+      ) {
+        vodLastPosAtRef.current = now;
+        return;
+      }
+      if (
+        vodLastPosValueRef.current < 0 ||
+        now - vodLastPosAtRef.current < 15000
+      ) {
+        return;
+      }
+      vodLastPosAtRef.current = now;
+      triggerAutoFailover("Playback stuck — switching stream");
+    }, 2000);
+    return () => clearInterval(id);
+  }, [visible, isLive, effectivePlayUrl, onProgressSave, triggerAutoFailover]);
+
   const handlePlayerEvent = useCallback(
     (ev: BhavinPlayerEvent) => {
       try {
@@ -1013,6 +1070,17 @@ export default function BhavinNativePlayerModal({
                 freezeLastFrameValueRef.current = frameMs;
                 freezeLastFrameAtRef.current = nowMs;
               }
+            }
+          }
+          if (!isLive) {
+            const nowMs = Date.now();
+            if (
+              vodLastPosValueRef.current < 0 ||
+              p > vodLastPosValueRef.current + 300 ||
+              p < vodLastPosValueRef.current - 5000
+            ) {
+              vodLastPosValueRef.current = p;
+              vodLastPosAtRef.current = nowMs;
             }
           }
           posRef.current = p;

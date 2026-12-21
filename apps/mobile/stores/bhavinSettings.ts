@@ -385,7 +385,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       sportsScoreAlerts: true,
       pinnedIptvGroups: [],
       calendarHideSpoilers: false,
-      vpnMode: "http_only",
+      vpnMode: "all_streams",
       vpnAllowLan: true,
 
       iptvAutoBackup: true,
@@ -1000,6 +1000,17 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
     {
       name: "bhavinSettingsStore",
       storage: createJSONStorage(() => zustandStorage),
+      // v2: the old default "http_only" skipped every https:// stream, which
+      // made the VPN switch look broken. Upgrade persisted installs to the full
+      // tunnel (http + https); a deliberate "off" stays off.
+      version: 2,
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as Partial<BhavinSettingsStore>;
+        if (version < 2 && state.vpnMode === "http_only") {
+          state.vpnMode = "all_streams";
+        }
+        return state as BhavinSettingsStore;
+      },
     },
   ),
 );

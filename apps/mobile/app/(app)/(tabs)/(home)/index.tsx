@@ -20,6 +20,7 @@ import {
 } from "@/components/home/enabledSections";
 import HomeTabsNav from "@/components/home/HomeTabsNav";
 import AlbumCarouselSection from "@/components/home/sections/AlbumCarouselSection";
+import BhavinBollywood50Section from "@/components/home/sections/BhavinBollywood50Section";
 import ArtistAlbumsSection from "@/components/home/sections/ArtistAlbumsSection";
 import ArtistCarouselSection from "@/components/home/sections/ArtistCarouselSection";
 import BecauseYouListenedSection from "@/components/home/sections/BecauseYouListenedSection";
@@ -318,6 +319,13 @@ export default function HomeScreen() {
         case "playlists":
           return (
             <PlaylistCarouselSection
+              sectionIndex={index}
+              shuffleSeed={sessionSeed}
+            />
+          );
+        case "bhavinBollywood50":
+          return (
+            <BhavinBollywood50Section
               sectionIndex={index}
               shuffleSeed={sessionSeed}
             />

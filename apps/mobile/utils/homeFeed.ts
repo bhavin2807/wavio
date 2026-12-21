@@ -42,6 +42,7 @@ export type HomeSectionDescriptor =
   | { id: string; kind: "leastPlayedAlbums" }
   | { id: string; kind: "randomArtists" }
   | { id: string; kind: "playlists" }
+  | { id: string; kind: "bhavinBollywood50" }
   | { id: string; kind: "starred" }
   | { id: string; kind: "starredSongs" }
   | { id: string; kind: "podcasts" }
@@ -63,6 +64,8 @@ export type HomeSectionIntegration = "listenBrainz" | "lastFm";
 // (moreFromArtist, songsByGenre, albumsByGenre, albumsByDecade) share one key
 // across their instances.
 const HOME_SECTION_CATALOG_ENTRIES = [
+  { key: "bhavinBollywood50", labelKey: "app.home.bhavinBollywood50" },
+  { key: "playlists", labelKey: "app.home.yourPlaylists" },
   {
     key: "recentPlays",
     labelKey: "app.settings.displaySettings.homeSections.recentPlays",
@@ -108,7 +111,6 @@ const HOME_SECTION_CATALOG_ENTRIES = [
     labelKey: "app.home.randomSongs",
     capability: "songLists",
   },
-  { key: "playlists", labelKey: "app.home.yourPlaylists" },
   { key: "starred", labelKey: "app.home.starredAlbums" },
   {
     key: "nowPlaying",
@@ -375,6 +377,10 @@ export function buildHomeFeed({
 
   const sections: HomeSectionDescriptor[] = [];
 
+  // Bhavin: Latest Bollywood 50 + your playlists sit at the very top.
+  sections.push({ id: "bhavinBollywood50", kind: "bhavinBollywood50" });
+  sections.push({ id: "playlists", kind: "playlists" });
+
   sections.push({ id: "recentPlays", kind: "recentPlays" });
   sections.push({
     id: "albumList:recent",
@@ -517,8 +523,6 @@ export function buildHomeFeed({
       genre: songGenres[1].value,
     });
   }
-
-  sections.push({ id: "playlists", kind: "playlists" });
 
   sections.push({ id: "starred", kind: "starred" });
 

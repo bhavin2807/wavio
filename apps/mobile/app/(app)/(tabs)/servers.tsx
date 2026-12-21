@@ -3429,18 +3429,19 @@ export default function BhavinSuperHubScreen() {
                 <Text
                   style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                 >
-                  Built-In PrivadoVPN (HTTP Streams)
+                  Built-In PrivadoVPN (All Streams)
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  Routes http:// IPTV streams via your live PrivadoVPN tunnel
-                  automatically (bypasses ISP blocks, zero extra VPN app).
+                  Routes http:// and https:// IPTV &amp; cinema streams via your
+                  live PrivadoVPN tunnel (bypasses ISP blocks, zero extra VPN
+                  app). Falls back to direct if a stream refuses the tunnel.
                 </Text>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 {(
                   [
-                    { id: "http_only", label: "🔒 PrivadoVPN HTTP ✓" },
-                    { id: "all_streams", label: "HTTP + HTTPS VPN" },
+                    { id: "all_streams", label: "🔒 PrivadoVPN ON ✓" },
+                    { id: "http_only", label: "HTTP only (legacy)" },
                     { id: "mediaflow_proxy", label: "MediaFlow Only" },
                     { id: "off", label: "Direct (Off)" },
                   ] as const

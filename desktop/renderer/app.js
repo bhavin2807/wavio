@@ -82,6 +82,84 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+// ---- Premium TiviMate-style channel list picker (live player overlay + multiview tiles) ----
+const chPicker = { open: false, group: "ALL", q: "", onPick: null, currentId: "", subtitle: "" };
+function closeChannelPicker() {
+  const el = $("ch-picker");
+  if (el) el.style.display = "none";
+  chPicker.open = false;
+  chPicker.onPick = null;
+}
+function openChannelPicker(opts = {}) {
+  const el = $("ch-picker");
+  if (!el || !state.channels?.length) return;
+  chPicker.open = true;
+  chPicker.group = opts.group || "ALL";
+  chPicker.q = "";
+  chPicker.onPick = opts.onPick || null;
+  chPicker.currentId = opts.currentId || "";
+  const sub = $("ch-picker-sub");
+  if (sub) sub.textContent = opts.subtitle || `${state.channels.length} channels · pick a category or search, click to switch`;
+  const qEl = $("ch-picker-q");
+  if (qEl) qEl.value = "";
+  el.style.display = "flex";
+  renderChannelPicker();
+  try { qEl?.focus(); } catch {}
+}
+function renderChannelPicker() {
+  if (!chPicker.open) return;
+  const favIds = new Set((state.prefs.iptvFavoriteIds || []).map(String));
+  const recentIds = (state.prefs.iptvRecentIds || []).slice(0, 200).map(String);
+  const groups = ["ALL", "★ Favourites", "Recent", ...state.groups.map((g) => g.name).filter((g) => g && g !== "ALL")];
+  const q = (chPicker.q || "").trim();
+  let list = state.channels.filter((c) => {
+    if (q) return fuzzyMatch(`${c.name} ${c.group} ${c.now?.title || ""}`, q);
+    if (chPicker.group === "★ Favourites") return [...favIds].some((id) => channelMatchesId(c, id));
+    if (chPicker.group === "Recent") return recentIds.some((id) => channelMatchesId(c, id));
+    if (chPicker.group !== "ALL" && c.group !== chPicker.group) return false;
+    return true;
+  });
+  if (q) list = sortChannelsByWorkingProviders(list);
+  else if (chPicker.group !== "ALL") list = boostMultiProviderChannels(list);
+  list = list.slice(0, 400);
+  const cats = $("ch-picker-cats");
+  if (cats) {
+    cats.innerHTML = groups.map((g) => {
+      const n = g === "ALL" ? state.channels.length
+        : g === "★ Favourites" ? favIds.size
+        : g === "Recent" ? recentIds.length
+        : state.channels.filter((c) => c.group === g).length;
+      return `<button class="ch-picker-cat ${g === chPicker.group ? "active" : ""}" data-cg="${esc(g)}"><span>${esc(g === "ALL" ? "All Channels" : g)}</span><span>${n}</span></button>`;
+    }).join("");
+    cats.querySelectorAll("[data-cg]").forEach((b) => {
+      b.onclick = () => { chPicker.group = b.dataset.cg; renderChannelPicker(); };
+    });
+  }
+  const rows = $("ch-picker-rows");
+  if (!rows) return;
+  rows.innerHTML = list.map((ch, i) => `
+    <div class="ch-picker-row ${channelKey(ch) === chPicker.currentId ? "current" : ""}" data-cpi="${i}" tabindex="0">
+      <span class="ch-picker-num">${i + 1}</span>
+      <img src="${esc(ch.logo || "../assets/icon.png")}" onerror="this.src='../assets/icon.png'" />
+      <div class="ch-picker-info">
+        <div class="ch-picker-name">${esc(ch.name)} <span class="badge">${esc(ch.quality || "HD")}</span>${backupBadge(ch)}</div>
+        <div class="ch-picker-now">${esc(ch.now?.title || ch.group || "")}</div>
+      </div>
+      ${channelKey(ch) === chPicker.currentId ? `<span class="badge">▶ NOW</span>` : ""}
+    </div>`).join("") || `<div style="color:#9ca3af;padding:18px;">No channels match.</div>`;
+  rows.querySelectorAll("[data-cpi]").forEach((el) => {
+    el.onclick = () => {
+      const ch = list[Number(el.dataset.cpi)];
+      const cb = chPicker.onPick;
+      closeChannelPicker();
+      if (ch && cb) cb(ch);
+    };
+  });
+  const cur = rows.querySelector(".current");
+  if (cur?.scrollIntoView) { try { cur.scrollIntoView({ block: "center" }); } catch {} }
+}
+
 function savePrefs() {
   localStorage.setItem("bhavin_prefs", JSON.stringify(state.prefs));
 }
@@ -316,6 +394,14 @@ function orderStreamsByHealth(streams) {
   const list = [...(streams || [])];
   if (list.length < 2) return list;
   const now = Date.now();
+  // Auto-Best: among similarly healthy links, favour the best quality one.
+  const qBonus = (url) => {
+    const s = String(url || "").toLowerCase();
+    if (/2160|4k|uhd/.test(s)) return 0.18;
+    if (/1080|fhd/.test(s)) return 0.12;
+    if (/720/.test(s)) return 0.06;
+    return 0;
+  };
   const remaining = list.map((stream, index) => ({ stream, index, score: streamHealthScore(stream.url, now), provider: streamProviderId(stream.url) }));
   const out = [];
   let lastProvider = "";
@@ -323,7 +409,7 @@ function orderStreamsByHealth(streams) {
     let bestIdx = 0, bestValue = -Infinity;
     remaining.forEach((cand, i) => {
       const penalty = out.length && cand.provider && cand.provider === lastProvider ? 0.45 : 0;
-      const value = cand.score - penalty - cand.index * 0.001;
+      const value = cand.score + qBonus(cand.stream?.url) - penalty - cand.index * 0.001;
       if (value > bestValue) { bestValue = value; bestIdx = i; }
     });
     const [picked] = remaining.splice(bestIdx, 1);
@@ -747,21 +833,38 @@ function streamUrl(id, seekSec = 0) {
   if (seekSec >= 1) extra.timeOffset = String(Math.floor(seekSec));
   return `${base}/rest/stream?${subsonicParams(extra)}`;
 }
+function vpnMode() {
+  const raw = String(state.vpnMode || "http_only");
+  // Accept the mobile spellings too, in case a pref is ever synced across.
+  if (raw === "all_streams") return "all";
+  if (raw === "mediaflow_proxy") return "off";
+  return raw === "all" || raw === "off" ? raw : "http_only";
+}
 function wrapVpnStreamUrl(rawUrl) {
   const clean = (rawUrl || "").trim();
   if (!clean) return clean;
-  const mode = state.vpnMode || "http_only";
+  const mode = vpnMode();
   if (mode === "off") return clean;
   if (mode === "http_only" && !clean.startsWith("http://")) return clean;
   if (!clean.startsWith("http://") && !clean.startsWith("https://")) return clean;
   if (/^https?:\/\/(127\.|10\.|192\.168\.|100\.|localhost)/i.test(clean)) return clean;
   if (clean.includes("bhavin.lat") || clean.includes("/bhavin/vpn-stream") || clean.includes("googlevideo.com")) return clean;
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
-  const qs = new URLSearchParams({
-    url: clean,
-    u: state.auth?.username || "",
-    p: state.auth?.password || "",
-  });
+  const qs = new URLSearchParams({ url: clean });
+  // The bridge authenticates /bhavin/vpn-stream with either u/p or the MA
+  // token. Never build the URL with empty credentials: the server 401s it
+  // and the stream fails with no obvious reason.
+  if (state.auth?.username && state.auth?.password) {
+    qs.set("u", state.auth.username);
+    qs.set("p", state.auth.password);
+  } else if (state.auth?.maToken) {
+    qs.set("apiKey", state.auth.maToken);
+  } else {
+    return clean;
+  }
+  qs.set("v", "1.16.1");
+  qs.set("c", "bhavin-desktop");
+  qs.set("f", "json");
   return `${base}/bhavin/vpn-stream?${qs.toString()}`;
 }
 function rankCinemaStreams(list) {
@@ -1344,10 +1447,10 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
 async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season, episode, channelIdx, forceInApp = false }) {
   stopAllMedia("video");
   stopMainVideoOnly();
-  // Working provider first, including for the external VLC hand-off.
+  // Working provider first, including for the external VLC hand-off (VPN-wrapped too).
   if (isLive) sources = orderStreamsByHealth(sources || []);
   if (!forceInApp && state.hasVlc && state.useVlcDefault && sources?.[0]?.url) {
-    openStreamExternal(sources[0].url, title);
+    openStreamExternal(wrapVpnStreamUrl(sources[0].url), title);
     return;
   }
   state.vidCtx = { title, subtitle, isLive, sources, idx: 0, failCount: 0, healthRecorded: new Set(), imdbId, season, episode, channelIdx };
@@ -1358,6 +1461,9 @@ async function openVideoModal({ title, subtitle, isLive, sources, imdbId, season
   $("vid-live").style.display = isLive ? "inline-block" : "none";
   $("vid-time").textContent = isLive ? "LIVE" : "0:00 / 0:00";
   $("vid-next-src").style.display = (sources?.length || 0) > 1 ? "inline-block" : "none";
+  // Channel list button: live TV only (double-click on the video opens it too).
+  if ($("vid-ch-btn")) $("vid-ch-btn").style.display = isLive && state.channels.length ? "inline-block" : "none";
+  closeChannelPicker();
   if ($("vid-audio-mode")) $("vid-audio-mode").style.display = "none";
   if ($("vid-ver-btn")) $("vid-ver-btn").style.display = "none";
   hideMusicSyncHud();
@@ -1391,9 +1497,9 @@ function startMainSource(idx, toast = "") {
     ctx.sources[idx].url,
     (err) => {
       if (state.streamHealth) state.streamHealth.reconnects += 1;
-      // Demote the dead link so a working provider leads next time.
+      // Demote the dead link so a working stream leads next time (live + cinema).
       const deadUrl = ctx.sources[ctx.idx]?.url;
-      if (ctx.isLive && deadUrl && !ctx.healthRecorded?.has(`fail:${deadUrl}`)) {
+      if (deadUrl && !ctx.isMusicVideo && !ctx.healthRecorded?.has(`fail:${deadUrl}`)) {
         ctx.healthRecorded?.add(`fail:${deadUrl}`);
         recordStreamHealth(deadUrl, false);
       }
@@ -1416,6 +1522,9 @@ function startMainSource(idx, toast = "") {
       }
     },
     { isLive: Boolean(ctx.isLive), isMultiview: false, directFirst: Boolean(ctx.isLive),
+      // Cinema / VOD: a silent stall (frozen picture, no error event) must
+      // fail over to the next ranked source automatically, like live TV.
+      watchdogMs: ctx.isLive ? 0 : (ctx.isMusicVideo ? 22000 : 18000),
       onReconnect: (route) => {
         if (state.streamHealth) state.streamHealth.reconnects += 1;
         setStreamHealth("Reconnecting…", route ? { route } : {});
@@ -1437,8 +1546,10 @@ function hideMusicSyncHud() {
   }
 }
 function closeVideoModal() {
+  closeChannelPicker();
   stopMainVideoOnly();
   $("video-modal").classList.remove("open");
+  if ($("vid-ch-btn")) $("vid-ch-btn").style.display = "none";
   if ($("vid-audio-mode")) $("vid-audio-mode").style.display = "none";
   if ($("vid-ver-btn")) $("vid-ver-btn").style.display = "none";
   hideMusicSyncHud();
@@ -1467,6 +1578,7 @@ async function openMusicVideoForCurrentTrack() {
   $("skip-intro-btn").style.display = "none";
   $("vid-live").style.display = "none";
   $("vid-next-src").style.display = "none";
+  if ($("vid-ch-btn")) $("vid-ch-btn").style.display = "none";
   $("vid-title").textContent = tr.title || "Music Video";
   $("vid-sub").textContent = `${tr.artist || ""} · Syncing 4K/1080p Video with Hi-Res FLAC...`;
   $("vid-toast").textContent = "Matching official video...";
@@ -1627,16 +1739,16 @@ async function openMusicVideoForCurrentTrack() {
       ...(direct?.candidates || []),
       { kind: "vps-hls", videoUrl: authenticatedBhavinUrl(`/bhavin/yt-hls/master.m3u8?v=${encodeURIComponent(vid)}&max=1`), audioUrl: "", height: 0, fps: 0, bitrate: 0, codec: "", qualityLabel: "Server HLS" },
     ];
-    // Stream quality preference, persisted. "auto" starts at 720p max:
-    // starting at 1080p adaptive (high bitrate, separate FLAC stream) was
-    // the main stutter cause on PC. Stall auto-drop lowers the session cap
-    // further without overwriting the saved preference.
+    // Stream quality preference, persisted. "auto" = Auto-Best: starts at the
+    // BEST available stream (highest resolution; resolver already prefers
+    // H.264 and 30fps) and only steps down when the stall handler detects
+    // real stutter — the session cap lowers without overwriting the pref.
     const qualityPref = () => String(state.prefs.mvQuality || "auto");
     let sessionCapHeight = null;
     const pickCandidateIdx = () => {
       const pref = qualityPref();
       const cap = sessionCapHeight != null ? sessionCapHeight
-        : pref === "auto" ? 720 : Number(pref) || 720;
+        : pref === "auto" ? Infinity : Number(pref) || 1080;
       let idx = candidates.findIndex((c) => c.height > 0 && c.height <= cap);
       if (idx < 0) {
         // Everything is above the cap: take the lowest real stream.
@@ -1770,13 +1882,13 @@ async function openMusicVideoForCurrentTrack() {
       const cur = candidates[candidateIdx];
       if (btn) {
         btn.style.display = "inline-block";
-        btn.textContent = `⚙ ${qualityPref() === "auto" ? "Auto" : `${qualityPref()}p`}${cur ? ` · ${cur.qualityLabel}` : ""}`;
+        btn.textContent = `⚙ ${qualityPref() === "auto" ? "Auto-Best" : `${qualityPref()}p`}${cur ? ` · ${cur.qualityLabel}` : ""}`;
       }
       if (!menu) return;
       const escHtml = (s) => String(s || "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
       const mbps = (c) => c.bitrate ? `${(c.bitrate / 1000000).toFixed(1)} Mbps` : "";
       let html = `<h4>Stream quality</h4>`;
-      html += `<button class="vid-stream-row${qualityPref() === "auto" ? " active" : ""}" data-q="auto"><span>Auto (recommended)<span class="sub">Starts at 720p, drops quality if it stutters</span></span><small>${qualityPref() === "auto" && cur ? escHtml(cur.qualityLabel) : ""}</small></button>`;
+      html += `<button class="vid-stream-row${qualityPref() === "auto" ? " active" : ""}" data-q="auto"><span>Auto-Best (recommended)<span class="sub">Best available quality first, drops a step only if it stutters</span></span><small>${qualityPref() === "auto" && cur ? escHtml(cur.qualityLabel) : ""}</small></button>`;
       candidates.forEach((c, i) => {
         const detail = [c.codec, c.kind === "adaptive" ? "video only" : c.kind, mbps(c)].filter(Boolean).join(" · ");
         html += `<button class="vid-stream-row${i === candidateIdx ? " active" : ""}" data-cand="${i}"><span>${escHtml(c.qualityLabel)}<span class="sub">${escHtml(detail)}</span></span><small>${i === candidateIdx ? "▶ playing" : ""}</small></button>`;
@@ -2065,6 +2177,7 @@ function openSmartTubeInApp({ videoId, highlightQuery, title }) {
   $("skip-intro-btn").style.display = "none";
   $("vid-live").style.display = "none";
   $("vid-next-src").style.display = "none";
+  if ($("vid-ch-btn")) $("vid-ch-btn").style.display = "none";
   if ($("vid-audio-mode")) $("vid-audio-mode").style.display = "none";
   if ($("vid-ver-btn")) $("vid-ver-btn").style.display = "none";
   hideMusicSyncHud();
@@ -2270,6 +2383,7 @@ function cleanupMultiview() {
 
 async function renderView() {
   cleanupMultiview();
+  closeChannelPicker();
   const root = $("content");
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
 
@@ -2463,39 +2577,72 @@ async function renderView() {
   }
 
   else if (state.view === "music") {
-
     root.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 class="section-title" style="margin-bottom:8px;">🎶 Your Playlists</h2>
+      <div class="music-pin-head">
+        <h2 class="section-title" style="margin:4px 0 8px;">🎶 Your Playlists <span style="font-weight:600;color:#9ca3af;font-size:11px;">· pinned on top</span></h2>
         <button id="see-all-pl" class="btn secondary" style="font-size:11px;padding:5px 10px;">Open Playlists →</button>
       </div>
-      <div id="music-playlists" class="grid-cards" style="margin-bottom:18px;">Loading playlists...</div>
+      <div id="music-playlists" class="pl-strip">Loading playlists...</div>
+      <div class="bolly-head" style="margin-top:6px;">
+        <h2 class="section-title" style="margin:0;">🔥 Latest Bollywood 50 <span style="font-weight:600;color:#9ca3af;font-size:11px;">· Spotify Hot Hits Hindi chart</span></h2>
+        <span id="bolly-hint" style="font-size:11px;color:#6ee7b7;font-weight:700;"></span>
+        <button id="bolly-play-all" class="btn" style="display:none;">▶ Play All 50</button>
+      </div>
+      <div id="music-bollywood" class="grid-cards" style="margin:8px 0 18px;">Loading Latest Bollywood 50...</div>
       <h2 class="section-title">🇮🇳 Indian Music &amp; 32-bit Hi-Res Library</h2>
       <div id="music-grid" class="grid-cards">Loading...</div>
     `;
     $("see-all-pl").onclick = () => { state.view = "playlists"; renderView(); };
     try {
-      const [plRes, recent, newest] = await Promise.all([
-        subsonicGet("getPlaylists").catch(() => null),
-        subsonicGet("getAlbumList2", { type: "recent", size: "24" }),
-        subsonicGet("getAlbumList2", { type: "newest", size: "24" }),
-      ]);
+      const plRes = await subsonicGet("getPlaylists").catch(() => null);
       const pls = plRes?.playlists?.playlist || [];
       state.playlists = pls;
       $("music-playlists").innerHTML = pls.length
-        ? pls.slice(0, 12).map((pl, idx) => `
-          <div class="media-card square" data-plidx="${idx}">
+        ? pls.slice(0, 30).map((pl, idx) => `
+          <div class="pl-chip" data-plidx="${idx}" title="${esc(pl.name)}">
             <img src="${coverUrl(pl.coverArt || pl.id)}" loading="lazy" />
-            <div class="meta">
-              <div class="title">${pl.name}</div>
-              <div class="sub">${pl.songCount || 0} tracks · Hi-Res</div>
-            </div>
+            <div style="min-width:0;"><div class="pl-chip-name">${esc(pl.name)}</div><small>${pl.songCount || 0} tracks · Hi-Res</small></div>
           </div>`).join("")
         : `<div style="color:#9ca3af;font-size:12px;">No playlists yet — create one in AI DJ or Music Assistant!</div>`;
       $("music-playlists").querySelectorAll("[data-plidx]").forEach((el) => {
         el.onclick = () => openPlaylistDetail(pls[Number(el.dataset.plidx)]);
       });
-
+    } catch {}
+    // Latest Bollywood 50: prefers the weekly Spotify chart playlist on the
+    // server (Bollywood_Weekly_Top_50 / Hot Hits Hindi), then falls back to
+    // library search so the section is never empty for long.
+    try {
+      const res = await loadLatestBollywood50(state.playlists || []);
+      const tracks = res.tracks;
+      const box = $("music-bollywood");
+      if (box) {
+        if (tracks.length) {
+          if ($("bolly-hint")) $("bolly-hint").textContent = res.source ? `from ${res.source}` : "";
+          const playAllBtn = $("bolly-play-all");
+          if (playAllBtn) { playAllBtn.style.display = "inline-block"; playAllBtn.onclick = () => playTrackList(tracks, 0); }
+          box.innerHTML = tracks.slice(0, 12).map((s, i) => `
+            <div class="media-card square" data-bidx="${i}">
+              <img src="${coverUrl(s.coverArt || s.albumId || s.id)}" loading="lazy" />
+              <div class="meta">
+                <div class="title">${i + 1}. ${esc(s.title || s.name || "Track")}</div>
+                <div class="sub">${esc(s.artist || s.album || "")}</div>
+              </div>
+            </div>`).join("");
+          box.querySelectorAll("[data-bidx]").forEach((el) => {
+            el.onclick = () => playTrackList(tracks, Number(el.dataset.bidx));
+          });
+        } else {
+          box.innerHTML = `<div style="color:#9ca3af;font-size:12px;">Latest Bollywood 50 is not available yet — it fills after the next weekly chart sync.</div>`;
+        }
+      }
+    } catch {
+      if ($("music-bollywood")) $("music-bollywood").innerHTML = `<div style="color:#9ca3af;font-size:12px;">Could not load Latest Bollywood 50 right now.</div>`;
+    }
+    try {
+      const [recent, newest] = await Promise.all([
+        subsonicGet("getAlbumList2", { type: "recent", size: "24" }).catch(() => null),
+        subsonicGet("getAlbumList2", { type: "newest", size: "24" }).catch(() => null),
+      ]);
       const albums = [...(recent?.albumList2?.album || []), ...(newest?.albumList2?.album || [])];
       const seen = new Set();
       const uniq = albums.filter((a) => !seen.has(a.id) && seen.add(a.id));
@@ -2514,7 +2661,7 @@ async function renderView() {
           if (songs.length) playTrackList(songs, 0);
         };
       });
-    } catch { $("music-grid").textContent = "Could not load library."; }
+    } catch { if ($("music-grid")) $("music-grid").textContent = "Could not load library."; }
   }
 
   else if (state.view === "playlists") {
@@ -3211,7 +3358,7 @@ async function renderView() {
       const tile = document.createElement("div");
       tile.className = `mv-tile ${state.mvAudio === i ? "audio-on" : ""}`;
       if (state.mvLayout === "1+5" && i === 0) tile.style.gridColumn = "span 2";
-      tile.innerHTML = `<video autoplay playsinline ${state.mvAudio === i ? "" : "muted"}></video><div class="mv-hud"><span data-lbl="${i}">${i + 1}. ${ch?.name || "Empty"}</span><div style="display:flex;gap:4px;">${i > 0 ? `<button class="btn secondary" style="padding:3px 7px;font-size:10px;background:#f59e0b;color:#000;" data-main="${i}">★Main</button>` : ""}<button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-aud="${i}">${state.mvAudio === i ? "🔊" : "🔇"}</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-nxt="${i}">Next</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-max="${i}" title="Maximise (double-click tile)">⛶</button></div></div>`;
+      tile.innerHTML = `<video autoplay playsinline ${state.mvAudio === i ? "" : "muted"}></video><div class="mv-hud"><span data-lbl="${i}">${i + 1}. ${ch?.name || "Empty"}</span><div style="display:flex;gap:4px;">${i > 0 ? `<button class="btn secondary" style="padding:3px 7px;font-size:10px;background:#f59e0b;color:#000;" data-main="${i}">★Main</button>` : ""}<button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-aud="${i}">${state.mvAudio === i ? "🔊" : "🔇"}</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-chpick="${i}" title="Channel list for this tile">☰</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-nxt="${i}">Next</button><button class="btn secondary" style="padding:3px 7px;font-size:10px;" data-max="${i}" title="Maximise (double-click tile)">⛶</button></div></div>`;
       grid.appendChild(tile);
       const vid = tile.querySelector("video");
       const audBtn = tile.querySelector(`[data-aud="${i}"]`);
@@ -3244,6 +3391,18 @@ async function renderView() {
       audBtn.onclick = (e) => {
         e.stopPropagation();
         updateAudioFocusInPlace(i);
+      };
+      tile.querySelector(`[data-chpick="${i}"]`).onclick = (e) => {
+        e.stopPropagation();
+        const slotIdx = i;
+        openChannelPicker({
+          currentId: channelKey(state.mvSlots[slotIdx]),
+          subtitle: `Pick a channel for tile ${slotIdx + 1}`,
+          onPick: (picked) => {
+            state.mvSlots[slotIdx] = picked;
+            startTileStream(slotIdx, vid, lblEl);
+          },
+        });
       };
       tile.querySelector(`[data-nxt="${i}"]`).onclick = (e) => {
         e.stopPropagation();
@@ -3940,8 +4099,13 @@ async function playCinemaCard(card) {
     });
   };
 
-  const formatStreams = (raw) =>
-    rankCinemaStreams(raw || []).map((s) => ({
+  const formatStreams = (raw) => {
+    const ranked = rankCinemaStreams(raw || []);
+    // Known-dead links sink to the bottom; otherwise the order stays the
+    // ranked "best first" order that the automatic switcher walks through.
+    const healthy = ranked.filter((s) => !isStreamCurrentlyDead(s.url));
+    const dead = ranked.filter((s) => isStreamCurrentlyDead(s.url));
+    return [...healthy, ...dead].map((s) => ({
       url: s.url,
       label: [
         ...(s.languages || []).map((l) => (/hindi|gujarati|kannada|bhojpuri/i.test(l) ? `🇮🇳 ${l}` : l)),
@@ -3952,6 +4116,7 @@ async function playCinemaCard(card) {
         s.size,
       ].filter(Boolean).join(" · "),
     }));
+  };
 
   const metaKey = `${card.type}:${id}`;
   const streamKey = `${card.type}:${target}:${langs}`;
@@ -3991,6 +4156,32 @@ async function playCinemaCard(card) {
         renderShell(latestMeta, [], false);
       });
   }
+}
+
+async function loadLatestBollywood50(playlists = []) {
+  // 1) The weekly Spotify chart playlist, if the server exposes it.
+  const chartRe = (n) => /bollywood/i.test(n || "") && /50|top|weekly|chart|latest|hot hits/i.test(n || "");
+  const anyRe = (n) => /bollywood/i.test(n || "");
+  const match = playlists.find((p) => chartRe(p.name)) || playlists.find((p) => anyRe(p.name));
+  if (match?.id) {
+    try {
+      const d = await subsonicGet("getPlaylist", { id: match.id });
+      const tracks = (d?.playlist?.entry || []).slice(0, 50);
+      if (tracks.length) return { tracks, source: match.name };
+    } catch {}
+  }
+  // 2) Fallback: newest library tracks for Bollywood / Hindi queries.
+  for (const q of ["bollywood latest", "hot hits hindi", "bollywood"]) {
+    try {
+      const s = await subsonicGet("search3", { query: q, songCount: "50", albumCount: "0", artistCount: "0" });
+      const songs = s?.searchResult3?.song || [];
+      if (songs.length) {
+        const sorted = [...songs].sort((a, b) => Number(b.created || 0) - Number(a.created || 0)).slice(0, 50);
+        return { tracks: sorted, source: `library search “${q}”` };
+      }
+    } catch {}
+  }
+  return { tracks: [], source: "" };
 }
 
 async function openPlaylistDetail(pl) {
@@ -4410,21 +4601,29 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   } catch {}
 
+  const VPN_LABELS = { off: "OFF", all: "ALL (HTTP + HTTPS)", http_only: "HTTP" };
   const updateVpnBtn = () => {
     const btn = $("vpn-toggle-btn");
     if (!btn) return;
-    const m = state.vpnMode || "http_only";
+    const m = vpnMode();
     btn.textContent = m === "off" ? "🛡 VPN: OFF" : m === "all" ? "🛡 VPN: ALL" : "🛡 VPN: HTTP";
     btn.className = m === "off" ? "btn secondary" : "btn";
+    btn.title = `PrivadoVPN stream tunnel: ${VPN_LABELS[m]} — click to cycle HTTP → ALL (HTTP+HTTPS) → OFF`;
   };
   updateVpnBtn();
   if ($("vpn-toggle-btn")) {
     $("vpn-toggle-btn").onclick = () => {
       const order = ["http_only", "all", "off"];
-      const next = order[(order.indexOf(state.vpnMode || "http_only") + 1) % order.length];
+      const next = order[(order.indexOf(vpnMode()) + 1) % order.length];
       state.vpnMode = next;
       try { localStorage.setItem("bhavin_vpn_mode", next); } catch {}
       updateVpnBtn();
+      // Apply at once to the stream that is playing (live / cinema) instead
+      // of waiting for the next channel change.
+      const modalOpen = $("video-modal")?.classList.contains("open");
+      if (modalOpen && state.vidCtx && !state.vidCtx.isMusicVideo && state.vidCtx.sources?.length) {
+        startMainSource(state.vidCtx.idx, `VPN: ${VPN_LABELS[next]}`);
+      }
     };
   }
   if ($("audio-video")) {
@@ -4613,7 +4812,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   };
   if ($("vid-ext")) {
     $("vid-ext").onclick = () => {
-      const curSrc = state.vidCtx?.sources?.[state.vidCtx.idx]?.url;
+      const rawSrc = state.vidCtx?.sources?.[state.vidCtx.idx]?.url;
+      const curSrc = rawSrc ? wrapVpnStreamUrl(rawSrc) : "";
       const curTitle = state.vidCtx?.title || "";
       if (curSrc) {
         closeVideoModal();
@@ -4649,6 +4849,31 @@ window.addEventListener("DOMContentLoaded", async () => {
   };
   $("vid-live").onclick = () => { if (vEl.seekable.length) seekVideoTo(vEl.seekable.end(vEl.seekable.length - 1), "● LIVE"); };
   $("vid-next-src").onclick = () => { if (state.vidCtx) startMainSource((state.vidCtx.idx + 1) % state.vidCtx.sources.length, "Switched backup"); };
+  // Channel list picker: button, close, live search, and double-click on the
+  // live video area (TiviMate style). Single click still toggles the HUD.
+  if ($("ch-picker-close")) $("ch-picker-close").onclick = () => closeChannelPicker();
+  if ($("ch-picker-q")) {
+    $("ch-picker-q").oninput = (e) => { chPicker.q = e.target.value; renderChannelPicker(); };
+    $("ch-picker-q").onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); closeChannelPicker(); } };
+  }
+  const openPickerForPlayer = () => {
+    const ctx = state.vidCtx;
+    if (!ctx?.isLive || !state.channels?.length) return;
+    const curId = typeof ctx.channelIdx === "number" && state.channels[ctx.channelIdx]
+      ? channelKey(state.channels[ctx.channelIdx]) : state.selectedChannelId;
+    openChannelPicker({
+      currentId: curId,
+      subtitle: `${state.channels.length} channels · now: ${ctx.title || ""} · click to switch`,
+      onPick: (ch) => openChannel(ch),
+    });
+  };
+  if ($("vid-ch-btn")) $("vid-ch-btn").onclick = (e) => { e.stopPropagation(); openPickerForPlayer(); };
+  $("video-el").addEventListener("dblclick", (e) => {
+    if (!state.vidCtx?.isLive || state.vidCtx?.isMusicVideo) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (chPicker.open) closeChannelPicker(); else openPickerForPlayer();
+  });
   $("vid-pip").onclick = () => { try { vEl.requestPictureInPicture(); } catch {} };
   // Remembered settings: volume / speed / subtitle+audio language persist in
   // state.prefs and auto-apply on every open (applyRememberedPlayerSettings).
@@ -4704,7 +4929,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (!healthActive()) return;
     const ctx = state.vidCtx;
     const okUrl = ctx?.sources?.[ctx.idx]?.url;
-    if (ctx?.isLive && okUrl && !ctx.healthRecorded?.has(`ok:${okUrl}`)) {
+    if (okUrl && !ctx.isMusicVideo && !ctx.healthRecorded?.has(`ok:${okUrl}`)) {
       ctx.healthRecorded?.add(`ok:${okUrl}`);
       recordStreamHealth(okUrl, true);
     }
@@ -4866,6 +5091,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     const tag = (e.target?.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea") return;
     const modalOpen = $("video-modal")?.classList.contains("open");
+    if (chPicker.open) {
+      if (e.key === "Escape") { e.preventDefault(); closeChannelPicker(); }
+      return;
+    }
     if (e.key === "Escape" && modalOpen) { closeVideoModal(); return; }
     const musicFlacModal = modalOpen && state.vidCtx?.isMusicVideo && state.vidCtx.musicFlac;
     if (e.key === "ArrowLeft") {

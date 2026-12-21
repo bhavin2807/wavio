@@ -101,6 +101,10 @@ import {
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
 import {
+  preferIosCompatibleStreams,
+  rankCinemaStreams as rankCinemaStreamsPure,
+} from "@/services/bhavinCinemaSources";
+import {
   boostMultiProviderChannels,
   channelMatchesId,
   mergeDuplicateChannels,
@@ -1135,53 +1139,16 @@ export default function BhavinWatchTabScreen() {
 
   const rankCinemaStreams = useCallback(
     (rawList: BhavinCinemaStream[]) => {
-      const langKeywords: Record<string, RegExp> = {
-        gu: /gujarati|\bguj\b/i,
-        hi: /hindi|\bhin\b|🇮🇳/i,
-        kn: /kannada|\bkan\b/i,
-        bho: /bhojpuri|bihari|\bbho\b/i,
-        pa: /punjabi|\bpun\b/i,
-        ta: /tamil|\btam\b/i,
-        te: /telugu|\btel\b/i,
-        mr: /marathi|\bmar\b/i,
-        en: /english|\beng\b/i,
-      };
-      return [...rawList].sort((a, b) => {
-        if (cinemaPreferHindiAudio) {
-          const scoreLang = (st: BhavinCinemaStream) => {
-            const hay = `${(st.languages ?? []).join(" ")} ${(st.audio ?? []).join(" ")} ${st.name} ${st.description} ${st.filename}`;
-            let score = 0;
-            preferredLanguages.forEach((code, idx) => {
-              const rx = langKeywords[code];
-              if (rx?.test(hay)) score += Math.max(2, 10 - idx * 2);
-            });
-            if (/dual|multi/i.test(hay)) score += 2;
-            return score;
-          };
-          const ld = scoreLang(b) - scoreLang(a);
-          if (ld !== 0) return ld;
-        }
-        if (Platform.OS === "ios") {
-          // AVPlayer cannot play MKV/DTS; prefer MP4/HLS <=1080p on iOS.
-          const iosScore = (st: BhavinCinemaStream) => {
-            const hay = `${st.url} ${st.filename} ${st.name}`.toLowerCase();
-            let sc = 0;
-            if (/\.mkv|matroska|\bdts\b|truehd|atmos/.test(hay)) sc -= 100;
-            if (/\.mp4|\.m4v|\.mov|\.m3u8/.test(hay)) sc += 60;
-            if (/1080p|720p/.test(hay)) sc += 25;
-            if (/2160p|4k|uhd/.test(hay)) sc -= 20;
-            if (/x264|h\.?264|avc/.test(hay)) sc += 15;
-            return sc;
-          };
-          const id = iosScore(b) - iosScore(a);
-          if (id !== 0) return id;
-        }
-        const cd = (b.cached ? 1 : 0) - (a.cached ? 1 : 0);
-        if (cd !== 0) return cd;
-        const rd = (b.resRank ?? 1) - (a.resRank ?? 1);
-        if (rd !== 0) return rd;
-        return (b.audio?.length ?? 0) - (a.audio?.length ?? 0);
+      const ranked = rankCinemaStreamsPure(rawList, {
+        platform: Platform.OS,
+        preferHindi: cinemaPreferHindiAudio,
+        preferredLanguages,
       });
+      // iOS: AVPlayer cannot decode MKV/DTS/TrueHD — push those behind every
+      // compatible stream so auto-play (Auto-Best) starts something playable.
+      return Platform.OS === "ios"
+        ? preferIosCompatibleStreams(ranked)
+        : ranked;
     },
     [cinemaPreferHindiAudio, preferredLanguages],
   );
@@ -2366,13 +2333,7 @@ export default function BhavinWatchTabScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() =>
-                    setVpnMode(
-                      vpnMode === "off"
-                        ? "http_only"
-                        : vpnMode === "http_only"
-                          ? "all_streams"
-                          : "off",
-                    )
+                    setVpnMode(vpnMode === "off" ? "all_streams" : "off")
                   }
                   style={{
                     paddingHorizontal: 10,
@@ -2391,11 +2352,7 @@ export default function BhavinWatchTabScreen() {
                       fontSize: 11,
                     }}
                   >
-                    {vpnMode === "off"
-                      ? "🛡 VPN: OFF"
-                      : vpnMode === "http_only"
-                        ? "🛡 VPN: HTTP"
-                        : "🛡 VPN: ALL"}
+                    {vpnMode === "off" ? "🛡 VPN: OFF" : "🛡 VPN: ON"}
                   </Text>
                 </Pressable>
               </View>
@@ -6035,6 +5992,25 @@ export default function BhavinWatchTabScreen() {
             : undefined
         }
         onChannelStep={playerState.isLive ? handleChannelStep : undefined}
+        channelDirectory={
+          playerState.isLive
+            ? visibleChannels.map((c) => ({
+                id: c.id,
+                name: c.name,
+                group: c.group || "Other",
+              }))
+            : []
+        }
+        onSelectChannel={
+          playerState.isLive
+            ? (cid) => {
+                const found = visibleChannels.find(
+                  (c) => c.id === cid || (c.aliasIds ?? []).includes(cid),
+                );
+                if (found) openChannelPlayer(found);
+              }
+            : undefined
+        }
         onProgressSave={
           playerState.cinemaResumeKey
             ? (posMs, durMs) => {

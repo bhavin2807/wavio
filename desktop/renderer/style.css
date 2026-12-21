@@ -466,3 +466,52 @@ html, body {
 .cloud-provider-card.active { box-shadow:0 0 0 1px var(--accent) inset; }
 .cloud-purpose { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; font-weight:700; font-size:13px; }
 .cloud-purpose-select { width:min(320px,55%); }
+
+/* ---- Premium TiviMate-style channel list picker (live player + multiview) ---- */
+.ch-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(6, 8, 12, 0.94);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px 20px;
+  gap: 12px;
+}
+.ch-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ch-picker-title { font-weight: 900; font-size: 16px; }
+.ch-picker-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-picker-search { width: 260px; }
+.ch-picker-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
+.ch-picker-cats { overflow-y: auto; display: flex; flex-direction: column; gap: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 10px; }
+.ch-picker-cat { display: flex; justify-content: space-between; gap: 8px; text-align: left; background: transparent; color: #e5e7eb; border: 0; border-radius: 10px; padding: 9px 11px; cursor: pointer; font-weight: 700; font-size: 12.5px; }
+.ch-picker-cat:hover { background: rgba(255, 255, 255, 0.07); }
+.ch-picker-cat.active { background: #059669; color: #fff; }
+.ch-picker-rows { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; align-content: start; padding-right: 4px; }
+.ch-picker-row { display: flex; align-items: center; gap: 10px; padding: 9px 11px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.ch-picker-row:hover, .ch-picker-row:focus { border-color: var(--accent); outline: none; }
+.ch-picker-row.current { border-color: var(--accent); background: var(--accent-dim); }
+.ch-picker-num { width: 28px; text-align: center; color: var(--muted); font-weight: 900; font-size: 12px; }
+.ch-picker-row img { width: 40px; height: 40px; border-radius: 8px; object-fit: contain; background: #0a0c10; flex-shrink: 0; }
+.ch-picker-info { flex: 1; min-width: 0; }
+.ch-picker-name { font-weight: 800; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-picker-now { font-size: 11px; color: #9ca3af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+@media (max-width: 820px) {
+  .ch-picker { padding: 10px; }
+  .ch-picker-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .ch-picker-cats { flex-direction: row; overflow-x: auto; }
+  .ch-picker-cat { white-space: nowrap; }
+  .ch-picker-search { width: 160px; }
+}
+
+/* ---- Music top: pinned playlists strip + Latest Bollywood 50 ---- */
+.music-pin-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pl-strip { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 10px; }
+.pl-chip { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 6px 12px 6px 6px; cursor: pointer; color: #fff; font-weight: 800; font-size: 12.5px; max-width: 250px; }
+.pl-chip:hover { border-color: var(--accent); }
+.pl-chip img { width: 38px; height: 38px; border-radius: 9px; object-fit: cover; background: #0a0c10; flex-shrink: 0; }
+.pl-chip .pl-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-chip small { display: block; color: var(--muted); font-weight: 600; font-size: 10.5px; }
+.pl-chip.playing-chip { border-color: var(--accent); background: var(--accent-dim); }
+.bolly-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bolly-head .btn { padding: 5px 11px; font-size: 11px; }

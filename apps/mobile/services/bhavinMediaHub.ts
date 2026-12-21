@@ -269,8 +269,14 @@ export function fuzzyMatch(haystack: string, rawQuery: string): boolean {
 }
 
 /**
- * Routes plain http:// (or all) IPTV streams through VPS 1's live PrivadoVPN tunnel
+ * Routes IPTV / cinema streams through VPS 1's live PrivadoVPN tunnel
  * (/subsonic/bhavin/vpn-stream) while leaving local LAN / *.bhavin.lat untouched.
+ *
+ * Both "http_only" and "all_streams" wrap http:// AND https:// streams: most
+ * IPTV panels and cinema hosts serve https now, and a VPN that skipped them
+ * looked like it did nothing (the "VPN not working" report). The old
+ * "http_only" value is kept for already-persisted settings and behaves as the
+ * full tunnel. Only "off" / "mediaflow_proxy" leave the URL direct.
  */
 export function wrapBhavinVpnStreamUrl(
   rawUrl: string,
@@ -286,7 +292,6 @@ export function wrapBhavinVpnStreamUrl(
   const isHttp = lower.startsWith("http://");
   const isHttps = lower.startsWith("https://");
   if (!isHttp && !isHttps) return rawUrl;
-  if (vpnMode === "http_only" && !isHttp) return rawUrl;
   if (lower.includes("/bhavin/vpn-stream")) return rawUrl;
   if (
     allowLan &&
