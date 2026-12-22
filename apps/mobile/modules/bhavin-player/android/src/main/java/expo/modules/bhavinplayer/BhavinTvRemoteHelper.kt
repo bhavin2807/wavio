@@ -305,7 +305,8 @@ object BhavinTvRemoteHelper {
       if (r.isAttachedToWindow && r.isShown) return r
     }
     dialogRootRef?.get()?.let { r ->
-      if (r.isAttachedToWindow && r.isShown && r !== overlayRef?.get()) return r
+      val rootView: View = r
+      if (r.isAttachedToWindow && r.isShown && rootView !== overlayRef?.get()) return r
     }
     try {
       val wmClass = Class.forName("android.view.WindowManagerGlobal")
