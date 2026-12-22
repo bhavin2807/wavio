@@ -153,6 +153,14 @@ function createWindow() {
     { urls: ["http://*/*", "https://*/*"] },
     (details, callback) => {
       const url = details.url || "";
+      // Authenticate the MA Hub VPN proxy / HLS requests (Chromium fetches and
+      // video tags cannot attach per-request headers).
+      let reqHost = "";
+      try { reqHost = new URL(url).hostname; } catch {}
+      if ((reqHost === "bhavin.lat" || reqHost.endsWith(".bhavin.lat")) && bhavinAuthToken) {
+        const hasAuth = Object.keys(details.requestHeaders || {}).some((k) => k.toLowerCase() === "authorization");
+        if (!hasAuth) details.requestHeaders["Authorization"] = `Bearer ${bhavinAuthToken}`;
+      }
       if (url.includes("youtube.com/youtubei") || url.includes("googlevideo.com")) {
         details.requestHeaders["User-Agent"] = IOS_YT_UA;
         if (url.includes("googlevideo.com")) {
@@ -183,6 +191,11 @@ function createWindow() {
   }
 }
 
+let bhavinAuthToken = "";
+ipcMain.handle("bhavin:setAuthToken", (_ev, token) => {
+  bhavinAuthToken = typeof token === "string" ? token : "";
+  return true;
+});
 ipcMain.handle("bhavin:getBuildConfig", () => loadBuildConfig());
 ipcMain.handle("bhavin:setUserAgent", (_ev, ua) => {
   if (typeof ua === "string" && ua.trim()) customUserAgent = ua.trim();

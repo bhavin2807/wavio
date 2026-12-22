@@ -47,6 +47,7 @@ import {
   decideLiveFreezeRecovery,
   LIVE_FREEZE_HEALTHY_RESET_MS,
 } from "@/services/bhavinLiveFreeze";
+import { getBhavinMaSession } from "@/services/bhavinMa";
 import {
   BHAVIN_IPTV_USER_AGENT,
   type BhavinCinemaSubtitle,
@@ -202,6 +203,19 @@ export default function BhavinNativePlayerModal({
   savedSpeedRef.current = savedSpeed;
   const authUsername = useAuth((s) => s.username);
   const authPassword = useAuth((s) => s.password);
+  // MA session token authenticates /subsonic/bhavin/* (VPN proxy + bridge
+  // streams). It is refreshed whenever the modal opens or credentials change.
+  const [maToken, setMaToken] = useState("");
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void getBhavinMaSession().then((session) => {
+      if (!cancelled) setMaToken(session?.token ?? "");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, authUsername, authPassword]);
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
   const [sleepMinLeft, setSleepMinLeft] = useState<number>(0);
   const [isRecording, setIsRecording] = useState(false);
@@ -474,6 +488,7 @@ export default function BhavinNativePlayerModal({
         vpnAllowLan,
         authUsername,
         authPassword,
+        maToken,
       );
     if (!isLive) {
       // Cinema / VOD / DVR: VPN when it is on, with the direct URL as the
@@ -489,21 +504,11 @@ export default function BhavinNativePlayerModal({
       const bases = timeshiftEnabled && hls ? [hls, raw] : [raw];
       return [...new Set([...bases.map(wrap), ...bases].filter(Boolean))];
     }
-    const forceVpn = (u: string) =>
-      wrapBhavinVpnStreamUrl(
-        u,
-        "all_streams",
-        vpnAllowLan,
-        authUsername,
-        authPassword,
-      );
-    const candidates = [
-      ...(hls ? [wrap(hls)] : []),
-      wrap(raw),
-      ...(hls ? [forceVpn(hls), hls] : [forceVpn(raw)]),
-      raw,
-    ];
-    return [...new Set(candidates.filter(Boolean))];
+    // iOS/AVPlayer: HLS variant first when available (raw TS does not play),
+    // then raw, each wrapped per the VPN setting with its direct twin after
+    // it so a failed tunnel never dead-ends Live TV.
+    const bases = hls ? [hls, raw] : [raw];
+    return [...new Set([...bases.map(wrap), ...bases].filter(Boolean))];
   }, [
     activeSource?.url,
     isLive,
@@ -512,6 +517,7 @@ export default function BhavinNativePlayerModal({
     vpnAllowLan,
     authUsername,
     authPassword,
+    maToken,
   ]);
   const effectivePlayUrl =
     playRoutes[Math.min(routeIdx, Math.max(0, playRoutes.length - 1))] ?? "";
@@ -524,8 +530,21 @@ export default function BhavinNativePlayerModal({
       // (or the user's custom UA) — AVPlayer's default UA gets blocked.
       merged["User-Agent"] = customUserAgent.trim() || BHAVIN_IPTV_USER_AGENT;
     }
+    // Only send the MA token to bhavin.lat (never to third-party panels).
+    if (maToken && /bhavin\.lat/i.test(effectivePlayUrl)) {
+      const hasAuth = Object.keys(merged).some(
+        (k) => k.toLowerCase() === "authorization",
+      );
+      if (!hasAuth) merged.Authorization = `Bearer ${maToken}`;
+    }
     return JSON.stringify(merged);
-  }, [activeSource?.headers, isLive, customUserAgent]);
+  }, [
+    activeSource?.headers,
+    isLive,
+    customUserAgent,
+    effectivePlayUrl,
+    maToken,
+  ]);
 
   // Auto-apply remembered playback speed once the native view has the
   // stream (and again after a source/route switch, where rate resets).
@@ -723,12 +742,15 @@ export default function BhavinNativePlayerModal({
       // Layer 0 (live): same source, next route (HLS/direct/VPN variant)
       // before touching backup sources — format/UA blocks are route-specific.
       // Android uses this too now: HLS (timeshift) → raw TS fallback.
-      if (isLive && routeIdxRef.current + 1 < playRoutes.length) {
+      // Applies to Live TV and Cinema/VOD alike: a failed VPN route falls back
+      // to the direct route of the same source before trying backups.
+      if (routeIdxRef.current + 1 < playRoutes.length) {
         const nextRoute = routeIdxRef.current + 1;
         routeIdxRef.current = nextRoute;
         setReconnectCount((c) => c + 1);
         setRouteIdx(nextRoute);
         setIsBuffering(true);
+        resetVodWatch();
         setStatusBanner(
           `${errLabel} — trying route ${nextRoute + 1}/${playRoutes.length}: ${describeStreamRoute(playRoutes[nextRoute] ?? "")}…`,
         );
@@ -798,6 +820,7 @@ export default function BhavinNativePlayerModal({
       title,
       playRoutes,
       recordIptvStreamHealth,
+      resetVodWatch,
     ],
   );
 
@@ -996,7 +1019,7 @@ export default function BhavinNativePlayerModal({
   // begun, a position that does not advance for 15s means the stream is dead
   // (silent hang, no error/ended event) — fail over to the next stream.
   useEffect(() => {
-    if (!visible || isLive || !effectivePlayUrl || !onProgressSave) return;
+    if (!visible || isLive || !effectivePlayUrl) return;
     const id = setInterval(() => {
       const now = Date.now();
       if (
@@ -1019,7 +1042,7 @@ export default function BhavinNativePlayerModal({
       triggerAutoFailover("Playback stuck — switching stream");
     }, 2000);
     return () => clearInterval(id);
-  }, [visible, isLive, effectivePlayUrl, onProgressSave, triggerAutoFailover]);
+  }, [visible, isLive, effectivePlayUrl, triggerAutoFailover]);
 
   const handlePlayerEvent = useCallback(
     (ev: BhavinPlayerEvent) => {
@@ -1208,7 +1231,14 @@ export default function BhavinNativePlayerModal({
             sendCmd(`seek:${target}`);
             setShowHud(true);
           } else if (msg.key === "menu") {
-            setShowHud((v) => !v);
+            if (isLive && channelDirectory.length > 0 && onSelectChannel) {
+              setDrawer("none");
+              setChannelGroup("ALL");
+              setChannelOverlay((v) => !v);
+              setShowHud(false);
+            } else {
+              setShowHud((v) => !v);
+            }
           }
         } else if (msg.type === "state" && msg.state === "stalled") {
           if (isLive) {
@@ -1246,6 +1276,8 @@ export default function BhavinNativePlayerModal({
       effectivePlayUrl,
       playRoutes.length,
       recordIptvStreamHealth,
+      channelDirectory,
+      onSelectChannel,
     ],
   );
 
@@ -2950,6 +2982,8 @@ export default function BhavinNativePlayerModal({
               left: 0,
               right: 0,
               bottom: 0,
+              zIndex: 40,
+              elevation: 40,
               backgroundColor: "rgba(6, 9, 16, 0.96)",
               paddingHorizontal: 20,
               paddingTop: 24,

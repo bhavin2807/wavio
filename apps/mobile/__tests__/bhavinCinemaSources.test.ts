@@ -13,7 +13,9 @@ const stream = (url: string, extra: Record<string, unknown> = {}) => ({
 describe("bhavinCinemaSources", () => {
   it("flags MKV / DTS / TrueHD as iOS-incompatible", () => {
     expect(isIosIncompatibleStream(stream("https://x/movie.mkv"))).toBe(true);
-    expect(isIosIncompatibleStream(stream("https://x/movie", { audio: ["DTS"] }))).toBe(true);
+    expect(
+      isIosIncompatibleStream(stream("https://x/movie", { audio: ["DTS"] })),
+    ).toBe(true);
     expect(isIosIncompatibleStream(stream("https://x/movie.mp4"))).toBe(false);
   });
 
@@ -50,8 +52,14 @@ describe("bhavinCinemaSources", () => {
   });
 
   it("on Android prefers Hindi audio when the toggle is on", () => {
-    const hindi = stream("https://x/hindi.mp4", { languages: ["Hindi"], resRank: 2 });
-    const english = stream("https://x/eng.mp4", { languages: ["English"], resRank: 4 });
+    const hindi = stream("https://x/hindi.mp4", {
+      languages: ["Hindi"],
+      resRank: 2,
+    });
+    const english = stream("https://x/eng.mp4", {
+      languages: ["English"],
+      resRank: 4,
+    });
     const ranked = rankCinemaStreams([english, hindi], {
       platform: "android",
       preferHindi: true,

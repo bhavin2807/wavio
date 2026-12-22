@@ -151,7 +151,27 @@ export function isStreamCurrentlyDead(
  * from the one that just died. Original order breaks ties (server quality
  * ranking is preserved for unknown streams).
  */
-export function orderStreamsByHealth<T extends { url: string }>(
+/**
+ * Auto-Best quality bonus: among equally healthy links, favour the best
+ * resolution. Kept small so a remembered failure still outranks it.
+ */
+export function streamQualityBonus(stream: {
+  url: string;
+  label?: string;
+  quality?: string;
+}): number {
+  const hay =
+    `${stream.url ?? ""} ${stream.label ?? ""} ${stream.quality ?? ""}`.toLowerCase();
+  if (/2160|\b4k\b|uhd/.test(hay)) return 0.18;
+  if (/1080|fhd/.test(hay)) return 0.12;
+  if (/720/.test(hay)) return 0.06;
+  if (/\b(480p?|360p?|sd)\b/.test(hay)) return -0.04;
+  return 0;
+}
+
+export function orderStreamsByHealth<
+  T extends { url: string; label?: string; quality?: string },
+>(
   streams: T[],
   health: BhavinStreamHealthMap,
   nowMs: number = Date.now(),
@@ -160,7 +180,8 @@ export function orderStreamsByHealth<T extends { url: string }>(
   const scored = streams.map((stream, index) => ({
     stream,
     index,
-    score: streamHealthScore(health, stream.url, nowMs),
+    score:
+      streamHealthScore(health, stream.url, nowMs) + streamQualityBonus(stream),
     provider: streamProviderId(stream.url),
   }));
   const remaining = [...scored];
@@ -178,6 +199,7 @@ export function orderStreamsByHealth<T extends { url: string }>(
         out.length > 0 && cand.provider && cand.provider === lastProvider
           ? 0.45
           : 0;
+      // Quality bonus is already folded into cand.score above.
       const value = cand.score - penalty - cand.index * 0.001;
       if (value > bestValue) {
         bestValue = value;

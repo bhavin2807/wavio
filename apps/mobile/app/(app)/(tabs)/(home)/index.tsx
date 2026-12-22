@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { LayoutChangeEvent } from "react-native";
+import { type LayoutChangeEvent, Platform } from "react-native";
 import Animated, {
   Extrapolation,
   interpolate,
@@ -13,6 +13,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import BhavinTvHome from "@/components/bhavin/BhavinTvHome";
 import CustomizeHomeCard from "@/components/home/CustomizeHomeCard";
 import {
   createEnabledSectionsStore,
@@ -20,10 +21,10 @@ import {
 } from "@/components/home/enabledSections";
 import HomeTabsNav from "@/components/home/HomeTabsNav";
 import AlbumCarouselSection from "@/components/home/sections/AlbumCarouselSection";
-import BhavinBollywood50Section from "@/components/home/sections/BhavinBollywood50Section";
 import ArtistAlbumsSection from "@/components/home/sections/ArtistAlbumsSection";
 import ArtistCarouselSection from "@/components/home/sections/ArtistCarouselSection";
 import BecauseYouListenedSection from "@/components/home/sections/BecauseYouListenedSection";
+import BhavinBollywood50Section from "@/components/home/sections/BhavinBollywood50Section";
 import CreatedForYouSection from "@/components/home/sections/CreatedForYouSection";
 import {
   HomeSectionIdContext,
@@ -111,7 +112,7 @@ const focusHomeScreen = () => {
 };
 const getItemType = (item: HomeSectionDescriptor) => item.kind;
 
-export default function HomeScreen() {
+function MusicHomeScreen() {
   const { t } = useTranslation();
   const screenBottomPadding = useScreenBottomPadding();
   const availability = useHomeSectionAvailability();
@@ -441,4 +442,13 @@ export default function HomeScreen() {
       </EnabledSectionsProvider>
     </Box>
   );
+}
+
+// Android TV / Google TV / Firestick: clean remote-first home with Bhavin
+// tiles (Live TV, Cinema, Sports, Multiview, EPG, DVR, Music, Search).
+export default function HomeScreen() {
+  if (Platform.isTV) {
+    return <BhavinTvHome />;
+  }
+  return <MusicHomeScreen />;
 }

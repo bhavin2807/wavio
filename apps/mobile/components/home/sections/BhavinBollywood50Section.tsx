@@ -21,7 +21,10 @@ interface Bollywood50RowProps {
 function Bollywood50Row({ playlist, sectionIndex }: Bollywood50RowProps) {
   const enabled = useSectionEnabled(sectionIndex);
   const { data, isLoading, error } = usePlaylist(playlist.id);
-  const entries = useMemo(() => sliceBollywood50(data?.playlist?.entry), [data]);
+  const entries = useMemo(
+    () => sliceBollywood50(data?.playlist?.entry),
+    [data],
+  );
   const songs = useWithoutUnrecommended<Child>(entries);
   const list = songs ?? [];
   return (

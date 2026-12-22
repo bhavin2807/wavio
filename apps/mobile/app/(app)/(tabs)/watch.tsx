@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from "expo-router";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Bookmark from "lucide-react-native/icons/bookmark";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
@@ -68,6 +69,11 @@ import {
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
 import {
+  preferIosCompatibleStreams,
+  rankCinemaStreams as rankCinemaStreamsPure,
+} from "@/services/bhavinCinemaSources";
+import { getBhavinMaSession } from "@/services/bhavinMa";
+import {
   BHAVIN_IPTV_USER_AGENT,
   type BhavinCinemaCard,
   type BhavinCinemaEpisode,
@@ -101,10 +107,6 @@ import {
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
 import {
-  preferIosCompatibleStreams,
-  rankCinemaStreams as rankCinemaStreamsPure,
-} from "@/services/bhavinCinemaSources";
-import {
   boostMultiProviderChannels,
   channelMatchesId,
   mergeDuplicateChannels,
@@ -129,6 +131,17 @@ type WatchMode =
   | "cinema"
   | "multiview"
   | "dvr";
+
+const WATCH_MODES: WatchMode[] = [
+  "tonight",
+  "livetv",
+  "epg",
+  "sports",
+  "calendar",
+  "cinema",
+  "multiview",
+  "dvr",
+];
 
 const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
 
@@ -192,7 +205,18 @@ export default function BhavinWatchTabScreen() {
   const isWide = width > height;
   const isTabletLayout = width >= 900;
 
-  const [mode, setMode] = useState<WatchMode>("livetv");
+  const routeParams = useLocalSearchParams<{ mode?: string }>();
+  const [mode, setMode] = useState<WatchMode>(() =>
+    WATCH_MODES.includes(routeParams.mode as WatchMode)
+      ? (routeParams.mode as WatchMode)
+      : "livetv",
+  );
+  // Android TV home tiles deep-link into a Watch section via ?mode=cinema etc.
+  useEffect(() => {
+    if (WATCH_MODES.includes(routeParams.mode as WatchMode)) {
+      setMode(routeParams.mode as WatchMode);
+    }
+  }, [routeParams.mode]);
 
   // Auto-pause background music when entering Multiview so two audio sources never overlap!
   useEffect(() => {
@@ -207,14 +231,39 @@ export default function BhavinWatchTabScreen() {
 
   const authUsername = useAuth((s) => s.username);
   const authPassword = useAuth((s) => s.password);
+  const [maToken, setMaToken] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    void getBhavinMaSession().then((session) => {
+      if (!cancelled) setMaToken(session?.token ?? "");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUsername, authPassword]);
   const vpnMode = useBhavinSettings((s) => s.vpnMode);
   const setVpnMode = useBhavinSettings((s) => s.setVpnMode);
   const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
   const iptvCustomUserAgent = useBhavinSettings((s) => s.iptvCustomUserAgent);
   // Preview/multiview players need the same panel-accepted UA as fullscreen.
-  const liveHeadersJson = JSON.stringify({
-    "User-Agent": iptvCustomUserAgent.trim() || BHAVIN_IPTV_USER_AGENT,
-  });
+  const liveHeadersJson = useMemo(
+    () =>
+      JSON.stringify({
+        "User-Agent": iptvCustomUserAgent.trim() || BHAVIN_IPTV_USER_AGENT,
+      }),
+    [iptvCustomUserAgent],
+  );
+  // Send the MA bearer token only to bhavin.lat proxy URLs (never to IPTV hosts).
+  const headersForUrl = useCallback(
+    (url?: string) =>
+      url && maToken && /bhavin\.lat/i.test(url)
+        ? JSON.stringify({
+            "User-Agent": iptvCustomUserAgent.trim() || BHAVIN_IPTV_USER_AGENT,
+            Authorization: `Bearer ${maToken}`,
+          })
+        : liveHeadersJson,
+    [liveHeadersJson, maToken, iptvCustomUserAgent],
+  );
   const wrapLiveUrl = useCallback(
     (u?: string) => {
       if (!u) return u;
@@ -227,9 +276,10 @@ export default function BhavinWatchTabScreen() {
         vpnAllowLan,
         authUsername,
         authPassword,
+        maToken,
       );
     },
-    [vpnMode, vpnAllowLan, authUsername, authPassword],
+    [vpnMode, vpnAllowLan, authUsername, authPassword, maToken],
   );
   const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const setPreferredLanguages = useBhavinSettings(
@@ -1487,7 +1537,7 @@ export default function BhavinWatchTabScreen() {
           <BhavinPlayerView
             style={{ flex: 1, width: "100%", height: "100%" }}
             url={streamUrl}
-            headersJson={liveHeadersJson}
+            headersJson={headersForUrl(streamUrl)}
             isLive
             liteMode={activeMultiCount >= 3 && activeMultiCount <= 6}
             ultraLite={activeMultiCount >= 7}
@@ -2159,7 +2209,12 @@ export default function BhavinWatchTabScreen() {
                     previewChannel.streams[previewStreamIdx]?.url ??
                       previewChannel.streams[0]?.url,
                   )}
-                  headersJson={liveHeadersJson}
+                  headersJson={headersForUrl(
+                    wrapLiveUrl(
+                      previewChannel.streams[previewStreamIdx]?.url ??
+                        previewChannel.streams[0]?.url,
+                    ),
+                  )}
                   isLive
                   aspectMode="fit"
                   pinchZoomEnabled={false}

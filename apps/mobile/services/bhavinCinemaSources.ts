@@ -58,9 +58,7 @@ export function iosCinemaCompatScore(stream: CinemaRankableStream): number {
 }
 
 /** True when the stream is clearly unplayable by AVPlayer (MKV / DTS / TrueHD). */
-export function isIosIncompatibleStream(
-  stream: CinemaRankableStream,
-): boolean {
+export function isIosIncompatibleStream(stream: CinemaRankableStream): boolean {
   const hay =
     `${stream.url} ${stream.filename ?? ""} ${stream.name ?? ""} ${(stream.audio ?? []).join(" ")}`.toLowerCase();
   return /\.mkv|matroska|\bdts\b|truehd/.test(hay);

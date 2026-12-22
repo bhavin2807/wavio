@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("bhavinDesktop", {
   getBuildConfig: () => ipcRenderer.invoke("bhavin:getBuildConfig"),
+  setAuthToken: (token) => ipcRenderer.invoke("bhavin:setAuthToken", token || ""),
   setUserAgent: (ua) => ipcRenderer.invoke("bhavin:setUserAgent", ua),
   openExternal: (url) => ipcRenderer.invoke("bhavin:openExternal", url),
   hasVlc: () => ipcRenderer.invoke("bhavin:hasVlc"),

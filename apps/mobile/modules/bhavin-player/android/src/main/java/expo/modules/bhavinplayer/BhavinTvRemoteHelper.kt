@@ -60,6 +60,13 @@ object BhavinTvRemoteHelper {
   private var focusedRef: WeakReference<View>? = null
   private var overlayRef: WeakReference<TvFocusOverlayView>? = null
   private var hookedModalWindows = mutableSetOf<Int>()
+  // Root override for keys delivered to a view inside a React Native Modal
+  // Dialog (player): use that Dialog's own root instead of mViews reflection.
+  private var forcedRootRef: WeakReference<ViewGroup>? = null
+  // Last Dialog root that delivered keys to the player, kept for delayed
+  // overlay updates (posted runnables run after forcedRootRef is restored).
+  private var dialogRootRef: WeakReference<ViewGroup>? = null
+  private var hookedWindowRef: WeakReference<Window>? = null
 
   fun isTelevision(ctx: Context): Boolean {
     return try {
@@ -76,10 +83,50 @@ object BhavinTvRemoteHelper {
   fun attachIfTv(activity: Activity) {
     if (isTelevision(activity)) {
       tvActive = true
+      hookActivityWindow(activity)
       mainHandler.postDelayed({
+        hookActivityWindow(activity)
         ensureOverlay(activity)
         ensureInitialFocus(activity)
       }, 450L)
+    }
+  }
+
+  /**
+   * Wrap the Activity window callback so D-Pad keys reach the TV engine first.
+   * Works even where WindowManagerGlobal.mViews reflection is blocked on newer
+   * Google TV / Chromecast builds, so the remote keeps working.
+   */
+  private fun hookActivityWindow(activity: Activity) {
+    try {
+      val win = activity.window ?: return
+      if (hookedWindowRef?.get() === win) return
+      val orig = win.callback ?: return
+      win.callback = object : Window.Callback by orig {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+          if (handleKeyEvent(activity, event)) return true
+          return orig.dispatchKeyEvent(event)
+        }
+      }
+      hookedWindowRef = WeakReference(win)
+    } catch (_: Throwable) {
+    }
+  }
+
+  /**
+   * Key entry for views inside a React Native <Modal> Dialog (fullscreen
+   * player). Uses that Dialog's own root view for the focus ring and taps.
+   */
+  fun handleViewKeyEvent(view: View, event: KeyEvent): Boolean {
+    val activity = view.context as? Activity ?: return false
+    val root = view.rootView as? ViewGroup ?: return false
+    val prev = forcedRootRef
+    dialogRootRef = WeakReference(root)
+    forcedRootRef = WeakReference(root)
+    try {
+      return handleKeyEvent(activity, event)
+    } finally {
+      forcedRootRef = prev
     }
   }
 
@@ -254,6 +301,12 @@ object BhavinTvRemoteHelper {
   }
 
   private fun findTopWindowRoot(activity: Activity): ViewGroup? {
+    forcedRootRef?.get()?.let { r ->
+      if (r.isAttachedToWindow && r.isShown) return r
+    }
+    dialogRootRef?.get()?.let { r ->
+      if (r.isAttachedToWindow && r.isShown && r !== overlayRef?.get()) return r
+    }
     try {
       val wmClass = Class.forName("android.view.WindowManagerGlobal")
       val getInst = wmClass.getMethod("getInstance")

@@ -17,6 +17,7 @@ import android.speech.RecognizerIntent
 import android.util.Rational
 import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.ViewGroup
@@ -223,7 +224,18 @@ class BhavinNativeMediaPlayerView(
   init {
     setBackgroundColor(Color.BLACK)
     clipChildren = true
+    isFocusable = true
+    isFocusableInTouchMode = true
+    descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
     addView(playerView)
+  }
+
+  // Android TV remote inside the fullscreen Modal Dialog: keys land on this
+  // focused view, so hand them to the native TV engine using this Dialog's
+  // own root (no hidden WindowManagerGlobal reflection needed).
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (BhavinTvRemoteHelper.handleViewKeyEvent(this, event)) return true
+    return super.dispatchKeyEvent(event)
   }
 
   private fun emitEvent(obj: JSONObject) {
@@ -1132,6 +1144,10 @@ class BhavinNativeMediaPlayerView(
     super.onAttachedToWindow()
     if (!isLiteMode && !isUltraLiteMode) {
       BhavinTvRemoteHelper.activePlayerListener = tvKeyListener
+    }
+    try {
+      if (BhavinTvRemoteHelper.isTelevision(context)) requestFocus()
+    } catch (_: Throwable) {
     }
     if (aspectMode != "fit") {
       applyCutoutFullscreen(true)

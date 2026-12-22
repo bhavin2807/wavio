@@ -284,6 +284,7 @@ export function wrapBhavinVpnStreamUrl(
   allowLan: boolean,
   username?: string | null,
   password?: string | null,
+  token?: string | null,
 ): string {
   if (!rawUrl || vpnMode === "off" || vpnMode === "mediaflow_proxy") {
     return rawUrl;
@@ -303,15 +304,19 @@ export function wrapBhavinVpnStreamUrl(
   ) {
     return rawUrl;
   }
-  if (!username || !password) return rawUrl;
-  const qs = new URLSearchParams({
-    url: rawUrl,
-    u: username,
-    p: password,
-    v: "1.16.1",
-    c: "bhavin",
-    f: "json",
-  });
+  if ((!username || !password) && !token) return rawUrl;
+  const qs = new URLSearchParams({ url: rawUrl });
+  // The bridge accepts u/p (Subsonic style) or the MA session token. Send
+  // both when available: token auth is what the server checks first and
+  // u/p is kept as the fallback for older bridge builds.
+  if (username && password) {
+    qs.set("u", username);
+    qs.set("p", password);
+  }
+  if (token) qs.set("token", token);
+  qs.set("v", "1.16.1");
+  qs.set("c", "bhavin");
+  qs.set("f", "json");
   return `${BHAVIN_MA_SUBSONIC_URL}/bhavin/vpn-stream?${qs.toString()}`;
 }
 

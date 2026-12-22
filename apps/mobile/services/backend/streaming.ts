@@ -119,7 +119,23 @@ export const streamUrl = (
   if (local != null) return local;
   if (isJellyfin()) return jellyfinStreamUrl(id, opts);
   const url = subsonicBaseUrl();
-  const params = transcodeParams(opts?.forceTranscode ?? false);
+  const maHub = isBhavinMaSubsonicUrl(url);
+  const requestedFormat = activeStreamingFormat();
+  let params = transcodeParams(opts?.forceTranscode ?? false);
+  // iOS AVPlayer cannot decode Opus, and many MA Hub "raw" files are
+  // Ogg/Opus containers. Force an MP3 transcode the server always serves so
+  // music plays on iPhone/iPad instead of failing silently.
+  if (
+    Platform.OS === "ios" &&
+    maHub &&
+    ((opts?.forceTranscode ?? false) ||
+      requestedFormat === "raw" ||
+      requestedFormat === "opus")
+  ) {
+    const { maxBitRate, cellularMaxBitRate } = useAppBase.getState();
+    const cap = getEffectiveMaxBitRate(maxBitRate, cellularMaxBitRate) || 320;
+    params = `&format=mp3&maxBitRate=${cap}`;
+  }
   // Subsonic `timeOffset` (integer seconds) makes the server start transcoding
   // from that point (Navidrome's `ffmpeg -ss %t`), the only way to seek within a
   // transcoded stream whose response has no length ExoPlayer can seek against.
@@ -129,7 +145,7 @@ export const streamUrl = (
       : "";
   const hiresParam =
     Platform.OS !== "ios" &&
-    isBhavinMaSubsonicUrl(url) &&
+    maHub &&
     !params &&
     useBhavinSettingsBase.getState().audioOutputMode === "pcm_32_192"
       ? "&hires=32_192"

@@ -64,7 +64,20 @@ const state = {
   activeLyricIdx: -1,
   hasVlc: false,
   useVlcDefault: localStorage.getItem("bhavin_vlc_default") === "1",
-  vpnMode: localStorage.getItem("bhavin_vpn_mode") || "http_only",
+  vpnMode: (() => {
+    try {
+      // One-time migration: the old default wrapped only http://, so https
+      // streams silently skipped the VPN ("VPN not working"). Default now ALL.
+      if (!localStorage.getItem("bhavin_vpn_migrated_v2")) {
+        const cur = localStorage.getItem("bhavin_vpn_mode");
+        if (!cur || cur === "http_only") localStorage.setItem("bhavin_vpn_mode", "all");
+        localStorage.setItem("bhavin_vpn_migrated_v2", "1");
+      }
+      return localStorage.getItem("bhavin_vpn_mode") || "all";
+    } catch {
+      return "all";
+    }
+  })(),
   playlists: [],
   epgGrid24h: null,
   epgGridTs: 0,
@@ -395,11 +408,12 @@ function orderStreamsByHealth(streams) {
   if (list.length < 2) return list;
   const now = Date.now();
   // Auto-Best: among similarly healthy links, favour the best quality one.
-  const qBonus = (url) => {
-    const s = String(url || "").toLowerCase();
+  const qBonus = (url, label, quality) => {
+    const s = `${url || ""} ${label || ""} ${quality || ""}`.toLowerCase();
     if (/2160|4k|uhd/.test(s)) return 0.18;
     if (/1080|fhd/.test(s)) return 0.12;
     if (/720/.test(s)) return 0.06;
+    if (/\b(480p?|360p?|sd)\b/.test(s)) return -0.04;
     return 0;
   };
   const remaining = list.map((stream, index) => ({ stream, index, score: streamHealthScore(stream.url, now), provider: streamProviderId(stream.url) }));
@@ -409,7 +423,7 @@ function orderStreamsByHealth(streams) {
     let bestIdx = 0, bestValue = -Infinity;
     remaining.forEach((cand, i) => {
       const penalty = out.length && cand.provider && cand.provider === lastProvider ? 0.45 : 0;
-      const value = cand.score + qBonus(cand.stream?.url) - penalty - cand.index * 0.001;
+      const value = cand.score + qBonus(cand.stream?.url, cand.stream?.label, cand.stream?.quality) - penalty - cand.index * 0.001;
       if (value > bestValue) { bestValue = value; bestIdx = i; }
     });
     const [picked] = remaining.splice(bestIdx, 1);
@@ -851,15 +865,15 @@ function wrapVpnStreamUrl(rawUrl) {
   if (clean.includes("bhavin.lat") || clean.includes("/bhavin/vpn-stream") || clean.includes("googlevideo.com")) return clean;
   const base = (state.auth?.url || MA_BASE).replace(/\/+$/, "");
   const qs = new URLSearchParams({ url: clean });
-  // The bridge authenticates /bhavin/vpn-stream with either u/p or the MA
-  // token. Never build the URL with empty credentials: the server 401s it
-  // and the stream fails with no obvious reason.
+  // The bridge authenticates /bhavin/vpn-stream with the MA token and/or
+  // u/p. Send both when available, never build the URL with empty
+  // credentials (the server 401s it and the stream fails with no reason).
   if (state.auth?.username && state.auth?.password) {
     qs.set("u", state.auth.username);
     qs.set("p", state.auth.password);
-  } else if (state.auth?.maToken) {
-    qs.set("apiKey", state.auth.maToken);
-  } else {
+  }
+  if (state.auth?.maToken) qs.set("token", state.auth.maToken);
+  if (!state.auth?.maToken && !(state.auth?.username && state.auth?.password)) {
     return clean;
   }
   qs.set("v", "1.16.1");
@@ -1243,6 +1257,11 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
 
   let destroyed = false;
   let activeCleanup = () => {};
+  // Route-level failover: a failed VPN-wrapped route retries the same provider
+  // directly once, and a failed direct route retries via VPN once. Shared
+  // across attempts so the two never ping-pong forever.
+  let routeFallbackTried = false;
+  const vpnRouteDiffers = wrapVpnStreamUrl(rawUrl) !== rawUrl;
 
   const startAttempt = (useDirect) => {
     if (destroyed) return;
@@ -1283,9 +1302,20 @@ function attachStream(videoEl, rawUrl, onError, opts = {}) {
       failed = true;
       cleanupLocal();
       if (useDirect) {
-        // Transparently retry over VPS PrivadoVPN tunnel if ISP blocks direct HTTP portal
-        try { onReconnect?.("via VPN tunnel"); } catch {}
-        startAttempt(false);
+        // Direct failed: retry over the VPN tunnel once when that changes the URL.
+        if (vpnRouteDiffers && !routeFallbackTried) {
+          routeFallbackTried = true;
+          try { onReconnect?.("via VPN tunnel"); } catch {}
+          startAttempt(false);
+          return;
+        }
+        onError?.(reason);
+      } else if (vpnRouteDiffers && !routeFallbackTried) {
+        // VPN route failed: retry the provider directly once before moving on
+        // (bad tunnel must not dead-end live TV or cinema).
+        routeFallbackTried = true;
+        try { onReconnect?.("trying direct"); } catch {}
+        startAttempt(true);
       } else {
         onError?.(reason);
       }
@@ -4580,6 +4610,7 @@ async function performLogin(url, username, password) {
     maToken = tj?.access_token || tj?.token || "";
   } catch {}
   state.auth = { url: cleanUrl, username, password, maToken };
+  try { window.bhavinDesktop?.setAuthToken?.(maToken); } catch {}
   localStorage.setItem("bhavin_auth", JSON.stringify(state.auth));
   $("login-overlay").style.display = "none";
   $("user-pill").textContent = `Signed in: ${username}`;
@@ -4600,6 +4631,9 @@ window.addEventListener("DOMContentLoaded", async () => {
       state.hasVlc = Boolean(await window.bhavinDesktop.hasVlc());
     }
   } catch {}
+  try {
+    if (state.auth?.maToken) window.bhavinDesktop?.setAuthToken?.(state.auth.maToken);
+  } catch {}
 
   const VPN_LABELS = { off: "OFF", all: "ALL (HTTP + HTTPS)", http_only: "HTTP" };
   const updateVpnBtn = () => {
@@ -4608,12 +4642,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     const m = vpnMode();
     btn.textContent = m === "off" ? "🛡 VPN: OFF" : m === "all" ? "🛡 VPN: ALL" : "🛡 VPN: HTTP";
     btn.className = m === "off" ? "btn secondary" : "btn";
-    btn.title = `PrivadoVPN stream tunnel: ${VPN_LABELS[m]} — click to cycle HTTP → ALL (HTTP+HTTPS) → OFF`;
+    btn.title = `PrivadoVPN stream tunnel: ${VPN_LABELS[m]} — click to cycle ALL (HTTP+HTTPS) → HTTP → OFF`;
   };
   updateVpnBtn();
   if ($("vpn-toggle-btn")) {
     $("vpn-toggle-btn").onclick = () => {
-      const order = ["http_only", "all", "off"];
+      const order = ["all", "http_only", "off"];
       const next = order[(order.indexOf(vpnMode()) + 1) % order.length];
       state.vpnMode = next;
       try { localStorage.setItem("bhavin_vpn_mode", next); } catch {}
@@ -4676,6 +4710,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     stopAllMedia("");
     localStorage.removeItem("bhavin_auth");
     state.auth = null;
+    try { window.bhavinDesktop?.setAuthToken?.(""); } catch {}
     $("login-overlay").style.display = "flex";
   };
 
