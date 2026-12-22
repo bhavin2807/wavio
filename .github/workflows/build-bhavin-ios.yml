@@ -80,6 +80,7 @@ jobs:
           FRIENDS_PASS: ${{ secrets.BHAVIN_FRIENDS_PASS }}
         run: |
           set -euo pipefail
+          LOG_FILE=/tmp/xcodebuild.log
           WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
           SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c "import sys,json; s=json.load(sys.stdin)['workspace']['schemes']; print(next((x for x in s if 'bhavin' in x.lower() or 'wavio' in x.lower()), s[0]))")
           echo "Building workspace=$WORKSPACE scheme=$SCHEME"
@@ -116,7 +117,13 @@ jobs:
               AD_HOC_CODE_SIGNING_ALLOWED=NO \
               CODE_SIGN_IDENTITY="" \
               DEVELOPMENT_TEAM="" \
-              build
+              build 2>&1 | tee "$LOG_FILE" || {
+                rc=$?
+                grep -nE "error:|BUILD FAILED|The following build commands failed|Unable to resolve|Undefined symbols|fatal error" "$LOG_FILE" | head -n 30 | while IFS= read -r line; do
+                  echo "::error title=Xcode::$line"
+                done
+                exit $rc
+              }
 
             APP_PATH=$(find "build-ios/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
             echo "App bundle: $APP_PATH"

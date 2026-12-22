@@ -139,7 +139,14 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon --max-workers=3
+          set -o pipefail
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --no-daemon --max-workers=3 2>&1 | tee /tmp/gradle.log || {
+            rc=$?
+            grep -nE "^e: |error:|Error:|FAILURE:|What went wrong|Execution failed|Could not (resolve|find|download)|Caused by:|> Task .* FAILED|Unable to resolve|SyntaxError|OutOfMemoryError|No space left" /tmp/gradle.log | head -n 30 | while IFS= read -r line; do
+              echo "::error title=Gradle::$line"
+            done
+            exit $rc
+          }
 
       - name: Package ${{ matrix.apk_filename }}
         run: |
