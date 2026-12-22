@@ -1,5 +1,7 @@
 name: Deploy Bhavin iPhone & iPad Web App (PWA)
 
+# Runs on standard GitHub-hosted runners, which are free for public repos.
+# Keep this repo public: private-repo minutes were blocked by billing on 2026-12-22.
 on:
   workflow_dispatch:
   push:
