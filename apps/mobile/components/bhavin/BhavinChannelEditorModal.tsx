@@ -118,6 +118,48 @@ export default function BhavinChannelEditorModal({
             </Pressable>
           </View>
 
+          {Object.keys(overrides).length > 0 ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                backgroundColor: "#161d2b",
+                borderRadius: 10,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderWidth: 1,
+                borderColor: "#263147",
+              }}
+            >
+              <Text
+                style={{ color: "#cbd5e1", fontSize: 11, fontWeight: "700" }}
+              >
+                {Object.keys(overrides).length} channel edit(s) saved
+              </Text>
+              <Pressable
+                onPress={() => {
+                  for (const id of Object.keys(overrides)) onClear(id);
+                  setSelectedId(null);
+                  setName("");
+                  setNum("");
+                  setLogo("");
+                }}
+                hitSlop={6}
+              >
+                <Text
+                  style={{
+                    color: "#f87171",
+                    fontSize: 11.5,
+                    fontWeight: "900",
+                  }}
+                >
+                  Reset All Edits
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {selected ? (
             <View
               style={{

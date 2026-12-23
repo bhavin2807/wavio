@@ -26,6 +26,7 @@ import type {
   BhavinCinemaRow,
   BhavinIptvChannel,
 } from "@/services/bhavinMediaHub";
+import { pickRandomFromRows } from "@/services/bhavinPickRandom";
 import {
   favouriteNowNext,
   matchChannelsByNameTokens,
@@ -356,6 +357,25 @@ export default function BhavinTonightView({
           ))}
         </View>
       </View>
+
+      <Pressable
+        onPress={() => {
+          const card = pickRandomFromRows(cinemaRows);
+          if (card) onOpenCinema(card);
+        }}
+        style={{
+          backgroundColor: "#1d1a10",
+          borderRadius: 12,
+          paddingVertical: 10,
+          alignItems: "center",
+          borderWidth: 1,
+          borderColor: "#f59e0b",
+        }}
+      >
+        <Text style={{ color: "#fde68a", fontSize: 12.5, fontWeight: "800" }}>
+          Pick for me · random movie or series
+        </Text>
+      </Pressable>
 
       {/* Pinned favourites first (user-owned home) */}
       <View style={{ gap: 8 }}>

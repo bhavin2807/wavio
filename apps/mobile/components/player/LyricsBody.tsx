@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -51,6 +52,7 @@ export default function LyricsBody({
   const { t } = useTranslation();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const [containerHeight, setContainerHeight] = useState(0);
+  const [copied, setCopied] = useState(false);
   const userScrollingUntilRef = useRef(0);
   const lineLayoutsRef = useRef<{ y: number; height: number }[]>([]);
   const userOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
@@ -66,6 +68,17 @@ export default function LyricsBody({
     karaokeWordFill &&
     visible &&
     groups.some((rows) => rows.some((row) => row.fill));
+  const copyLyrics = async () => {
+    if (!lyrics) return;
+    const text = lyrics.line
+      .map((l) => l.value)
+      .join("\n")
+      .trim();
+    if (!text) return;
+    await Clipboard.setStringAsync(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
   const { currentIndex, scrollIndex, position, virtualStarts } =
     useLyricsLineIndex(lyrics, {
       frameAccurate: fillEnabled,
@@ -95,22 +108,10 @@ export default function LyricsBody({
       className="flex-1"
       onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
     >
-      {lyrics && synced ? (
+      {lyrics ? (
         <Box className="flex-row items-center justify-center gap-2 pt-2">
           <Pressable
-            onPress={() => setLyricsOffsetMs(userOffsetMs - 250)}
-            hitSlop={6}
-            style={{
-              backgroundColor: "rgba(255,255,255,0.10)",
-              borderRadius: 999,
-              paddingHorizontal: 12,
-              paddingVertical: 4,
-            }}
-          >
-            <Text className="text-white text-xs font-bold">−0.25s</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setLyricsOffsetMs(0)}
+            onPress={() => void copyLyrics()}
             hitSlop={6}
             style={{
               backgroundColor: "rgba(255,255,255,0.10)",
@@ -120,23 +121,53 @@ export default function LyricsBody({
             }}
           >
             <Text className="text-white text-xs font-bold">
-              {userOffsetMs === 0
-                ? "Lyrics in sync"
-                : `Lyrics ${userOffsetMs > 0 ? "+" : ""}${(userOffsetMs / 1000).toFixed(2)}s`}
+              {copied ? "Copied!" : "Copy lyrics"}
             </Text>
           </Pressable>
-          <Pressable
-            onPress={() => setLyricsOffsetMs(userOffsetMs + 250)}
-            hitSlop={6}
-            style={{
-              backgroundColor: "rgba(255,255,255,0.10)",
-              borderRadius: 999,
-              paddingHorizontal: 12,
-              paddingVertical: 4,
-            }}
-          >
-            <Text className="text-white text-xs font-bold">+0.25s</Text>
-          </Pressable>
+          {synced ? (
+            <>
+              <Pressable
+                onPress={() => setLyricsOffsetMs(userOffsetMs - 250)}
+                hitSlop={6}
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  borderRadius: 999,
+                  paddingHorizontal: 12,
+                  paddingVertical: 4,
+                }}
+              >
+                <Text className="text-white text-xs font-bold">−0.25s</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setLyricsOffsetMs(0)}
+                hitSlop={6}
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  borderRadius: 999,
+                  paddingHorizontal: 12,
+                  paddingVertical: 4,
+                }}
+              >
+                <Text className="text-white text-xs font-bold">
+                  {userOffsetMs === 0
+                    ? "Lyrics in sync"
+                    : `Lyrics ${userOffsetMs > 0 ? "+" : ""}${(userOffsetMs / 1000).toFixed(2)}s`}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setLyricsOffsetMs(userOffsetMs + 250)}
+                hitSlop={6}
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  borderRadius: 999,
+                  paddingHorizontal: 12,
+                  paddingVertical: 4,
+                }}
+              >
+                <Text className="text-white text-xs font-bold">+0.25s</Text>
+              </Pressable>
+            </>
+          ) : null}
         </Box>
       ) : null}
       <MaskedView

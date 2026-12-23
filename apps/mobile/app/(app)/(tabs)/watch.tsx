@@ -33,8 +33,10 @@ import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -537,6 +539,15 @@ export default function BhavinWatchTabScreen() {
   const clearContinueWatching = useBhavinSettings(
     (s) => s.clearContinueWatching,
   );
+  const replaceWatchlist = useBhavinSettings((s) => s.replaceWatchlist);
+  const bhavinRecentCinemaViews = useBhavinSettings(
+    (s) => s.bhavinRecentCinemaViews,
+  );
+  const addRecentCinemaView = useBhavinSettings((s) => s.addRecentCinemaView);
+  const clearRecentCinemaViews = useBhavinSettings(
+    (s) => s.clearRecentCinemaViews,
+  );
+  const clearIptvRecent = useBhavinSettings((s) => s.clearIptvRecent);
 
   // IPTV State + TiviMate Split Mini-Preview Player
   const [iptvLoading, setIptvLoading] = useState(false);
@@ -1810,6 +1821,15 @@ export default function BhavinWatchTabScreen() {
       autoLaunchedStreamTargetRef.current = "";
       autoPlayCancelledRef.current = false;
       trailerOpenRef.current = false;
+      addRecentCinemaView({
+        id: card.id,
+        imdbId: card.imdbId,
+        type: card.type,
+        name: card.name,
+        poster: card.poster,
+        year: card.year,
+        imdbRating: card.imdbRating,
+      });
       setDetailCard(card);
       setDetailMeta(null);
       setSelectedEpisode(null);
@@ -1847,7 +1867,7 @@ export default function BhavinWatchTabScreen() {
         setDetailLoading(false);
       }
     },
-    [loadStreamsForTarget],
+    [loadStreamsForTarget, addRecentCinemaView],
   );
 
   const launchCinemaStream = useCallback(
@@ -3049,6 +3069,29 @@ export default function BhavinWatchTabScreen() {
                     Go to #
                   </Text>
                 </Pressable>
+                {selectedGroup === "RECENT" ? (
+                  <Pressable
+                    onPress={clearIptvRecent}
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: "#1b1f2e",
+                      borderWidth: 1,
+                      borderColor: "#f59e0b",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#fde68a",
+                        fontSize: 10.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Clear Recent
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {!kidsProfileActive &&
                 (adultUnlocked || (iptvLockAdult && hasLockedAdultChannels)) ? (
                   <Pressable
@@ -4523,18 +4566,125 @@ export default function BhavinWatchTabScreen() {
               </View>
             )}
 
-            {watchlist.length > 0 && !cinemaSearchResults && (
+            {bhavinRecentCinemaViews.length > 0 && !cinemaSearchResults && (
               <View style={{ gap: 8 }}>
-                <Text
+                <View
                   style={{
-                    color: "#fff",
-                    fontSize: 15,
-                    fontWeight: "800",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
                     paddingHorizontal: 16,
                   }}
                 >
-                  My Watchlist ({watchlist.length})
-                </Text>
+                  <Text
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                  >
+                    Recently Viewed
+                  </Text>
+                  <Pressable onPress={clearRecentCinemaViews} hitSlop={8}>
+                    <Text
+                      style={{
+                        color: "#9ca3af",
+                        fontSize: 11,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Clear
+                    </Text>
+                  </Pressable>
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
+                >
+                  {bhavinRecentCinemaViews.map((rv) => (
+                    <Pressable
+                      key={`${rv.type}-${rv.id}`}
+                      onPress={() =>
+                        void openCinemaDetail({
+                          id: rv.id,
+                          imdbId: rv.imdbId,
+                          type: rv.type,
+                          name: rv.name,
+                          poster: rv.poster,
+                          background: rv.poster,
+                          year: rv.year,
+                          imdbRating: rv.imdbRating,
+                          genres: [],
+                          description: "",
+                        })
+                      }
+                      style={{ width: 112, gap: 4 }}
+                    >
+                      <Image
+                        source={rv.poster ? { uri: rv.poster } : undefined}
+                        style={{
+                          width: 112,
+                          height: 164,
+                          borderRadius: 10,
+                          backgroundColor: "#1b2130",
+                        }}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: "#fff",
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {rv.name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+
+            {watchlist.length > 0 && !cinemaSearchResults && (
+              <View style={{ gap: 8 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 16,
+                  }}
+                >
+                  <Text
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                  >
+                    My Watchlist ({watchlist.length})
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      Alert.alert(
+                        "Clear watchlist?",
+                        "Remove all titles from My Watchlist on this device?",
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Clear",
+                            style: "destructive",
+                            onPress: () => replaceWatchlist([]),
+                          },
+                        ],
+                      );
+                    }}
+                    hitSlop={8}
+                  >
+                    <Text
+                      style={{
+                        color: "#9ca3af",
+                        fontSize: 11,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Clear All
+                    </Text>
+                  </Pressable>
+                </View>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -6534,6 +6684,38 @@ export default function BhavinWatchTabScreen() {
                       </Text>
                     </Pressable>
                   ) : null}
+                  {detailCard &&
+                  /^tt\d+$/i.test(detailMeta?.imdbId || detailCard.imdbId) ? (
+                    <Pressable
+                      onPress={() => {
+                        const imdb = detailMeta?.imdbId || detailCard.imdbId;
+                        void Linking.openURL(
+                          `https://www.imdb.com/title/${imdb}/`,
+                        ).catch(() => {});
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        paddingHorizontal: 12,
+                        paddingVertical: 9,
+                        borderRadius: 999,
+                        backgroundColor: "#1e2433",
+                        borderWidth: 1,
+                        borderColor: "#f5c518",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#fde68a",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        IMDb
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   {detailCard && simklConnected ? (
                     <>
                       <Pressable
@@ -6588,55 +6770,76 @@ export default function BhavinWatchTabScreen() {
                             : "＋ Simkl Watchlist"}
                         </Text>
                       </Pressable>
-                      {detailCard.type === "series" ? (
-                        <Pressable
-                          disabled={simklSyncBusy !== null}
-                          onPress={async () => {
-                            if (!detailCard || simklSyncBusy) return;
-                            setSimklSyncBusy("watching");
-                            const title = detailMeta?.name || detailCard.name;
-                            const res = await simklAddToList(
+                      {detailCard.type === "series"
+                        ? (
+                            [
                               {
-                                imdbId: detailMeta?.imdbId || detailCard.imdbId,
-                                fallbackId: detailCard.id,
-                                type: "series",
-                                title,
+                                id: "watching",
+                                label: "▶ Simkl Watching",
+                                status: "watching" as const,
                               },
-                              "watching",
-                            );
-                            setSimklSyncBusy(null);
-                            showDvrToast(
-                              res.ok
-                                ? `Added "${title}" to Simkl Watching.`
-                                : (res.error ?? "Could not update Simkl."),
-                            );
-                          }}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 5,
-                            paddingHorizontal: 12,
-                            paddingVertical: 9,
-                            borderRadius: 999,
-                            backgroundColor: WATCH_ACCENT_SOFT,
-                            borderWidth: 1,
-                            borderColor: WATCH_ACCENT,
-                            opacity: simklSyncBusy ? 0.6 : 1,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: WATCH_ACCENT_TEXT,
-                              fontSize: 11.5,
-                              fontWeight: "800",
-                            }}
-                          >
-                            {simklSyncBusy === "watching"
-                              ? "Saving..."
-                              : "▶ Simkl Watching"}
-                          </Text>
-                        </Pressable>
-                      ) : null}
+                              {
+                                id: "completed",
+                                label: "✓ Simkl Completed",
+                                status: "completed" as const,
+                              },
+                              {
+                                id: "dropped",
+                                label: "✕ Simkl Dropped",
+                                status: "dropped" as const,
+                              },
+                            ] as const
+                          ).map((s) => (
+                            <Pressable
+                              key={s.id}
+                              disabled={simklSyncBusy !== null}
+                              onPress={async () => {
+                                if (!detailCard || simklSyncBusy) return;
+                                setSimklSyncBusy(s.id);
+                                const title =
+                                  detailMeta?.name || detailCard.name;
+                                const res = await simklAddToList(
+                                  {
+                                    imdbId:
+                                      detailMeta?.imdbId || detailCard.imdbId,
+                                    fallbackId: detailCard.id,
+                                    type: "series",
+                                    title,
+                                  },
+                                  s.status,
+                                );
+                                setSimklSyncBusy(null);
+                                showDvrToast(
+                                  res.ok
+                                    ? `Simkl: "${title}" moved to ${s.status}.`
+                                    : (res.error ?? "Could not update Simkl."),
+                                );
+                              }}
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 5,
+                                paddingHorizontal: 12,
+                                paddingVertical: 9,
+                                borderRadius: 999,
+                                backgroundColor: WATCH_ACCENT_SOFT,
+                                borderWidth: 1,
+                                borderColor: WATCH_ACCENT,
+                                opacity: simklSyncBusy ? 0.6 : 1,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: WATCH_ACCENT_TEXT,
+                                  fontSize: 11.5,
+                                  fontWeight: "800",
+                                }}
+                              >
+                                {simklSyncBusy === s.id ? "Saving..." : s.label}
+                              </Text>
+                            </Pressable>
+                          ))
+                        : null}
                       {detailCard.type === "movie" ? (
                         <Pressable
                           disabled={simklSyncBusy !== null}

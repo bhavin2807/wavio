@@ -61,6 +61,16 @@ export interface BhavinContinueWatchItem {
   updatedAt: number;
 }
 
+export interface BhavinRecentCinemaView {
+  id: string;
+  imdbId: string;
+  type: "movie" | "series";
+  name: string;
+  poster: string;
+  year: string;
+  imdbRating: string;
+}
+
 export interface BhavinWatchlistItem {
   id: string;
   type: "movie" | "series";
@@ -202,6 +212,7 @@ interface BhavinSettingsStore {
   mdblistApiKey: string;
   lyricsOffsetMs: number;
   bhavinRecentCinemaSearches: string[];
+  bhavinRecentCinemaViews: BhavinRecentCinemaView[];
   iptvMergeAcePlaylist: boolean;
   iptvEpgOffsetHours: number;
   iptvCustomUserAgent: string;
@@ -341,6 +352,9 @@ interface BhavinSettingsStore {
   setLyricsOffsetMs: (ms: number) => void;
   addRecentCinemaSearch: (query: string) => void;
   clearRecentCinemaSearches: () => void;
+  addRecentCinemaView: (item: BhavinRecentCinemaView) => void;
+  clearRecentCinemaViews: () => void;
+  clearIptvRecent: () => void;
   setIptvMergeAcePlaylist: (v: boolean) => void;
   setIptvEpgOffsetHours: (h: number) => void;
   setIptvCustomUserAgent: (ua: string) => void;
@@ -502,6 +516,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       mdblistApiKey: "",
       lyricsOffsetMs: 0,
       bhavinRecentCinemaSearches: [],
+      bhavinRecentCinemaViews: [],
       iptvMergeAcePlaylist: true,
       iptvEpgOffsetHours: 0,
       iptvCustomUserAgent: "",
@@ -758,6 +773,19 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         });
       },
       clearRecentCinemaSearches: () => set({ bhavinRecentCinemaSearches: [] }),
+      addRecentCinemaView: (item) => {
+        if (!item?.id) return;
+        set((s) => ({
+          bhavinRecentCinemaViews: [
+            item,
+            ...s.bhavinRecentCinemaViews.filter(
+              (v) => !(v.id === item.id && v.type === item.type),
+            ),
+          ].slice(0, 12),
+        }));
+      },
+      clearRecentCinemaViews: () => set({ bhavinRecentCinemaViews: [] }),
+      clearIptvRecent: () => set({ iptvRecentIds: [] }),
       setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
         set({ xtreamHost, xtreamUser, xtreamPass }),
       toggleIptvFavorite: (channelId) =>

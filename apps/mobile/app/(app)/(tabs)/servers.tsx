@@ -75,11 +75,13 @@ import {
   isValidParentalPin,
   verifyParentalPin,
 } from "@/services/bhavinParentalPin";
+import { fetchStalkerPortal } from "@/services/bhavinStalker";
 import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
 import {
   type BhavinVpnTestResult,
   testBhavinVpnTunnel,
 } from "@/services/bhavinVpnCheck";
+import { fetchMdbListRatings } from "@/services/mdblist";
 import { nuvioCloudSignIn, nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { playTracks } from "@/services/player";
 import {
@@ -358,6 +360,10 @@ export default function BhavinSuperHubScreen() {
   const [simklCode, setSimklCode] = useState<SimklDeviceCode | null>(null);
   const [simklBusy, setSimklBusy] = useState(false);
   const [simklMsg, setSimklMsg] = useState<string | null>(null);
+  const [stalkerTestBusy, setStalkerTestBusy] = useState(false);
+  const [stalkerTestMsg, setStalkerTestMsg] = useState<string | null>(null);
+  const [mdbTestBusy, setMdbTestBusy] = useState(false);
+  const [mdbTestMsg, setMdbTestMsg] = useState<string | null>(null);
 
   // TiviMate AFR + Nuvio IntroDB + Xtream + EPG Offset
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
@@ -4281,6 +4287,52 @@ export default function BhavinSuperHubScreen() {
                   borderColor: "#252b3b",
                 }}
               />
+              <Pressable
+                disabled={
+                  stalkerTestBusy ||
+                  !stalkerUrlDraft.trim() ||
+                  !stalkerMacDraft.trim()
+                }
+                onPress={async () => {
+                  setStalkerTestBusy(true);
+                  setStalkerTestMsg(null);
+                  const res = await fetchStalkerPortal(
+                    stalkerUrlDraft.trim(),
+                    stalkerMacDraft.trim(),
+                  );
+                  setStalkerTestBusy(false);
+                  setStalkerTestMsg(
+                    res.ok
+                      ? `Portal OK · ${res.channels?.length ?? 0} channels found.`
+                      : (res.error ?? "Portal test failed."),
+                  );
+                }}
+                style={{
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                  opacity:
+                    stalkerTestBusy ||
+                    !stalkerUrlDraft.trim() ||
+                    !stalkerMacDraft.trim()
+                      ? 0.5
+                      : 1,
+                }}
+              >
+                <Text
+                  style={{ color: "#bae6fd", fontSize: 12, fontWeight: "800" }}
+                >
+                  {stalkerTestBusy ? "Testing portal..." : "Test Portal"}
+                </Text>
+              </Pressable>
+              {stalkerTestMsg ? (
+                <Text
+                  style={{ color: "#bae6fd", fontSize: 11, fontWeight: "700" }}
+                >
+                  {stalkerTestMsg}
+                </Text>
+              ) : null}
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <Pressable
                   onPress={() => {
@@ -4538,6 +4590,44 @@ export default function BhavinSuperHubScreen() {
                   borderColor: "#252b3b",
                 }}
               />
+              <Pressable
+                disabled={mdbTestBusy || !mdblistApiKey.trim()}
+                onPress={async () => {
+                  setMdbTestBusy(true);
+                  setMdbTestMsg(null);
+                  const ratings = await fetchMdbListRatings(
+                    "tt1375666",
+                    "movie",
+                    mdblistApiKey,
+                  );
+                  setMdbTestBusy(false);
+                  setMdbTestMsg(
+                    ratings.length > 0
+                      ? `Key works · ${ratings.length} rating sources found.`
+                      : "No ratings came back. Check the key and your connection.",
+                  );
+                }}
+                style={{
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                  opacity: mdbTestBusy || !mdblistApiKey.trim() ? 0.5 : 1,
+                }}
+              >
+                <Text
+                  style={{ color: "#a7f3d0", fontSize: 12, fontWeight: "800" }}
+                >
+                  {mdbTestBusy ? "Testing key..." : "Test Key"}
+                </Text>
+              </Pressable>
+              {mdbTestMsg ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {mdbTestMsg}
+                </Text>
+              ) : null}
             </View>
           )}
 
