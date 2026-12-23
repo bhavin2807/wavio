@@ -107,6 +107,8 @@ interface BhavinNativePlayerModalProps {
   /** Refetch the live channel list when the directory is empty. */
   onRequestChannels?: () => void;
   onProgressSave?: (positionMs: number, durationMs: number) => void;
+  /** Live playback progress (throttled) for Trakt scrobbling. */
+  onScrobble?: (positionMs: number, durationMs: number) => void;
   onClose: () => void;
 }
 
@@ -155,6 +157,7 @@ export default function BhavinNativePlayerModal({
   onSelectChannel,
   onRequestChannels,
   onProgressSave,
+  onScrobble,
   onClose,
 }: BhavinNativePlayerModalProps) {
   const defaultAspect = useBhavinSettings((s) => s.videoAspectMode);
@@ -223,6 +226,10 @@ export default function BhavinNativePlayerModal({
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
   const [sleepMinLeft, setSleepMinLeft] = useState<number>(0);
   const [isRecording, setIsRecording] = useState(false);
+  const lastScrobbleRef = useRef({ at: 0, posMs: 0 });
+  useEffect(() => {
+    if (visible) lastScrobbleRef.current = { at: 0, posMs: 0 };
+  }, [visible, title]);
   const [recStats, setRecStats] = useState<{ mb: string; sec: number }>({
     mb: "0.0",
     sec: 0,
@@ -1124,6 +1131,14 @@ export default function BhavinNativePlayerModal({
           durRef.current = d;
           setPositionMs(p);
           setDurationMs(d);
+          if (!isLive && onScrobble && d > 0 && p > 3000) {
+            const nowMs = Date.now();
+            const last = lastScrobbleRef.current;
+            if (nowMs - last.at >= 15000 || Math.abs(p - last.posMs) >= 15000) {
+              lastScrobbleRef.current = { at: nowMs, posMs: p };
+              onScrobble(p, d);
+            }
+          }
           // Label reflects user intent: native isPlaying is false while
           // buffering, which flipped Pause→Play mid-stall and made the
           // button send a no-op "play" instead of pausing.
@@ -1270,6 +1285,7 @@ export default function BhavinNativePlayerModal({
       showFrameRate,
       triggerAutoFailover,
       isLive,
+      onScrobble,
       imdbId,
       sources.length,
       activeSource?.url,

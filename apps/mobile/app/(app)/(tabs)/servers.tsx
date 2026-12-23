@@ -29,6 +29,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   ScrollView,
   Switch,
@@ -71,6 +72,12 @@ import {
 import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
 import { nuvioCloudSignIn, nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { playTracks } from "@/services/player";
+import {
+  traktFetchProfile,
+  traktPollDeviceToken,
+  traktStartDeviceAuth,
+  traktSyncDashboard,
+} from "@/services/trakt";
 import useAudiobookshelf from "@/stores/audiobookshelf";
 import useAudioMuse from "@/stores/audioMuse";
 import useAuth from "@/stores/auth";
@@ -269,8 +276,32 @@ export default function BhavinSuperHubScreen() {
   );
   const vpnMode = useBhavinSettings((s) => s.vpnMode);
   const setVpnMode = useBhavinSettings((s) => s.setVpnMode);
+  const vpnPermanent = useBhavinSettings((s) => s.vpnPermanent);
+  const setVpnPermanent = useBhavinSettings((s) => s.setVpnPermanent);
   const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
   const setVpnAllowLan = useBhavinSettings((s) => s.setVpnAllowLan);
+  const iptvRecordAdFree = useBhavinSettings((s) => s.iptvRecordAdFree);
+  const setIptvRecordAdFree = useBhavinSettings((s) => s.setIptvRecordAdFree);
+  const iptvEpgUrls = useBhavinSettings((s) => s.iptvEpgUrls);
+  const addIptvEpgUrl = useBhavinSettings((s) => s.addIptvEpgUrl);
+  const removeIptvEpgUrl = useBhavinSettings((s) => s.removeIptvEpgUrl);
+  const iptvCatchupEnabled = useBhavinSettings((s) => s.iptvCatchupEnabled);
+  const setIptvCatchupEnabled = useBhavinSettings(
+    (s) => s.setIptvCatchupEnabled,
+  );
+  const iptvCatchupDays = useBhavinSettings((s) => s.iptvCatchupDays);
+  const setIptvCatchupDays = useBhavinSettings((s) => s.setIptvCatchupDays);
+  const iptvCatchupTemplate = useBhavinSettings((s) => s.iptvCatchupTemplate);
+  const setIptvCatchupTemplate = useBhavinSettings(
+    (s) => s.setIptvCatchupTemplate,
+  );
+  const traktClientId = useBhavinSettings((s) => s.traktClientId);
+  const traktClientSecret = useBhavinSettings((s) => s.traktClientSecret);
+  const traktAccessToken = useBhavinSettings((s) => s.traktAccessToken);
+  const traktUsername = useBhavinSettings((s) => s.traktUsername);
+  const traktLastSyncAt = useBhavinSettings((s) => s.traktLastSyncAt);
+  const setTraktClient = useBhavinSettings((s) => s.setTraktClient);
+  const clearTraktAuth = useBhavinSettings((s) => s.clearTraktAuth);
   const exportBackupJson = useBhavinSettings((s) => s.exportBackupJson);
   const importBackupJson = useBhavinSettings((s) => s.importBackupJson);
 
@@ -330,7 +361,101 @@ export default function BhavinSuperHubScreen() {
   }, [dspSearch]);
 
   const [addonDraft, setAddonDraft] = useState("");
+  const [epgUrlDraft, setEpgUrlDraft] = useState("");
   const [showExternalAccounts, setShowExternalAccounts] = useState(false);
+  const [traktBusy, setTraktBusy] = useState(false);
+  const [traktSyncing, setTraktSyncing] = useState(false);
+  const [traktMsg, setTraktMsg] = useState<string | null>(null);
+  const [traktDevice, setTraktDevice] = useState<{
+    deviceCode: string;
+    userCode: string;
+    verificationUrl: string;
+    expiresAt: number;
+  } | null>(null);
+
+  const startTraktConnect = useCallback(async () => {
+    setTraktMsg(null);
+    setTraktBusy(true);
+    try {
+      const res = await traktStartDeviceAuth();
+      if (!res.ok || !res.code) {
+        setTraktMsg(res.error ?? "Could not start Trakt sign-in.");
+        return;
+      }
+      setTraktDevice({
+        deviceCode: res.code.device_code,
+        userCode: res.code.user_code,
+        verificationUrl: res.code.verification_url,
+        expiresAt: Date.now() + (res.code.expires_in || 600) * 1000,
+      });
+      setTraktMsg("Code ready. Open the Trakt page and enter the code.");
+    } finally {
+      setTraktBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!traktDevice) return;
+    let cancelled = false;
+    let polling = false;
+    const id = setInterval(() => {
+      if (cancelled || polling) return;
+      if (Date.now() > traktDevice.expiresAt) {
+        setTraktDevice(null);
+        setTraktMsg("Trakt code expired. Start again.");
+        return;
+      }
+      polling = true;
+      void traktPollDeviceToken(traktDevice.deviceCode)
+        .then(async (res) => {
+          if (cancelled) return;
+          if (res.status === "ok") {
+            setTraktDevice(null);
+            setTraktMsg("Connected to Trakt. Loading dashboard...");
+            const [username] = await Promise.all([
+              traktFetchProfile(),
+              traktSyncDashboard(),
+            ]);
+            if (!cancelled) {
+              setTraktMsg(
+                username
+                  ? `Connected to Trakt as ${username}.`
+                  : "Connected to Trakt.",
+              );
+            }
+          } else if (
+            res.status === "expired" ||
+            res.status === "denied" ||
+            res.status === "error"
+          ) {
+            setTraktDevice(null);
+            setTraktMsg(res.message ?? "Trakt sign-in failed.");
+          }
+        })
+        .finally(() => {
+          polling = false;
+        });
+    }, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [traktDevice]);
+
+  const syncTraktNow = useCallback(async () => {
+    setTraktSyncing(true);
+    setTraktMsg(null);
+    try {
+      const res = await traktSyncDashboard();
+      setTraktMsg(
+        res.ok
+          ? "Trakt dashboard synced."
+          : (res.error ?? "Trakt sync failed."),
+      );
+    } finally {
+      setTraktSyncing(false);
+    }
+  }, []);
 
   const preferredLanguages = useBhavinSettings((s) => s.preferredLanguages);
   const setPreferredLanguages = useBhavinSettings(
@@ -2854,6 +2979,18 @@ export default function BhavinSuperHubScreen() {
                 value: iptvShowFrameRate,
                 onChange: setIptvShowFrameRate,
               },
+              {
+                label: "TiviMate Catch-up TV (replay past shows)",
+                desc: "Tap ▶ Catch-up on finished EPG programmes (Xtream timeshift or catch-up template)",
+                value: iptvCatchupEnabled,
+                onChange: setIptvCatchupEnabled,
+              },
+              {
+                label: "Ad-free DVR Recording (0 min padding)",
+                desc: "Records only the exact EPG show window, so ads before and after the show are not recorded",
+                value: iptvRecordAdFree,
+                onChange: setIptvRecordAdFree,
+              },
             ].map((row) => (
               <View
                 key={row.label}
@@ -3121,6 +3258,171 @@ export default function BhavinSuperHubScreen() {
                   borderColor: "#252b3b",
                 }}
               />
+            </View>
+
+            {/* Custom XMLTV EPG URLs + Catch-up TV settings */}
+            <View style={{ gap: 6 }}>
+              <Text
+                style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+              >
+                Custom XMLTV EPG URLs (Guide data)
+              </Text>
+              <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                Add XMLTV links (.xml). Matched channels use this guide for Now
+                &amp; Next, the EPG grid and Catch-up.
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={epgUrlDraft}
+                  onChangeText={setEpgUrlDraft}
+                  placeholder="https://.../epg.xml"
+                  placeholderTextColor="#6b7280"
+                  autoCapitalize="none"
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <Pressable
+                  onPress={() => {
+                    if (epgUrlDraft.trim()) {
+                      addIptvEpgUrl(epgUrlDraft.trim());
+                      setEpgUrlDraft("");
+                    }
+                  }}
+                  style={{
+                    backgroundColor: "#10b981",
+                    borderRadius: 10,
+                    paddingHorizontal: 14,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{ color: "#000", fontSize: 12, fontWeight: "800" }}
+                  >
+                    Add
+                  </Text>
+                </Pressable>
+              </View>
+              {iptvEpgUrls.map((u) => (
+                <View
+                  key={u}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    backgroundColor: "#0e1015",
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: "#9ca3af", fontSize: 11, flex: 1 }}
+                  >
+                    {u}
+                  </Text>
+                  <Pressable onPress={() => removeIptvEpgUrl(u)}>
+                    <Text
+                      style={{
+                        color: "#f87171",
+                        fontSize: 11,
+                        fontWeight: "700",
+                        marginLeft: 8,
+                      }}
+                    >
+                      Remove
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
+              <Text
+                style={{ color: "#d1d5db", fontSize: 12, fontWeight: "700" }}
+              >
+                Catch-up URL Template (Optional)
+              </Text>
+              <TextInput
+                value={iptvCatchupTemplate}
+                onChangeText={setIptvCatchupTemplate}
+                placeholder="http://host/timeshift/{user}/{pass}/{duration}/{start}/{streamId}.ts"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+              <Text style={{ color: "#6b7280", fontSize: 10 }}>
+                {
+                  "{start} / {end} = epoch seconds, {startUtc} = Xtream time, {duration} = minutes, {streamId}, {user}, {pass}, {host}. Leave blank to use Xtream timeshift automatically."
+                }
+              </Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  backgroundColor: "#0e1015",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
+                    Catch-up days ({iptvCatchupDays})
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    How far back past programmes can be replayed
+                  </Text>
+                </View>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  <Pressable
+                    onPress={() => setIptvCatchupDays(iptvCatchupDays - 1)}
+                    style={{
+                      width: 30,
+                      height: 28,
+                      borderRadius: 7,
+                      backgroundColor: "#1f2735",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Minus size={13} color="#fff" />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setIptvCatchupDays(iptvCatchupDays + 1)}
+                    style={{
+                      width: 30,
+                      height: 28,
+                      borderRadius: 7,
+                      backgroundColor: "#1f2735",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Plus size={13} color="#fff" />
+                  </Pressable>
+                </View>
+              </View>
             </View>
 
             {/* Optional Extra Stremio Addon URL */}
@@ -3443,7 +3745,12 @@ export default function BhavinSuperHubScreen() {
                     { id: "all_streams", label: "🔒 PrivadoVPN ON ✓" },
                     { id: "http_only", label: "HTTP only (legacy)" },
                     { id: "mediaflow_proxy", label: "MediaFlow Only" },
-                    { id: "off", label: "Direct (Off)" },
+                    {
+                      id: "off",
+                      label: vpnPermanent
+                        ? "Direct (Off · locked)"
+                        : "Direct (Off)",
+                    },
                   ] as const
                 ).map((opt) => {
                   const active = vpnMode === opt.id;
@@ -3458,6 +3765,7 @@ export default function BhavinSuperHubScreen() {
                         backgroundColor: active ? "#10b981" : "#0e1015",
                         borderWidth: 1,
                         borderColor: active ? "#10b981" : "#262c3c",
+                        opacity: opt.id === "off" && vpnPermanent ? 0.4 : 1,
                       }}
                     >
                       <Text
@@ -3484,6 +3792,31 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
                   >
+                    Permanent VPN (always on)
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Locks the VPN on across restarts. The Live TV VPN button
+                    cannot turn it off.
+                  </Text>
+                </View>
+                <Switch
+                  value={vpnPermanent}
+                  onValueChange={setVpnPermanent}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={vpnPermanent ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
                     Allow Local LAN & Home Devices
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
@@ -3497,6 +3830,233 @@ export default function BhavinSuperHubScreen() {
                   thumbColor={vpnAllowLan ? "#ecfdf5" : "#9ca3af"}
                 />
               </View>
+            </View>
+          )}
+
+          {/* Trakt Sync + Dashboard */}
+          {ctrlMatches("trakt dashboard scrobble stats history watchlist") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: traktAccessToken ? "#38bdf8" : "#242938",
+                gap: 11,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#38bdf8", fontSize: 10, fontWeight: "900" }}
+                >
+                  TRAKT SYNC · SCROBBLE & DASHBOARD
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Trakt.tv Progress Sync
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Sends movie and episode progress to Trakt and shows your Trakt
+                  stats and history in the Dashboard tab. Create a free Trakt
+                  API app (trakt.tv/oauth/applications) and paste its Client ID
+                  and Secret.
+                </Text>
+              </View>
+              {traktAccessToken ? (
+                <>
+                  <Text style={{ color: "#a7f3d0", fontSize: 12.5 }}>
+                    Connected{traktUsername ? ` as ${traktUsername}` : ""}
+                    {traktLastSyncAt
+                      ? ` · last sync ${new Date(traktLastSyncAt).toLocaleString()}`
+                      : ""}
+                  </Text>
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      onPress={() => void syncTraktNow()}
+                      disabled={traktSyncing}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 9,
+                        borderRadius: 10,
+                        backgroundColor: "#0ea5e9",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#000",
+                          fontSize: 12,
+                          fontWeight: "900",
+                        }}
+                      >
+                        {traktSyncing ? "Syncing..." : "Sync now"}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        clearTraktAuth();
+                        setTraktMsg("Disconnected from Trakt.");
+                      }}
+                      style={{
+                        paddingHorizontal: 14,
+                        paddingVertical: 9,
+                        borderRadius: 10,
+                        backgroundColor: "#1f2937",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#fca5a5",
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Disconnect
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <TextInput
+                    value={traktClientId}
+                    onChangeText={(v) => setTraktClient(v, traktClientSecret)}
+                    placeholder="Trakt Client ID"
+                    placeholderTextColor="#6b7280"
+                    autoCapitalize="none"
+                    style={{
+                      backgroundColor: "#0e1015",
+                      color: "#fff",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      fontSize: 12,
+                      borderWidth: 1,
+                      borderColor: "#252b3b",
+                    }}
+                  />
+                  <TextInput
+                    value={traktClientSecret}
+                    onChangeText={(v) => setTraktClient(traktClientId, v)}
+                    placeholder="Trakt Client Secret"
+                    placeholderTextColor="#6b7280"
+                    autoCapitalize="none"
+                    secureTextEntry
+                    style={{
+                      backgroundColor: "#0e1015",
+                      color: "#fff",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      fontSize: 12,
+                      borderWidth: 1,
+                      borderColor: "#252b3b",
+                    }}
+                  />
+                  {traktDevice ? (
+                    <View
+                      style={{
+                        backgroundColor: "#0b1622",
+                        borderRadius: 12,
+                        padding: 12,
+                        borderWidth: 1,
+                        borderColor: "#38bdf8",
+                        gap: 8,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                        Enter this code on Trakt:
+                      </Text>
+                      <Text
+                        style={{
+                          color: "#fff",
+                          fontSize: 26,
+                          fontWeight: "900",
+                          letterSpacing: 3,
+                        }}
+                      >
+                        {traktDevice.userCode}
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <Pressable
+                          onPress={() =>
+                            void Linking.openURL(traktDevice.verificationUrl)
+                          }
+                          style={{
+                            paddingHorizontal: 12,
+                            paddingVertical: 7,
+                            borderRadius: 9,
+                            backgroundColor: "#38bdf8",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#000",
+                              fontSize: 11.5,
+                              fontWeight: "900",
+                            }}
+                          >
+                            Open Trakt page
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            void Clipboard.setStringAsync(traktDevice.userCode)
+                          }
+                          style={{
+                            paddingHorizontal: 12,
+                            paddingVertical: 7,
+                            borderRadius: 9,
+                            backgroundColor: "#1e293b",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#e5e7eb",
+                              fontSize: 11.5,
+                              fontWeight: "800",
+                            }}
+                          >
+                            Copy code
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                        Waiting for approval… this screen updates automatically.
+                      </Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => void startTraktConnect()}
+                      disabled={traktBusy}
+                      style={{
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        backgroundColor: "#38bdf8",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#000",
+                          fontSize: 12.5,
+                          fontWeight: "900",
+                        }}
+                      >
+                        {traktBusy ? "Starting..." : "Connect with Trakt"}
+                      </Text>
+                    </Pressable>
+                  )}
+                </>
+              )}
+              {traktMsg ? (
+                <Text style={{ color: "#9ca3af", fontSize: 11.5 }}>
+                  {traktMsg}
+                </Text>
+              ) : null}
             </View>
           )}
 

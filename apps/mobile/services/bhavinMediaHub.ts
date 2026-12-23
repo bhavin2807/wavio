@@ -32,6 +32,10 @@ export interface BhavinIptvChannel {
   aliasIds?: string[];
   /** Distinct stream providers (hosts) behind `streams`, set client-side. */
   providerCount?: number;
+  /** M3U catch-up attributes when the playlist/server exposes them. */
+  catchup?: string;
+  catchupDays?: number;
+  catchupSource?: string;
   now?: BhavinEpgProgramme | null;
   next?: BhavinEpgProgramme | null;
 }

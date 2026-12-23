@@ -2,6 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Bookmark from "lucide-react-native/icons/bookmark";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
+import ChartColumn from "lucide-react-native/icons/chart-column";
 import Circle from "lucide-react-native/icons/circle";
 import Clock from "lucide-react-native/icons/clock";
 import EyeOff from "lucide-react-native/icons/eye-off";
@@ -68,10 +69,20 @@ import {
   listBhavinPvrRecordings,
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
+import { resolveBhavinCatchupUrl } from "@/services/bhavinCatchup";
 import {
   preferIosCompatibleStreams,
   rankCinemaStreams as rankCinemaStreamsPure,
 } from "@/services/bhavinCinemaSources";
+import {
+  type BhavinXmltvGuide,
+  buildEpgIndex,
+  enrichChannelsWithCustomEpg,
+  fetchCustomEpg,
+  getCachedCustomEpg,
+  getChannelProgrammesForModal,
+  getChannelSchedule,
+} from "@/services/bhavinCustomEpg";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 import {
   BHAVIN_IPTV_USER_AGENT,
@@ -114,6 +125,15 @@ import {
 } from "@/services/bhavinStreamRedundancy";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { pause as pauseMusicPlayer } from "@/services/player";
+import {
+  type TraktHistoryItem,
+  type TraktPlaybackItem,
+  type TraktStats,
+  traktIsConnected,
+  traktScrobbleProgress,
+  traktScrobbleStop,
+  traktSyncDashboard,
+} from "@/services/trakt";
 import useAuth from "@/stores/auth";
 import useBhavinSettings, {
   BHAVIN_LANGUAGE_OPTIONS,
@@ -130,7 +150,8 @@ type WatchMode =
   | "calendar"
   | "cinema"
   | "multiview"
-  | "dvr";
+  | "dvr"
+  | "dashboard";
 
 const WATCH_MODES: WatchMode[] = [
   "tonight",
@@ -141,7 +162,30 @@ const WATCH_MODES: WatchMode[] = [
   "cinema",
   "multiview",
   "dvr",
+  "dashboard",
 ];
+
+function traktItemFromKey(
+  key:
+    | {
+        id: string;
+        imdbId?: string;
+        type: "movie" | "series";
+        season?: number;
+        episode?: number;
+      }
+    | null
+    | undefined,
+): TraktPlaybackItem | null {
+  if (!key) return null;
+  return {
+    imdbId: key.imdbId,
+    fallbackId: key.id,
+    type: key.type,
+    season: key.season,
+    episode: key.episode,
+  };
+}
 
 const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
 
@@ -254,7 +298,16 @@ export default function BhavinWatchTabScreen() {
   }, [authUsername, authPassword]);
   const vpnMode = useBhavinSettings((s) => s.vpnMode);
   const setVpnMode = useBhavinSettings((s) => s.setVpnMode);
+  const vpnPermanent = useBhavinSettings((s) => s.vpnPermanent);
   const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
+  const iptvEpgUrls = useBhavinSettings((s) => s.iptvEpgUrls);
+  const iptvCatchupEnabled = useBhavinSettings((s) => s.iptvCatchupEnabled);
+  const iptvCatchupDays = useBhavinSettings((s) => s.iptvCatchupDays);
+  const iptvCatchupTemplate = useBhavinSettings((s) => s.iptvCatchupTemplate);
+  const iptvRecordAdFree = useBhavinSettings((s) => s.iptvRecordAdFree);
+  const traktAccessToken = useBhavinSettings((s) => s.traktAccessToken);
+  const traktUsername = useBhavinSettings((s) => s.traktUsername);
+  const traktLastSyncAt = useBhavinSettings((s) => s.traktLastSyncAt);
   const iptvCustomUserAgent = useBhavinSettings((s) => s.iptvCustomUserAgent);
   // Preview/multiview players need the same panel-accepted UA as fullscreen.
   const liveHeadersJson = useMemo(
@@ -422,20 +475,72 @@ export default function BhavinWatchTabScreen() {
     Record<string, BhavinEpgProgramme[]>
   >({});
   const [epgGridLoading, setEpgGridLoading] = useState(false);
+  const [epgGridLoaded, setEpgGridLoaded] = useState(false);
+  const [customEpgGuide, setCustomEpgGuide] = useState<BhavinXmltvGuide | null>(
+    null,
+  );
+  const [dashStats, setDashStats] = useState<TraktStats | null>(null);
+  const [dashHistory, setDashHistory] = useState<TraktHistoryItem[]>([]);
+  const [dashLoading, setDashLoading] = useState(false);
+  const [dashError, setDashError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (mode !== "epg" || Object.keys(epgGrid24h).length > 0) return;
+    if (mode !== "epg" || epgGridLoaded) return;
     setEpgGridLoading(true);
-    void fetchIptvEpgGrid(24)
-      .then((rows) => {
-        const map: Record<string, BhavinEpgProgramme[]> = {};
-        for (const r of rows) {
-          if (r.id && r.schedule?.length) map[r.id] = r.schedule;
+    void (async () => {
+      const nowSecLocal = Math.floor(Date.now() / 1000);
+      const [rows, guide] = await Promise.all([
+        fetchIptvEpgGrid(24).catch(() => []),
+        iptvEpgUrls.length
+          ? fetchCustomEpg(iptvEpgUrls).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const map: Record<string, BhavinEpgProgramme[]> = {};
+      for (const r of rows) {
+        if (r.id && r.schedule?.length) map[r.id] = r.schedule;
+      }
+      if (guide) {
+        setCustomEpgGuide(guide);
+        const index = buildEpgIndex(guide);
+        for (const ch of channels) {
+          const custom = getChannelSchedule(
+            index,
+            ch,
+            nowSecLocal - 6 * 3600,
+            nowSecLocal + 24 * 3600,
+            nowSecLocal,
+          );
+          if (custom.length) map[ch.id] = custom;
         }
-        setEpgGrid24h(map);
-      })
-      .finally(() => setEpgGridLoading(false));
-  }, [mode, epgGrid24h]);
+      }
+      setEpgGrid24h(map);
+      setEpgGridLoaded(true);
+    })().finally(() => setEpgGridLoading(false));
+  }, [mode, epgGridLoaded, iptvEpgUrls, channels]);
+
+  useEffect(() => {
+    if (mode !== "epg" || !customEpgGuide || channels.length === 0) return;
+    const nowSecLocal = Math.floor(Date.now() / 1000);
+    const index = buildEpgIndex(customEpgGuide);
+    setEpgGrid24h((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const ch of channels) {
+        const custom = getChannelSchedule(
+          index,
+          ch,
+          nowSecLocal - 6 * 3600,
+          nowSecLocal + 24 * 3600,
+          nowSecLocal,
+        );
+        if (custom.length) {
+          next[ch.id] = custom;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [mode, customEpgGuide, channels]);
   const [showLangPicker, setShowLangPicker] = useState(false);
   const [categoryBuilderOpen, setCategoryBuilderOpen] = useState(false);
   const [multiHideOpen, setMultiHideOpen] = useState(false);
@@ -496,6 +601,31 @@ export default function BhavinWatchTabScreen() {
     }
   }, [mode, loadDvrLibrary]);
 
+  const refreshDashboard = useCallback(async () => {
+    setDashLoading(true);
+    setDashError(null);
+    try {
+      const res = await traktSyncDashboard();
+      if (res.ok) {
+        setDashStats(res.stats ?? null);
+        setDashHistory(res.history ?? []);
+      } else {
+        setDashError(res.error ?? "Could not load Trakt dashboard.");
+      }
+    } finally {
+      setDashLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode !== "dashboard") return;
+    if (!traktIsConnected()) {
+      setDashError(null);
+      return;
+    }
+    void refreshDashboard();
+  }, [mode, refreshDashboard]);
+
   const handleScheduleDvr = useCallback(
     async (
       ch: BhavinIptvChannel,
@@ -507,13 +637,14 @@ export default function BhavinWatchTabScreen() {
       const nowUnix = Math.floor(Date.now() / 1000);
       const st = startTs && startTs > 0 ? startTs : nowUnix;
       const en = stopTs && stopTs > st ? stopTs : st + 3600;
+      const adFree = useBhavinSettings.getState().iptvRecordAdFree;
       const res = await scheduleBhavinDvr({
         title: title || ch.now?.title || ch.name,
         channelId: ch.id,
         channelName: ch.name,
         startTs: st,
         stopTs: en,
-        paddingMin: 3,
+        paddingMin: adFree ? 0 : 3,
         series,
         streams: ch.streams.map((s) => ({ url: s.url })),
       });
@@ -603,6 +734,7 @@ export default function BhavinWatchTabScreen() {
     liveMatchOverlay?: BhavinLiveMatchOverlay | null;
     cinemaResumeKey?: {
       id: string;
+      imdbId?: string;
       type: "movie" | "series";
       name: string;
       poster: string;
@@ -638,7 +770,9 @@ export default function BhavinWatchTabScreen() {
       iptvLoadSeqRef.current = seq;
       const isCurrent = () => iptvLoadSeqRef.current === seq;
 
-      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}`;
+      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}|epg:${iptvEpgUrls.join(",")}`;
+      const cachedGuide = getCachedCustomEpg(iptvEpgUrls);
+      if (cachedGuide) setCustomEpgGuide(cachedGuide);
       const cached =
         bhavinIptvCache?.key === sourceKey ? bhavinIptvCache : null;
       const cacheFresh =
@@ -688,6 +822,9 @@ export default function BhavinWatchTabScreen() {
 
       const primaryP = fetchIptvChannels().catch(() => null);
       const sportsP = fetchIptvChannels({ sports: true }).catch(() => null);
+      const customEpgP: Promise<BhavinXmltvGuide | null> = iptvEpgUrls.length
+        ? fetchCustomEpg(iptvEpgUrls).catch(() => null)
+        : Promise.resolve(null);
 
       const allRsp = await primaryP;
       if (!isCurrent()) return;
@@ -768,7 +905,6 @@ export default function BhavinWatchTabScreen() {
 
       await Promise.allSettled([sportsTask, extrasTask]);
       if (!isCurrent()) return;
-      refreshSports();
       seedMultiview();
       bhavinIptvCache = {
         key: sourceKey,
@@ -777,10 +913,34 @@ export default function BhavinWatchTabScreen() {
         groups: groupsRaw,
         sports: finalSports,
       };
+      // Custom XMLTV enriches Now & Next after the channel list is on screen;
+      // a slow guide host must not delay channels, sports or multiview.
+      void customEpgP.then((customGuide) => {
+        if (!isCurrent() || !customGuide) return;
+        setCustomEpgGuide(customGuide);
+        const enriched = enrichChannelsWithCustomEpg(
+          finalChannels,
+          customGuide,
+          Math.floor(Date.now() / 1000),
+        );
+        if (enriched.matched > 0) {
+          finalChannels = enriched.channels;
+          setChannels(finalChannels);
+          refreshSports();
+          if (bhavinIptvCache?.key === sourceKey) {
+            bhavinIptvCache = {
+              ...bhavinIptvCache,
+              channels: finalChannels,
+              sports: finalSports,
+            };
+          }
+        }
+      });
     },
     [
       iptvMergeAcePlaylist,
       iptvCustomM3uUrl,
+      iptvEpgUrls,
       xtreamHost,
       xtreamUser,
       xtreamPass,
@@ -1202,17 +1362,98 @@ export default function BhavinWatchTabScreen() {
     [persistMultiLineup],
   );
 
-  const openEpgGuide = useCallback(async (ch: BhavinIptvChannel) => {
-    setEpgModalChannel(ch);
-    setEpgLoading(true);
-    setEpgTimeline([]);
-    try {
-      const items = await fetchIptvEpg(ch.tvgId, ch.name);
-      setEpgTimeline(items);
-    } finally {
-      setEpgLoading(false);
-    }
-  }, []);
+  const openEpgGuide = useCallback(
+    async (ch: BhavinIptvChannel) => {
+      setEpgModalChannel(ch);
+      setEpgLoading(true);
+      setEpgTimeline([]);
+      try {
+        const nowSecLocal = Math.floor(Date.now() / 1000);
+        let guide = customEpgGuide ?? getCachedCustomEpg(iptvEpgUrls);
+        if (!guide && iptvEpgUrls.length) {
+          guide = await fetchCustomEpg(iptvEpgUrls).catch(() => null);
+          if (guide) setCustomEpgGuide(guide);
+        }
+        const customItems = guide
+          ? getChannelProgrammesForModal(guide, ch, nowSecLocal)
+          : [];
+        if (customItems.length) {
+          setEpgTimeline(customItems);
+        } else {
+          const items = await fetchIptvEpg(ch.tvgId, ch.name);
+          setEpgTimeline(items);
+        }
+      } finally {
+        setEpgLoading(false);
+      }
+    },
+    [customEpgGuide, iptvEpgUrls],
+  );
+
+  const playCatchup = useCallback(
+    (ch: BhavinIptvChannel, prog: BhavinEpgProgramme) => {
+      const catchupUrl = resolveBhavinCatchupUrl(
+        ch,
+        { start: prog.start, stop: prog.stop, title: prog.title },
+        {
+          enabled: iptvCatchupEnabled,
+          maxDays: iptvCatchupDays,
+          nowSec: Math.floor(Date.now() / 1000),
+          xtreamHost,
+          xtreamUser,
+          xtreamPass,
+          template: iptvCatchupTemplate,
+        },
+      );
+      if (!catchupUrl) {
+        showDvrToast(
+          "Catch-up is not available for this channel. Add Xtream login or a catch-up URL template in Servers & Settings.",
+        );
+        return;
+      }
+      trailerOpenRef.current = false;
+      setSmartTubeState({ visible: false });
+      const sources: BhavinPlayableSource[] = [];
+      if (Platform.OS === "ios") {
+        const hls = iosHlsVariantUrl(catchupUrl);
+        if (hls) {
+          sources.push({
+            url: hls,
+            label: "Catch-up · HLS",
+            subtitle: ch.group,
+            quality: "CATCH-UP",
+          });
+        }
+      }
+      sources.push({
+        url: catchupUrl,
+        label: "Catch-up · Replay",
+        subtitle: ch.group,
+        quality: "CATCH-UP",
+      });
+      setEpgModalChannel(null);
+      setPlayerState({
+        visible: true,
+        title: `${prog.title} · Catch-up`,
+        subtitle: `${ch.name} · ${formatClockTime(prog.start, iptvEpgOffsetHours)}`,
+        isLive: false,
+        sources,
+        initialSourceIdx: 0,
+        startPositionMs: 0,
+        externalSubtitles: [],
+      });
+    },
+    [
+      iptvCatchupEnabled,
+      iptvCatchupDays,
+      xtreamHost,
+      xtreamUser,
+      xtreamPass,
+      iptvCatchupTemplate,
+      showDvrToast,
+      iptvEpgOffsetHours,
+    ],
+  );
 
   // Cinema Search & Profile-Aware Row Ordering
   const orderedCinemaRows = useMemo(() => {
@@ -1338,6 +1579,10 @@ export default function BhavinWatchTabScreen() {
               externalSubtitles: subs,
               cinemaResumeKey: {
                 id: autoPlayCtx.card.id,
+                imdbId:
+                  autoPlayCtx.meta?.imdbId ||
+                  autoPlayCtx.card.imdbId ||
+                  autoPlayCtx.card.id,
                 type: autoPlayCtx.card.type,
                 name: autoPlayCtx.meta?.name || autoPlayCtx.card.name,
                 poster: autoPlayCtx.meta?.poster || autoPlayCtx.card.poster,
@@ -1453,6 +1698,7 @@ export default function BhavinWatchTabScreen() {
           externalSubtitles: resolvedSubtitles,
           cinemaResumeKey: {
             id: detailCard.id,
+            imdbId: detailMeta?.imdbId || detailCard.imdbId || detailCard.id,
             type: detailCard.type,
             name: detailMeta?.name || detailCard.name,
             poster: detailMeta?.poster || detailCard.poster,
@@ -1539,6 +1785,7 @@ export default function BhavinWatchTabScreen() {
       externalSubtitles: subs,
       cinemaResumeKey: {
         id: detailCard.id,
+        imdbId: detailMeta?.imdbId || detailCard.imdbId || detailCard.id,
         type: "series",
         name: detailMeta?.name || detailCard.name,
         poster: detailMeta?.poster || detailCard.poster,
@@ -1998,6 +2245,11 @@ export default function BhavinWatchTabScreen() {
                 Icon: LayoutGrid,
               },
               { id: "dvr", label: "DVR", Icon: Circle },
+              {
+                id: "dashboard",
+                label: isTabletLayout ? "Dashboard" : "Stats",
+                Icon: ChartColumn,
+              },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = mode === id;
@@ -2023,7 +2275,15 @@ export default function BhavinWatchTabScreen() {
               >
                 <Icon
                   size={12}
-                  color={active ? "#000" : id === "dvr" ? "#ef4444" : "#9ca3af"}
+                  color={
+                    active
+                      ? "#000"
+                      : id === "dvr"
+                        ? "#ef4444"
+                        : id === "dashboard"
+                          ? "#38bdf8"
+                          : "#9ca3af"
+                  }
                 />
                 <Text
                   numberOfLines={1}
@@ -2448,9 +2708,15 @@ export default function BhavinWatchTabScreen() {
                   </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() =>
-                    setVpnMode(vpnMode === "off" ? "all_streams" : "off")
-                  }
+                  onPress={() => {
+                    if (vpnPermanent) {
+                      showDvrToast(
+                        "Permanent VPN is ON. Turn it off in Servers & Settings → VPN.",
+                      );
+                      return;
+                    }
+                    setVpnMode(vpnMode === "off" ? "all_streams" : "off");
+                  }}
                   style={{
                     paddingHorizontal: 10,
                     paddingVertical: 7,
@@ -2468,7 +2734,11 @@ export default function BhavinWatchTabScreen() {
                       fontSize: 11,
                     }}
                   >
-                    {vpnMode === "off" ? "🛡 VPN: OFF" : "🛡 VPN: ON"}
+                    {vpnPermanent
+                      ? "🛡 VPN: LOCKED ON"
+                      : vpnMode === "off"
+                        ? "🛡 VPN: OFF"
+                        : "🛡 VPN: ON"}
                   </Text>
                 </Pressable>
               </View>
@@ -3451,6 +3721,31 @@ export default function BhavinWatchTabScreen() {
                             {prog.title}
                           </Text>
                           <View style={{ flexDirection: "row", gap: 4 }}>
+                            {prog.stop <= nowSec && iptvCatchupEnabled && (
+                              <Pressable
+                                onPress={(e) => {
+                                  e.stopPropagation();
+                                  playCatchup(ch, prog);
+                                }}
+                                hitSlop={4}
+                                style={{
+                                  paddingHorizontal: 6,
+                                  paddingVertical: 2,
+                                  borderRadius: 999,
+                                  backgroundColor: "#1e3a8a",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: "#bfdbfe",
+                                    fontSize: 8,
+                                    fontWeight: "900",
+                                  }}
+                                >
+                                  ▶ Replay
+                                </Text>
+                              </Pressable>
+                            )}
                             <Pressable
                               onPress={(e) => {
                                 e.stopPropagation();
@@ -4264,8 +4559,10 @@ export default function BhavinWatchTabScreen() {
                     TeleDrive Cloud DVR + Device PVR
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    Auto-Archives to TeleDrive (/Bhavin-DVR) · Never Uses Google
-                    Drive · Series Auto-Rec
+                    Auto-Archives to TeleDrive (/Bhavin-DVR) · Series Auto-Rec ·{" "}
+                    {iptvRecordAdFree
+                      ? "Ad-free: exact EPG window (0 min pad)"
+                      : "±3 min padding"}
                   </Text>
                 </View>
               </View>
@@ -4765,6 +5062,339 @@ export default function BhavinWatchTabScreen() {
         </ScrollView>
       )}
 
+      {/* ==================== MODE 6: TRAKT + WATCH DASHBOARD ==================== */}
+      {mode === "dashboard" && (
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: bottomPad,
+            gap: 14,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: "#141925",
+              borderRadius: 14,
+              padding: 13,
+              borderWidth: 1,
+              borderColor: "#38bdf8",
+              gap: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  flex: 1,
+                }}
+              >
+                <ChartColumn size={18} color="#38bdf8" />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "900" }}
+                  >
+                    Dashboard
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                    {traktAccessToken
+                      ? `Trakt${traktUsername ? ` · ${traktUsername}` : ""}${traktLastSyncAt ? ` · synced ${new Date(traktLastSyncAt).toLocaleString()}` : ""}`
+                      : "Local stats · Connect Trakt in Servers & Settings"}
+                  </Text>
+                </View>
+              </View>
+              {traktAccessToken ? (
+                <Pressable
+                  onPress={() => void refreshDashboard()}
+                  style={{
+                    padding: 8,
+                    borderRadius: 999,
+                    backgroundColor: "#1e2636",
+                  }}
+                >
+                  {dashLoading ? (
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                  ) : (
+                    <RefreshCw size={14} color="#38bdf8" />
+                  )}
+                </Pressable>
+              ) : null}
+            </View>
+            {dashError ? (
+              <Text style={{ color: "#fca5a5", fontSize: 11.5 }}>
+                {dashError}
+              </Text>
+            ) : null}
+            {!traktAccessToken ? (
+              <Text style={{ color: "#cbd5e1", fontSize: 11, lineHeight: 16 }}>
+                Open Servers &amp; Settings → Trakt Sync &amp; Dashboard to
+                connect. Playback progress scrobbles to Trakt automatically once
+                connected.
+              </Text>
+            ) : null}
+          </View>
+
+          {traktAccessToken ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {[
+                {
+                  label: "Movies watched",
+                  value: dashStats?.movies?.watched ?? 0,
+                },
+                {
+                  label: "Episodes watched",
+                  value: dashStats?.episodes?.watched ?? 0,
+                },
+                {
+                  label: "Shows watched",
+                  value: dashStats?.shows?.watched ?? 0,
+                },
+                {
+                  label: "Movie hours",
+                  value: Math.round((dashStats?.movies?.minutes ?? 0) / 60),
+                },
+                {
+                  label: "Episode hours",
+                  value: Math.round((dashStats?.episodes?.minutes ?? 0) / 60),
+                },
+              ].map((card) => (
+                <View
+                  key={card.label}
+                  style={{
+                    flexGrow: 1,
+                    minWidth: 100,
+                    backgroundColor: "#161922",
+                    borderRadius: 12,
+                    padding: 12,
+                    borderWidth: 1,
+                    borderColor: "#232836",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#38bdf8",
+                      fontSize: 20,
+                      fontWeight: "900",
+                    }}
+                  >
+                    {card.value}
+                  </Text>
+                  <Text
+                    style={{
+                      color: "#9ca3af",
+                      fontSize: 10.5,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {card.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          <View
+            style={{
+              backgroundColor: "#161922",
+              borderRadius: 12,
+              padding: 12,
+              borderWidth: 1,
+              borderColor: "#232836",
+              gap: 6,
+            }}
+          >
+            <Text
+              style={{
+                color: WATCH_ACCENT,
+                fontSize: 11.5,
+                fontWeight: "900",
+                textTransform: "uppercase",
+              }}
+            >
+              Bhavin Library
+            </Text>
+            <Text style={{ color: "#cbd5e1", fontSize: 12, lineHeight: 18 }}>
+              {visibleChannels.length} channels · {iptvFavoriteIds.length}{" "}
+              favourites · {continueWatchingList.length} continue watching ·{" "}
+              {watchlist.length} watchlist · {localRecordings.length} device PVR
+              · {serverRecordings.length} cloud DVR
+            </Text>
+          </View>
+
+          {traktAccessToken && dashHistory.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <Text
+                style={{
+                  color: "#38bdf8",
+                  fontSize: 11.5,
+                  fontWeight: "900",
+                  textTransform: "uppercase",
+                }}
+              >
+                Recent Trakt History ({dashHistory.length})
+              </Text>
+              {dashHistory.slice(0, 15).map((item) => {
+                const title =
+                  item.movie?.title ?? item.show?.title ?? "Untitled";
+                const sub =
+                  item.type === "episode"
+                    ? `S${item.episode?.season ?? "?"}E${item.episode?.number ?? "?"}${item.episode?.title ? ` · ${item.episode.title}` : ""}`
+                    : `Movie${item.movie?.year ? ` · ${item.movie.year}` : ""}`;
+                return (
+                  <View
+                    key={`trakt-${item.id}`}
+                    style={{
+                      backgroundColor: "#161922",
+                      borderRadius: 10,
+                      padding: 10,
+                      borderWidth: 1,
+                      borderColor: "#232836",
+                      gap: 2,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: "#fff",
+                        fontSize: 13,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {title}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: "#9ca3af", fontSize: 11 }}
+                    >
+                      {sub} ·{" "}
+                      {item.watched_at
+                        ? new Date(item.watched_at).toLocaleString()
+                        : ""}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {continueWatchingList.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <Text
+                style={{
+                  color: WATCH_ACCENT,
+                  fontSize: 11.5,
+                  fontWeight: "900",
+                  textTransform: "uppercase",
+                }}
+              >
+                Continue Watching ({continueWatchingList.length})
+              </Text>
+              {continueWatchingList.slice(0, 8).map((cw) => {
+                const pct =
+                  cw.durationMs > 0
+                    ? Math.min(
+                        100,
+                        Math.round((cw.positionMs / cw.durationMs) * 100),
+                      )
+                    : 0;
+                return (
+                  <Pressable
+                    key={cw.id}
+                    onPress={() =>
+                      void openCinemaDetail({
+                        id: cw.id,
+                        imdbId: cw.imdbId ?? cw.id,
+                        type: cw.type,
+                        name: cw.name,
+                        poster: cw.poster,
+                        background: "",
+                        year: "",
+                        imdbRating: "",
+                        genres: [],
+                        description: "",
+                      })
+                    }
+                    style={{
+                      backgroundColor: "#161922",
+                      borderRadius: 10,
+                      padding: 10,
+                      borderWidth: 1,
+                      borderColor: "#232836",
+                      gap: 3,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: "#fff",
+                        fontSize: 13,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {cw.name}
+                    </Text>
+                    <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                      {cw.type === "series" && cw.season
+                        ? `S${cw.season}E${cw.episode ?? "?"} · `
+                        : ""}
+                      {pct}% watched
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {watchlist.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <Text
+                style={{
+                  color: "#f59e0b",
+                  fontSize: 11.5,
+                  fontWeight: "900",
+                  textTransform: "uppercase",
+                }}
+              >
+                Watchlist ({watchlist.length})
+              </Text>
+              {watchlist.slice(0, 12).map((w) => (
+                <View
+                  key={w.id}
+                  style={{
+                    backgroundColor: "#161922",
+                    borderRadius: 10,
+                    padding: 10,
+                    borderWidth: 1,
+                    borderColor: "#232836",
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: "#fff", fontSize: 13, fontWeight: "800" }}
+                  >
+                    {w.name}
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                    {w.type === "series" ? "Series" : "Movie"}
+                    {w.year ? ` · ${w.year}` : ""}
+                    {w.imdbRating ? ` · IMDb ${w.imdbRating}` : ""}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </ScrollView>
+      )}
+
       {/* ==================== EPG TIMELINE MODAL ==================== */}
       <Modal
         visible={epgModalChannel != null}
@@ -4861,66 +5491,108 @@ export default function BhavinWatchTabScreen() {
                       <View
                         style={{
                           flexDirection: "row",
+                          flexWrap: "wrap",
                           gap: 6,
                           marginTop: 6,
                         }}
                       >
-                        <Pressable
-                          onPress={() => {
-                            void handleScheduleDvr(
-                              epgModalChannel,
-                              p.title,
-                              p.start,
-                              p.stop,
-                              false,
-                            );
-                          }}
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 5,
-                            borderRadius: 999,
-                            backgroundColor: "#7f1d1d",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: "#fecaca",
-                              fontSize: 10.5,
-                              fontWeight: "900",
-                            }}
-                          >
-                            ⏺ {p.isLive ? "Record Now" : "Schedule DVR"}
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => {
-                            void handleScheduleDvr(
-                              epgModalChannel,
-                              p.title,
-                              p.start,
-                              p.stop,
-                              true,
-                            );
-                          }}
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 5,
-                            borderRadius: 999,
-                            backgroundColor: WATCH_ACCENT_SOFT,
-                            borderWidth: 1,
-                            borderColor: WATCH_ACCENT,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: WATCH_ACCENT_TEXT,
-                              fontSize: 10.5,
-                              fontWeight: "900",
-                            }}
-                          >
-                            🔁 Auto-Series
-                          </Text>
-                        </Pressable>
+                        {p.stop <= nowSec &&
+                          iptvCatchupEnabled &&
+                          resolveBhavinCatchupUrl(
+                            epgModalChannel,
+                            { start: p.start, stop: p.stop, title: p.title },
+                            {
+                              enabled: iptvCatchupEnabled,
+                              maxDays: iptvCatchupDays,
+                              nowSec,
+                              xtreamHost,
+                              xtreamUser,
+                              xtreamPass,
+                              template: iptvCatchupTemplate,
+                            },
+                          ) && (
+                            <Pressable
+                              onPress={() => playCatchup(epgModalChannel, p)}
+                              style={{
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 999,
+                                backgroundColor: "#1e3a8a",
+                                borderWidth: 1,
+                                borderColor: "#3b82f6",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: "#bfdbfe",
+                                  fontSize: 10.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                ▶ Catch-up
+                              </Text>
+                            </Pressable>
+                          )}
+                        {p.stop > nowSec && (
+                          <>
+                            <Pressable
+                              onPress={() => {
+                                void handleScheduleDvr(
+                                  epgModalChannel,
+                                  p.title,
+                                  p.start,
+                                  p.stop,
+                                  false,
+                                );
+                              }}
+                              style={{
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 999,
+                                backgroundColor: "#7f1d1d",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: "#fecaca",
+                                  fontSize: 10.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                ⏺ {p.isLive ? "Record Now" : "Schedule DVR"}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                void handleScheduleDvr(
+                                  epgModalChannel,
+                                  p.title,
+                                  p.start,
+                                  p.stop,
+                                  true,
+                                );
+                              }}
+                              style={{
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 999,
+                                backgroundColor: WATCH_ACCENT_SOFT,
+                                borderWidth: 1,
+                                borderColor: WATCH_ACCENT,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: WATCH_ACCENT_TEXT,
+                                  fontSize: 10.5,
+                                  fontWeight: "900",
+                                }}
+                              >
+                                🔁 Auto-Series
+                              </Text>
+                            </Pressable>
+                          </>
+                        )}
                       </View>
                     )}
                   </View>
@@ -6143,6 +6815,20 @@ export default function BhavinWatchTabScreen() {
                 });
                 if (nuvioAccessToken) {
                   void nuvioCloudSyncNow().catch(() => {});
+                }
+                const traktItem = traktItemFromKey(key);
+                if (traktItem) {
+                  void traktScrobbleStop(traktItem, posMs, durMs);
+                }
+              }
+            : undefined
+        }
+        onScrobble={
+          playerState.cinemaResumeKey
+            ? (posMs, durMs) => {
+                const traktItem = traktItemFromKey(playerState.cinemaResumeKey);
+                if (traktItem) {
+                  void traktScrobbleProgress(traktItem, posMs, durMs);
                 }
               }
             : undefined

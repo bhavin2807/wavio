@@ -50,6 +50,9 @@ export const BACKUP_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> =
       "xtreamPass",
       "nuvioAccessToken",
       "nuvioRefreshToken",
+      "traktClientSecret",
+      "traktAccessToken",
+      "traktRefreshToken",
     ],
   };
 

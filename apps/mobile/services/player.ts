@@ -34,6 +34,7 @@ import { isIndexBacked } from "@/services/backend/dispatch";
 import { scrobble } from "@/services/backend/mediaAnnotation";
 import { isNetworkShareType } from "@/services/backend/serverTraits";
 import { streamUrl, trackTranscodeInfo } from "@/services/backend/streaming";
+import { bhavinCrossfadeVolume } from "@/services/bhavinCrossfade";
 import { fetchEndlessExtension } from "@/services/endlessRadio";
 import {
   isNetworkNoise,
@@ -152,6 +153,7 @@ import {
   useAppBase,
 } from "@/stores/app";
 import { registerLogoutHandler, useAuthBase } from "@/stores/auth";
+import { useBhavinSettingsBase } from "@/stores/bhavinSettings";
 import { hiddenReasonNow, withoutHiddenFromStart } from "@/stores/hiddenTracks";
 import useOffline from "@/stores/offline";
 import usePlaybackNotice from "@/stores/playbackNotice";
@@ -1316,6 +1318,45 @@ export function pushLockScreenMetadata(track: QueueTrack | null) {
   applyLockScreen(player, track);
 }
 
+function hasQueueContinuation(): boolean {
+  const q = useQueue.getState();
+  if (q.currentIndex == null) return false;
+  if (q.repeatMode !== "off") return true;
+  if (q.currentIndex < q.queue.length - 1) return true;
+  return Boolean(useAppBase.getState().endlessPlaybackEnabled);
+}
+
+// Sweet-fade / crossfade setting: fade the next track in and the current one
+// out on the native status ticks (works backgrounded, unlike JS timers).
+function applyCrossfadeVolume(
+  track: QueueTrack | null | undefined,
+  positionSec: number,
+  durationSec: number,
+) {
+  if (!track) return;
+  const base = getReplayGainFactor(track);
+  const fadeSec = useBhavinSettingsBase.getState().sweetFadeSec;
+  if (
+    !Number.isFinite(fadeSec) ||
+    fadeSec <= 0 ||
+    track.isRadio ||
+    isSpokenWordTrack(track) ||
+    activeRemoteTarget()
+  ) {
+    player.volume = base;
+    return;
+  }
+  const dur = durationSec > 0 ? durationSec : (track.duration ?? 0);
+  player.volume = bhavinCrossfadeVolume({
+    baseVolume: base,
+    positionSec,
+    durationSec: dur,
+    fadeSec,
+    fadeIn: true,
+    fadeOut: hasQueueContinuation(),
+  });
+}
+
 function loadTrack(track: QueueTrack | null, autoplay: boolean) {
   positionTrackId = null;
   if (!track) {
@@ -1367,7 +1408,11 @@ function loadTrack(track: QueueTrack | null, autoplay: boolean) {
   });
   syncSessionStreamOffset(transcoded ? streamStartOffset : null);
   player.replace(audioSource(url));
-  player.volume = getReplayGainFactor(track);
+  applyCrossfadeVolume(
+    track,
+    resumeAt && resumeAt > 0 ? resumeAt : 0,
+    track.duration ?? 0,
+  );
   applyPlaybackRate(track);
   applyLockScreen(player, track);
   // Moving the active track off the launch track disarms resume so returning
@@ -1887,6 +1932,11 @@ function handlePlaybackStatus(status: AudioStatus) {
     if (checkSleepTimerExpiry()) return;
     const cur = useQueue.getState().getCurrent();
     if (cur) {
+      applyCrossfadeVolume(
+        cur,
+        (status.currentTime ?? 0) + streamStartOffset,
+        (status.duration ?? 0) + streamStartOffset,
+      );
       positionTrackId = cur.id;
       reportNowPlaying(cur);
       if (isAudiobookTrack(cur)) {
@@ -3083,7 +3133,7 @@ function reloadAt(track: QueueTrack, seconds: number) {
   });
   syncSessionStreamOffset(transcoded ? at : null);
   player.replace(audioSource(url));
-  player.volume = getReplayGainFactor(track);
+  applyCrossfadeVolume(track, at, track.duration ?? 0);
   applyPlaybackRate(track);
   if (transcoded) {
     pendingResumeId = null;

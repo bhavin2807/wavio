@@ -1,5 +1,6 @@
 import type { Href } from "expo-router";
 import { useRouter } from "expo-router";
+import ChartColumn from "lucide-react-native/icons/chart-column";
 import Clapperboard from "lucide-react-native/icons/clapperboard";
 import Download from "lucide-react-native/icons/download";
 import Globe from "lucide-react-native/icons/globe";
@@ -78,6 +79,14 @@ const TILES: TvTile[] = [
     icon: (p) => <Download {...p} />,
     href: "/(app)/(tabs)/watch?mode=dvr" as Href,
     accent: "#ef4444",
+  },
+  {
+    id: "dashboard",
+    title: "Dashboard",
+    subtitle: "Trakt stats · history · watchlist",
+    icon: (p) => <ChartColumn {...p} />,
+    href: "/(app)/(tabs)/watch?mode=dashboard" as Href,
+    accent: "#38bdf8",
   },
   {
     id: "music",

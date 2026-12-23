@@ -33,6 +33,7 @@ export type BhavinSpatialAudioMode = "off" | "dolby_atmos" | "sony_360";
 
 export interface BhavinContinueWatchItem {
   id: string;
+  imdbId?: string;
   type: "movie" | "series";
   name: string;
   poster: string;
@@ -155,6 +156,14 @@ interface BhavinSettingsStore {
   calendarHideSpoilers: boolean;
   vpnMode: BhavinVpnMode;
   vpnAllowLan: boolean;
+  vpnPermanent: boolean;
+
+  // ---- Catch-up TV, Custom XMLTV EPG & Ad-free DVR ----
+  iptvEpgUrls: string[];
+  iptvCatchupEnabled: boolean;
+  iptvCatchupDays: number;
+  iptvCatchupTemplate: string;
+  iptvRecordAdFree: boolean;
 
   // ---- TiviMate Premium + iMPlayer + Sparkle TV + Nuvio Live TV ----
   iptvAutoBackup: boolean;
@@ -194,6 +203,15 @@ interface BhavinSettingsStore {
   nuvioRemoteProfileId: number;
   nuvioProfiles: BhavinNuvioRemoteProfile[];
   nuvioLastSyncAt: number;
+
+  // ---- Trakt Sync & Dashboard ----
+  traktClientId: string;
+  traktClientSecret: string;
+  traktAccessToken: string;
+  traktRefreshToken: string;
+  traktExpiresAt: number;
+  traktUsername: string;
+  traktLastSyncAt: number;
 
   // ---- Nuvio Cinema Profiles & Watch State ----
   nuvioProfile: BhavinNuvioProfileId;
@@ -246,6 +264,22 @@ interface BhavinSettingsStore {
   setCalendarHideSpoilers: (v: boolean) => void;
   setVpnMode: (m: BhavinVpnMode) => void;
   setVpnAllowLan: (v: boolean) => void;
+  setVpnPermanent: (v: boolean) => void;
+  addIptvEpgUrl: (url: string) => void;
+  removeIptvEpgUrl: (url: string) => void;
+  setIptvCatchupEnabled: (v: boolean) => void;
+  setIptvCatchupDays: (days: number) => void;
+  setIptvCatchupTemplate: (template: string) => void;
+  setIptvRecordAdFree: (v: boolean) => void;
+  setTraktClient: (clientId: string, clientSecret: string) => void;
+  setTraktSession: (session: {
+    accessToken: string;
+    refreshToken: string;
+    expiresAt: number;
+  }) => void;
+  clearTraktAuth: () => void;
+  setTraktUsername: (username: string) => void;
+  setTraktLastSyncAt: (ts: number) => void;
   exportBackupJson: () => string;
   importBackupJson: (raw: string) => { ok: boolean; message: string };
   syncDspForCurrentOutput: () => { type: BhavinAudioOutputKind; name: string };
@@ -387,6 +421,12 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       calendarHideSpoilers: false,
       vpnMode: "all_streams",
       vpnAllowLan: true,
+      vpnPermanent: true,
+      iptvEpgUrls: [],
+      iptvCatchupEnabled: true,
+      iptvCatchupDays: 7,
+      iptvCatchupTemplate: "",
+      iptvRecordAdFree: true,
 
       iptvAutoBackup: true,
       iptvAutoReconnect: true,
@@ -427,6 +467,14 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       nuvioRemoteProfileId: 1,
       nuvioProfiles: [],
       nuvioLastSyncAt: 0,
+
+      traktClientId: "",
+      traktClientSecret: "",
+      traktAccessToken: "",
+      traktRefreshToken: "",
+      traktExpiresAt: 0,
+      traktUsername: "",
+      traktLastSyncAt: 0,
 
       nuvioProfile: "p1_india",
       cinemaAutoPlayMaxQuality: true,
@@ -641,6 +689,25 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       setHiddenIptvGroups: (iptvHiddenGroups) =>
         set({ iptvHiddenGroups: Array.from(new Set(iptvHiddenGroups)) }),
       setIptvCustomM3uUrl: (iptvCustomM3uUrl) => set({ iptvCustomM3uUrl }),
+      addIptvEpgUrl: (url) =>
+        set((s) => {
+          const clean = url.trim();
+          if (!clean || s.iptvEpgUrls.includes(clean)) return s;
+          return { iptvEpgUrls: [...s.iptvEpgUrls, clean].slice(-10) };
+        }),
+      removeIptvEpgUrl: (url) =>
+        set((s) => ({
+          iptvEpgUrls: s.iptvEpgUrls.filter((u) => u !== url),
+        })),
+      setIptvCatchupEnabled: (iptvCatchupEnabled) =>
+        set({ iptvCatchupEnabled }),
+      setIptvCatchupDays: (days) =>
+        set({
+          iptvCatchupDays: Math.max(1, Math.min(30, Math.round(days || 1))),
+        }),
+      setIptvCatchupTemplate: (iptvCatchupTemplate) =>
+        set({ iptvCatchupTemplate }),
+      setIptvRecordAdFree: (iptvRecordAdFree) => set({ iptvRecordAdFree }),
       setMultiviewLayout: (multiviewLayout) => set({ multiviewLayout }),
       setMultiviewSavedChannelIds: (multiviewSavedChannelIds) =>
         set({ multiviewSavedChannelIds }),
@@ -720,6 +787,24 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         set({ nuvioRemoteProfileId }),
       setNuvioProfiles: (nuvioProfiles) => set({ nuvioProfiles }),
       setNuvioLastSyncAt: (nuvioLastSyncAt) => set({ nuvioLastSyncAt }),
+      setTraktClient: (traktClientId, traktClientSecret) =>
+        set({ traktClientId, traktClientSecret }),
+      setTraktSession: ({ accessToken, refreshToken, expiresAt }) =>
+        set({
+          traktAccessToken: accessToken,
+          traktRefreshToken: refreshToken,
+          traktExpiresAt: expiresAt,
+        }),
+      clearTraktAuth: () =>
+        set({
+          traktAccessToken: "",
+          traktRefreshToken: "",
+          traktExpiresAt: 0,
+          traktUsername: "",
+          traktLastSyncAt: 0,
+        }),
+      setTraktUsername: (traktUsername) => set({ traktUsername }),
+      setTraktLastSyncAt: (traktLastSyncAt) => set({ traktLastSyncAt }),
       replaceContinueWatching: (continueWatching) => set({ continueWatching }),
       replaceWatchlist: (watchlist) => set({ watchlist }),
       mergeCloudSettingsBlob: (blob) =>
@@ -901,8 +986,18 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         })),
       setCalendarHideSpoilers: (calendarHideSpoilers) =>
         set({ calendarHideSpoilers }),
-      setVpnMode: (vpnMode) => set({ vpnMode }),
+      setVpnMode: (vpnMode) =>
+        set((s) => ({
+          vpnMode:
+            s.vpnPermanent && vpnMode === "off" ? "all_streams" : vpnMode,
+        })),
       setVpnAllowLan: (vpnAllowLan) => set({ vpnAllowLan }),
+      setVpnPermanent: (vpnPermanent) =>
+        set((s) => ({
+          vpnPermanent,
+          vpnMode:
+            vpnPermanent && s.vpnMode === "off" ? "all_streams" : s.vpnMode,
+        })),
       exportBackupJson: () => {
         const s = get();
         return JSON.stringify(
@@ -930,6 +1025,11 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             iptvHiddenGroups: s.iptvHiddenGroups,
             watchlist: s.watchlist,
             vpnMode: s.vpnMode,
+            vpnPermanent: s.vpnPermanent,
+            iptvEpgUrls: s.iptvEpgUrls,
+            iptvCatchupEnabled: s.iptvCatchupEnabled,
+            iptvCatchupDays: s.iptvCatchupDays,
+            iptvRecordAdFree: s.iptvRecordAdFree,
             afrEnabled: s.afrEnabled,
             playerPlaybackSpeed: s.playerPlaybackSpeed,
             playerSubtitleLanguage: s.playerSubtitleLanguage,
@@ -987,6 +1087,21 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             patch.playerAudioLanguage = parsed.playerAudioLanguage;
           if (typeof parsed.sportsHideScores === "boolean")
             patch.sportsHideScores = parsed.sportsHideScores;
+          if (typeof parsed.vpnPermanent === "boolean")
+            patch.vpnPermanent = parsed.vpnPermanent;
+          if (Array.isArray(parsed.iptvEpgUrls))
+            patch.iptvEpgUrls = (parsed.iptvEpgUrls as string[]).filter(
+              (u) => typeof u === "string" && u.trim(),
+            );
+          if (typeof parsed.iptvCatchupEnabled === "boolean")
+            patch.iptvCatchupEnabled = parsed.iptvCatchupEnabled;
+          if (typeof parsed.iptvCatchupDays === "number")
+            patch.iptvCatchupDays = Math.max(
+              1,
+              Math.min(30, parsed.iptvCatchupDays),
+            );
+          if (typeof parsed.iptvRecordAdFree === "boolean")
+            patch.iptvRecordAdFree = parsed.iptvRecordAdFree;
           set(patch);
           return {
             ok: true,
@@ -1001,13 +1116,19 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       name: "bhavinSettingsStore",
       storage: createJSONStorage(() => zustandStorage),
       // v2: the old default "http_only" skipped every https:// stream, which
-      // made the VPN switch look broken. Upgrade persisted installs to the full
-      // tunnel (http + https); a deliberate "off" stays off.
-      version: 2,
+      // made the VPN switch look broken. v3: VPN is permanent by default, so
+      // upgrade an old "off" mode to the full tunnel.
+      version: 3,
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<BhavinSettingsStore>;
         if (version < 2 && state.vpnMode === "http_only") {
           state.vpnMode = "all_streams";
+        }
+        if (version < 3 && state.vpnPermanent !== false) {
+          state.vpnPermanent = true;
+          if (!state.vpnMode || state.vpnMode === "off") {
+            state.vpnMode = "all_streams";
+          }
         }
         return state as BhavinSettingsStore;
       },
