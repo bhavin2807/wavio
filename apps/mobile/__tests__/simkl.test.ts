@@ -1,4 +1,7 @@
 import {
+  buildSimklApiUrl,
+  buildSimklListBody,
+  buildSimklMovieWatchedBody,
   buildSimklScrobbleBody,
   parseSimklDeviceCode,
   parseSimklToken,
@@ -6,6 +9,33 @@ import {
 } from "@/services/simklCore";
 
 describe("bhavin Simkl helpers", () => {
+  it("builds watchlist and watched sync bodies", () => {
+    expect(
+      buildSimklListBody(
+        { imdbId: "tt1375666", type: "movie", title: "Inception" },
+        "plantowatch",
+      ),
+    ).toEqual({ movies: [{ to: "plantowatch", ids: { imdb: "tt1375666" } }] });
+    expect(
+      buildSimklListBody({ imdbId: "tt0944947", type: "series" }, "watching"),
+    ).toEqual({ shows: [{ to: "watching", ids: { imdb: "tt0944947" } }] });
+    expect(
+      buildSimklListBody({ imdbId: "tt1375666", type: "movie" }, "watching"),
+    ).toBeNull();
+    expect(
+      buildSimklListBody({ fallbackId: "123", type: "movie" }, "completed"),
+    ).toBeNull();
+    expect(
+      buildSimklMovieWatchedBody({ imdbId: "tt1375666", type: "movie" }),
+    ).toEqual({ movies: [{ ids: { imdb: "tt1375666" } }] });
+    expect(
+      buildSimklMovieWatchedBody({ imdbId: "tt0944947", type: "series" }),
+    ).toBeNull();
+    expect(buildSimklApiUrl("cid", "sync/history")).toBe(
+      "https://api.simkl.com/sync/history?client_id=cid&app-name=bhavin&app-version=6.5.0",
+    );
+  });
+
   it("parses device code and token responses", () => {
     expect(
       parseSimklDeviceCode({

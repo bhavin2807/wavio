@@ -189,14 +189,49 @@ export function buildSimklScrobbleHeaders(
   };
 }
 
-export function buildSimklScrobbleUrl(
-  clientId: string,
-  action: string,
-): string {
+export function buildSimklApiUrl(clientId: string, path: string): string {
   const params = new URLSearchParams({
     client_id: clientId,
     "app-name": SIMKL_APP_NAME,
     "app-version": SIMKL_APP_VERSION,
   });
-  return `${SIMKL_API}/scrobble/${action}?${params.toString()}`;
+  return `${SIMKL_API}/${path}?${params.toString()}`;
+}
+
+export function buildSimklScrobbleUrl(
+  clientId: string,
+  action: string,
+): string {
+  return buildSimklApiUrl(clientId, `scrobble/${action}`);
+}
+
+export type SimklListStatus =
+  | "plantowatch"
+  | "watching"
+  | "completed"
+  | "hold"
+  | "dropped";
+
+/** Watchlist status write for POST /sync/add-to-list (per-item to). */
+export function buildSimklListBody(
+  item: SimklPlaybackItem,
+  status: SimklListStatus,
+): Record<string, unknown> | null {
+  const imdb = resolveImdbId(item);
+  if (!imdb) return null;
+  if (item.type === "movie" && (status === "watching" || status === "hold")) {
+    return null;
+  }
+  const entry = { to: status, ids: { imdb } };
+  return item.type === "movie" ? { movies: [entry] } : { shows: [entry] };
+}
+
+/** Mark a movie watched for POST /sync/history. Series are not sent. */
+export function buildSimklMovieWatchedBody(
+  item: SimklPlaybackItem,
+): Record<string, unknown> | null {
+  if (item.type !== "movie") return null;
+  const imdb = resolveImdbId(item);
+  if (!imdb) return null;
+  return { movies: [{ ids: { imdb } }] };
 }

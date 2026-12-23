@@ -201,6 +201,7 @@ interface BhavinSettingsStore {
   simklAccessToken: string;
   mdblistApiKey: string;
   lyricsOffsetMs: number;
+  bhavinRecentCinemaSearches: string[];
   iptvMergeAcePlaylist: boolean;
   iptvEpgOffsetHours: number;
   iptvCustomUserAgent: string;
@@ -338,6 +339,8 @@ interface BhavinSettingsStore {
   clearSimklAuth: () => void;
   setMdblistApiKey: (apiKey: string) => void;
   setLyricsOffsetMs: (ms: number) => void;
+  addRecentCinemaSearch: (query: string) => void;
+  clearRecentCinemaSearches: () => void;
   setIptvMergeAcePlaylist: (v: boolean) => void;
   setIptvEpgOffsetHours: (h: number) => void;
   setIptvCustomUserAgent: (ua: string) => void;
@@ -496,6 +499,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       simklAccessToken: "",
       mdblistApiKey: "",
       lyricsOffsetMs: 0,
+      bhavinRecentCinemaSearches: [],
       iptvMergeAcePlaylist: true,
       iptvEpgOffsetHours: 0,
       iptvCustomUserAgent: "",
@@ -736,6 +740,22 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       setMdblistApiKey: (mdblistApiKey) => set({ mdblistApiKey }),
       setLyricsOffsetMs: (ms) =>
         set({ lyricsOffsetMs: clampUserLyricsOffsetMs(ms) }),
+      addRecentCinemaSearch: (query) => {
+        const q = query.trim().replace(/\s+/g, " ");
+        if (!q) return;
+        set((s) => {
+          const lower = q.toLowerCase();
+          return {
+            bhavinRecentCinemaSearches: [
+              q,
+              ...s.bhavinRecentCinemaSearches.filter(
+                (x) => x.toLowerCase() !== lower,
+              ),
+            ].slice(0, 8),
+          };
+        });
+      },
+      clearRecentCinemaSearches: () => set({ bhavinRecentCinemaSearches: [] }),
       setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
         set({ xtreamHost, xtreamUser, xtreamPass }),
       toggleIptvFavorite: (channelId) =>

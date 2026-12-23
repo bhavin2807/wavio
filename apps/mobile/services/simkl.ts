@@ -1,9 +1,13 @@
 import axios from "axios";
 import {
+  buildSimklApiUrl,
+  buildSimklListBody,
+  buildSimklMovieWatchedBody,
   buildSimklScrobbleBody,
   buildSimklScrobbleHeaders,
   buildSimklScrobbleUrl,
   resolveSimklClientId,
+  type SimklListStatus,
   type SimklPlaybackItem,
 } from "@/services/simklCore";
 import { useBhavinSettingsBase } from "@/stores/bhavinSettings";
@@ -76,4 +80,56 @@ export function simklScrobbleStop(
   return simklScrobbleProgress(item, positionMs, durationMs, {
     forceStop: true,
   });
+}
+
+export async function simklAddToList(
+  item: SimklPlaybackItem,
+  status: SimklListStatus,
+): Promise<{ ok: boolean; error?: string }> {
+  const st = useBhavinSettingsBase.getState();
+  const token = st.simklAccessToken;
+  const clientId = resolveSimklClientId(st.simklClientId);
+  if (!token || !clientId) {
+    return { ok: false, error: "Connect Simkl first in Servers & Settings." };
+  }
+  const body = buildSimklListBody(item, status);
+  if (!body) {
+    return { ok: false, error: "This title has no IMDb ID to send to Simkl." };
+  }
+  try {
+    await axios.post(buildSimklApiUrl(clientId, "sync/add-to-list"), body, {
+      headers: buildSimklScrobbleHeaders(token),
+      timeout: 10000,
+    });
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not update Simkl. Try again." };
+  }
+}
+
+export async function simklMarkMovieWatched(
+  item: SimklPlaybackItem,
+): Promise<{ ok: boolean; error?: string }> {
+  const st = useBhavinSettingsBase.getState();
+  const token = st.simklAccessToken;
+  const clientId = resolveSimklClientId(st.simklClientId);
+  if (!token || !clientId) {
+    return { ok: false, error: "Connect Simkl first in Servers & Settings." };
+  }
+  const body = buildSimklMovieWatchedBody(item);
+  if (!body) {
+    return {
+      ok: false,
+      error: "Only movies with an IMDb ID can be marked watched here.",
+    };
+  }
+  try {
+    await axios.post(buildSimklApiUrl(clientId, "sync/history"), body, {
+      headers: buildSimklScrobbleHeaders(token),
+      timeout: 10000,
+    });
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not update Simkl. Try again." };
+  }
 }
