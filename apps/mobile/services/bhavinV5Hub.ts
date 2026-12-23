@@ -1061,39 +1061,78 @@ export async function addTrackToBhavinJam(
   }
 }
 
+const _highlightCache = new Map<
+  string,
+  { at: number; videos: BhavinHighlightVideo[] }
+>();
+const HIGHLIGHT_CACHE_TTL_MS = 10 * 60 * 1000;
+
 export async function fetchBhavinSportsHighlight(
   query: string,
 ): Promise<BhavinHighlightVideo[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const cached = _highlightCache.get(q);
+  if (cached && Date.now() - cached.at < HIGHLIGHT_CACHE_TTL_MS) {
+    return cached.videos;
+  }
   const session = await getBhavinMaSession();
-  if (!session?.token || !query.trim()) return [];
+  if (!session?.token) return [];
   try {
     const rsp = await axios.get<{
       ok: boolean;
       videos?: BhavinHighlightVideo[];
     }>(`${BHAVIN_MA_SUBSONIC_URL}/bhavin/sports/highlight`, {
       headers: { Authorization: `Bearer ${session.token}` },
-      params: { q: query.trim() },
-      timeout: 12000,
+      params: { q },
+      timeout: 8000,
     });
-    return rsp.data?.videos ?? [];
+    const videos = rsp.data?.videos ?? [];
+    if (videos.length > 0) {
+      _highlightCache.set(q, { at: Date.now(), videos });
+      if (_highlightCache.size > 40) {
+        const first = _highlightCache.keys().next().value;
+        if (first) _highlightCache.delete(first);
+      }
+    }
+    return videos;
   } catch {
     return [];
   }
 }
 
+const _smartTubeInfoCache = new Map<
+  string,
+  { at: number; info: BhavinSmartTubeInfo }
+>();
+const SMARTTUBE_INFO_CACHE_TTL_MS = 10 * 60 * 1000;
+
 export async function fetchBhavinSmartTubeInfo(
   videoId: string,
 ): Promise<BhavinSmartTubeInfo | null> {
-  if (!videoId.trim()) return null;
+  const id = videoId.trim();
+  if (!id) return null;
+  const cached = _smartTubeInfoCache.get(id);
+  if (cached && Date.now() - cached.at < SMARTTUBE_INFO_CACHE_TTL_MS) {
+    return cached.info;
+  }
   try {
     const rsp = await axios.get<BhavinSmartTubeInfo>(
       `${BHAVIN_MA_SUBSONIC_URL}/bhavin/smarttube/info`,
       {
-        params: { v: videoId.trim() },
+        params: { v: id },
         timeout: 6000,
       },
     );
-    return rsp.data?.ok ? rsp.data : null;
+    const info = rsp.data?.ok ? rsp.data : null;
+    if (info) {
+      _smartTubeInfoCache.set(id, { at: Date.now(), info });
+      if (_smartTubeInfoCache.size > 60) {
+        const first = _smartTubeInfoCache.keys().next().value;
+        if (first) _smartTubeInfoCache.delete(first);
+      }
+    }
+    return info;
   } catch {
     return null;
   }

@@ -28,6 +28,17 @@ jest.mock("@/config/queryClient", () => ({
   },
 }));
 
+const mockQueueState = {
+  source: null as unknown,
+  getCurrent: jest.fn<{ id: string } | null, []>(),
+  playNow: jest.fn(),
+};
+
+jest.mock("@/stores/queue", () => ({
+  __esModule: true,
+  default: { getState: () => mockQueueState },
+}));
+
 jest.mock("@/stores/recentPlays", () => ({
   __esModule: true,
   default: { getState: () => ({ addRecentPlay: mockAddRecentPlay }) },
@@ -58,13 +69,23 @@ beforeEach(() => {
   mockGetQueryData.mockReset().mockReturnValue(undefined);
   mockOnline = true;
   mockGetAlbum.mockResolvedValue({ album });
+  mockQueueState.source = null;
+  mockQueueState.getCurrent.mockReset().mockReturnValue({ id: "s2" });
+  mockQueueState.playNow.mockReset();
 });
 
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe("playSongInAlbum", () => {
-  it("queues the whole album starting at the song", async () => {
+  it("starts the song at once, then expands the queue to the album", async () => {
     await expect(playSongInAlbum(song)).resolves.toBe(true);
-    expect(mockPlayTracks).toHaveBeenCalledWith(album.song, 1, {
-      source: { type: "album", id: "al1", name: "Flower Boy", coverArt: "cov" },
+    expect(mockPlayTracks).toHaveBeenCalledWith([song], 0);
+    await flush();
+    expect(mockQueueState.playNow).toHaveBeenCalledWith(album.song, 1, {
+      type: "album",
+      id: "al1",
+      name: "Flower Boy",
+      coverArt: "cov",
     });
     expect(mockAddRecentPlay).toHaveBeenCalledWith({
       id: "al1",
@@ -72,6 +93,14 @@ describe("playSongInAlbum", () => {
       type: "album",
       coverArt: "cov",
     });
+  });
+
+  it("does not expand the queue after the user moved to another song", async () => {
+    mockQueueState.getCurrent.mockReturnValue({ id: "other" });
+    await playSongInAlbum(song);
+    await flush();
+    expect(mockQueueState.playNow).not.toHaveBeenCalled();
+    expect(mockAddRecentPlay).not.toHaveBeenCalled();
   });
 
   it("plays nothing in place of a hidden song", async () => {
@@ -112,7 +141,9 @@ describe("playSongInAlbum", () => {
   it("plays the song alone when the album fetch fails", async () => {
     mockGetAlbum.mockRejectedValue(new Error("boom"));
     await playSongInAlbum(song);
+    await flush();
     expect(mockPlayTracks).toHaveBeenCalledWith([song], 0);
+    expect(mockQueueState.playNow).not.toHaveBeenCalled();
     expect(mockAddRecentPlay).not.toHaveBeenCalled();
   });
 
@@ -121,7 +152,9 @@ describe("playSongInAlbum", () => {
       album: { ...album, song: [{ id: "x" }] },
     });
     await playSongInAlbum(song);
+    await flush();
     expect(mockPlayTracks).toHaveBeenCalledWith([song], 0);
+    expect(mockQueueState.playNow).not.toHaveBeenCalled();
   });
 });
 

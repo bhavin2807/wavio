@@ -145,6 +145,17 @@ const WATCH_MODES: WatchMode[] = [
 
 const ACE_PLAY2_URL = "https://ace.bhavin.lat/play.m3u";
 
+interface BhavinIptvCache {
+  key: string;
+  at: number;
+  channels: BhavinIptvChannel[];
+  groups: BhavinIptvGroup[];
+  sports: BhavinIptvChannel[];
+}
+
+let bhavinIptvCache: BhavinIptvCache | null = null;
+const BHAVIN_IPTV_CACHE_TTL_MS = 5 * 60 * 1000;
+
 const MULTIVIEW_LAYOUTS: {
   id: BhavinMultiviewLayout;
   label: string;
@@ -368,9 +379,6 @@ export default function BhavinWatchTabScreen() {
   const iptvCustomM3uUrl = useBhavinSettings((s) => s.iptvCustomM3uUrl);
   const multiviewLayout = useBhavinSettings((s) => s.multiviewLayout);
   const setMultiviewLayout = useBhavinSettings((s) => s.setMultiviewLayout);
-  const multiviewSavedIds = useBhavinSettings(
-    (s) => s.multiviewSavedChannelIds,
-  );
   const setMultiviewSavedIds = useBhavinSettings(
     (s) => s.setMultiviewSavedChannelIds,
   );
@@ -620,111 +628,164 @@ export default function BhavinWatchTabScreen() {
     [setMultiviewSavedIds],
   );
 
-  // Load ALL 3 User IPTV Sources (VPS1 play.m3u + backups.m3u + ace.bhavin.lat/play.m3u + optional custom M3U)
-  const loadIptv = useCallback(async () => {
-    setIptvLoading(true);
-    try {
-      const [allRsp, sportsRsp] = await Promise.all([
-        fetchIptvChannels(),
-        fetchIptvChannels({ sports: true }),
-      ]);
-      let merged = allRsp?.channels ?? [];
+  const iptvLoadSeqRef = useRef(0);
 
-      // Merge 3rd playlist from user's Nuvio backup: https://ace.bhavin.lat/play.m3u
-      // Duplicates are not dropped here: mergeDuplicateChannels below folds
-      // them into the matching channel as backup links instead.
-      if (iptvMergeAcePlaylist) {
-        try {
-          const aceExtra = await parseCustomIptvM3u(ACE_PLAY2_URL);
-          const aceChannels = aceExtra
-            .filter((c) => c.streams[0]?.url)
-            .map((c, idx) => ({
-              ...c,
-              id: `ace2_${idx}_${c.id}`,
-              group: c.group.replace(/^Custom · /, "") || "ACE PLAY2",
-            }));
-          merged = [...merged, ...aceChannels];
-        } catch {
-          // ignore if ace.bhavin.lat unreachable
+  // Load all IPTV sources. Cached channels show at once, the primary list
+  // paints first, and extra playlists merge in parallel as they arrive.
+  const loadIptv = useCallback(
+    async (force = false) => {
+      const seq = iptvLoadSeqRef.current + 1;
+      iptvLoadSeqRef.current = seq;
+      const isCurrent = () => iptvLoadSeqRef.current === seq;
+
+      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}`;
+      const cached =
+        bhavinIptvCache?.key === sourceKey ? bhavinIptvCache : null;
+      const cacheFresh =
+        cached != null && Date.now() - cached.at < BHAVIN_IPTV_CACHE_TTL_MS;
+      if (cached && !force) {
+        setChannels(cached.channels);
+        setGroups(cached.groups);
+        setSportsChannels(cached.sports);
+        if (cacheFresh) {
+          setIptvLoading(false);
+          return;
         }
       }
+      if (!cached || force) setIptvLoading(true);
 
-      if (iptvCustomM3uUrl.trim()) {
-        try {
-          const custom = await parseCustomIptvM3u(iptvCustomM3uUrl.trim());
-          merged = [...custom, ...merged];
-        } catch {
-          // ignore custom M3U error
-        }
-      }
-
-      // TiviMate Xtream Codes auto-merge when configured in Controls
-      if (xtreamHost.trim() && xtreamUser.trim() && xtreamPass.trim()) {
-        try {
-          const base = xtreamHost.trim().replace(/\/+$/, "");
-          const xUrl = `${base}/get.php?username=${encodeURIComponent(xtreamUser.trim())}&password=${encodeURIComponent(xtreamPass.trim())}&type=m3u_plus&output=ts`;
-          const xtreamChs = await parseCustomIptvM3u(xUrl);
-          merged = [...xtreamChs, ...merged];
-        } catch {
-          // ignore Xtream Codes error
-        }
-      }
-
-      // Provider redundancy: fold duplicate channels from every playlist
-      // into one channel with all distinct links (health-ordered, working
-      // provider first), then gently float multi-provider channels up.
       // Health is read via getState so recording playback outcomes does not
       // retrigger a channel reload.
       const streamHealth = useBhavinSettings.getState().iptvStreamHealth;
-      merged = boostMultiProviderChannels(
-        mergeDuplicateChannels(merged, streamHealth),
-        streamHealth,
-      );
-      setChannels(merged);
-      setGroups(allRsp?.groups ?? []);
-      // Sports channels gain the same backups by merging against the full
-      // list, keeping only the entries the sports feed asked for.
-      const sportsRaw = sportsRsp?.channels ?? [];
-      const sportsIds = new Set(sportsRaw.map((c) => c.id));
-      const sp = mergeDuplicateChannels(
-        [...sportsRaw, ...merged],
-        streamHealth,
-      ).filter(
-        (c) =>
-          sportsIds.has(c.id) ||
-          (c.aliasIds ?? []).some((id) => sportsIds.has(id)),
-      );
-      setSportsChannels(sp);
 
-      // Seed up to 9 simultaneous Multiview slots from saved lineup or top Sports/Indian channels!
-      if (!seededMultiRef.current && merged.length > 0) {
+      // Extra playlists start together with the primary fetch instead of
+      // waiting behind it, and each one fails soft.
+      const aceP: Promise<BhavinIptvChannel[]> = iptvMergeAcePlaylist
+        ? parseCustomIptvM3u(ACE_PLAY2_URL)
+            .then((list) =>
+              list
+                .filter((c) => c.streams[0]?.url)
+                .map((c, idx) => ({
+                  ...c,
+                  id: `ace2_${idx}_${c.id}`,
+                  group: c.group.replace(/^Custom · /, "") || "ACE PLAY2",
+                })),
+            )
+            .catch(() => [])
+        : Promise.resolve([]);
+
+      const customP: Promise<BhavinIptvChannel[]> = iptvCustomM3uUrl.trim()
+        ? parseCustomIptvM3u(iptvCustomM3uUrl.trim()).catch(() => [])
+        : Promise.resolve([]);
+
+      const xtreamBase = xtreamHost.trim().replace(/\/+$/, "");
+      const xtreamP: Promise<BhavinIptvChannel[]> =
+        xtreamBase && xtreamUser.trim() && xtreamPass.trim()
+          ? parseCustomIptvM3u(
+              `${xtreamBase}/get.php?username=${encodeURIComponent(xtreamUser.trim())}&password=${encodeURIComponent(xtreamPass.trim())}&type=m3u_plus&output=ts`,
+            ).catch(() => [])
+          : Promise.resolve([]);
+
+      const primaryP = fetchIptvChannels().catch(() => null);
+      const sportsP = fetchIptvChannels({ sports: true }).catch(() => null);
+
+      const allRsp = await primaryP;
+      if (!isCurrent()) return;
+
+      const primaryRaw = allRsp?.channels ?? [];
+      const groupsRaw = allRsp?.groups ?? [];
+      let finalChannels = boostMultiProviderChannels(
+        mergeDuplicateChannels(primaryRaw, streamHealth),
+        streamHealth,
+      );
+      let finalSports: BhavinIptvChannel[] = [];
+      let sportsRaw: BhavinIptvChannel[] | null = null;
+
+      const refreshSports = () => {
+        if (!sportsRaw) return;
+        const sportsIds = new Set(sportsRaw.map((c) => c.id));
+        finalSports = mergeDuplicateChannels(
+          [...sportsRaw, ...finalChannels],
+          streamHealth,
+        ).filter(
+          (c) =>
+            sportsIds.has(c.id) ||
+            (c.aliasIds ?? []).some((id) => sportsIds.has(id)),
+        );
+        if (isCurrent()) setSportsChannels(finalSports);
+      };
+
+      const seedMultiview = () => {
+        if (seededMultiRef.current || finalChannels.length === 0) return;
         seededMultiRef.current = true;
         const byId = new Map<string, BhavinIptvChannel>();
-        for (const c of merged) {
+        for (const c of finalChannels) {
           byId.set(c.id, c);
           for (const alias of c.aliasIds ?? []) byId.set(alias, c);
         }
-        const restored = multiviewSavedIds
+        const saved = useBhavinSettings.getState().multiviewSavedChannelIds;
+        const restored = saved
           .slice(0, 9)
           .map((id) => (id ? (byId.get(id) ?? null) : null));
-        const pool = sp.length >= 9 ? sp : [...sp, ...merged];
+        const pool =
+          finalSports.length >= 9
+            ? finalSports
+            : [...finalSports, ...finalChannels];
         const initialNine: (BhavinIptvChannel | null)[] = [];
         for (let i = 0; i < 9; i += 1) {
           initialNine.push(restored[i] ?? pool[i] ?? null);
         }
         setMultiSlots(initialNine);
+      };
+
+      if (finalChannels.length > 0 || !cached) {
+        setChannels(finalChannels);
+        setGroups(groupsRaw);
       }
-    } finally {
       setIptvLoading(false);
-    }
-  }, [
-    iptvMergeAcePlaylist,
-    iptvCustomM3uUrl,
-    xtreamHost,
-    xtreamUser,
-    xtreamPass,
-    multiviewSavedIds,
-  ]);
+
+      const sportsTask = sportsP.then((rsp) => {
+        if (!isCurrent() || !rsp) return;
+        sportsRaw = rsp.channels ?? [];
+        refreshSports();
+      });
+
+      const extrasTask = Promise.all([xtreamP, customP, aceP]).then(
+        ([xtreamChs, custom, ace]) => {
+          if (!isCurrent()) return;
+          if (xtreamChs.length || custom.length || ace.length) {
+            finalChannels = boostMultiProviderChannels(
+              mergeDuplicateChannels(
+                [...xtreamChs, ...custom, ...primaryRaw, ...ace],
+                streamHealth,
+              ),
+              streamHealth,
+            );
+            setChannels(finalChannels);
+          }
+        },
+      );
+
+      await Promise.allSettled([sportsTask, extrasTask]);
+      if (!isCurrent()) return;
+      refreshSports();
+      seedMultiview();
+      bhavinIptvCache = {
+        key: sourceKey,
+        at: Date.now(),
+        channels: finalChannels,
+        groups: groupsRaw,
+        sports: finalSports,
+      };
+    },
+    [
+      iptvMergeAcePlaylist,
+      iptvCustomM3uUrl,
+      xtreamHost,
+      xtreamUser,
+      xtreamPass,
+    ],
+  );
 
   const loadCinema = useCallback(async () => {
     setCinemaLoading(true);
@@ -1776,7 +1837,7 @@ export default function BhavinWatchTabScreen() {
             </Pressable>
             <Pressable
               onPress={() => {
-                void loadIptv();
+                void loadIptv(true);
                 void loadCinema();
               }}
               style={{
@@ -6065,6 +6126,9 @@ export default function BhavinWatchTabScreen() {
                 if (found) openChannelPlayer(found);
               }
             : undefined
+        }
+        onRequestChannels={
+          playerState.isLive ? () => void loadIptv(true) : undefined
         }
         onProgressSave={
           playerState.cinemaResumeKey

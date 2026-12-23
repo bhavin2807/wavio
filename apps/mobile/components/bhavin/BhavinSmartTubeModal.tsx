@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -120,7 +121,10 @@ export default function BhavinSmartTubeModal({
   const [curSec, setCurSec] = useState(0);
   const [durSec, setDurSec] = useState(0);
   const [speed, setSpeed] = useState(1.0);
-  const [quality, setQuality] = useState("highres");
+  // Phones start at 1080p (fast hardware decode); TV keeps 4K Max.
+  const [quality, setQuality] = useState(() =>
+    Platform.isTV ? "highres" : "hd1080",
+  );
   const [aspect, setAspect] = useState<"stretch" | "zoom" | "fit">(
     defaultStretch ? "stretch" : "fit",
   );
@@ -280,6 +284,25 @@ export default function BhavinSmartTubeModal({
     setImmersiveFullscreen(isLandscape || aspect !== "fit");
     return () => setImmersiveFullscreen(false);
   }, [visible, isLandscape, aspect]);
+
+  // Fast engine failover: a stalled player moves on instead of buffering forever.
+  useEffect(() => {
+    if (!visible || !isNativeEngine(engine) || !nativeBuffering) return;
+    if (resolvingDirect || resolving) return;
+    const delay = engine === "direct" ? 8000 : 10000;
+    const timer = setTimeout(() => {
+      if (engineRef.current === "direct") setEngine("vps_hls");
+      else if (engineRef.current === "vps_hls") setEngine("webview");
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [
+    visible,
+    engine,
+    nativeBuffering,
+    resolvingDirect,
+    resolving,
+    activeVideoId,
+  ]);
 
   const vpsHlsUrl = useMemo(() => {
     if (!activeVideoId) return "";

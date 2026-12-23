@@ -59,8 +59,14 @@ let cachedToken: {
   expiresAt: number;
 } | null = null;
 
+let loginInFlight: {
+  username: string;
+  promise: Promise<{ token: string; isAdmin: boolean } | null>;
+} | null = null;
+
 export function clearBhavinMaToken(): void {
   cachedToken = null;
+  loginInFlight = null;
 }
 
 export async function getBhavinMaSession(): Promise<{
@@ -70,16 +76,22 @@ export async function getBhavinMaSession(): Promise<{
   const { username, password } = useAuthBase.getState();
   if (!username || !password) return null;
 
+  const userKey = username.toLowerCase();
   if (
     cachedToken &&
-    cachedToken.username.toLowerCase() === username.toLowerCase() &&
+    cachedToken.username.toLowerCase() === userKey &&
     cachedToken.expiresAt > Date.now()
   ) {
     return { token: cachedToken.token, isAdmin: cachedToken.isAdmin };
   }
+  // One login per user at a time: parallel screen loads (channels, cinema,
+  // EPG…) all await the same request instead of each starting their own.
+  if (loginInFlight && loginInFlight.username === userKey) {
+    return loginInFlight.promise;
+  }
 
-  try {
-    const rsp = await axios.post<{
+  const promise = axios
+    .post<{
       token?: string;
       access_token?: string;
       user?: { username?: string; role?: string };
@@ -87,21 +99,33 @@ export async function getBhavinMaSession(): Promise<{
       `${BHAVIN_MA_ORIGIN}/auth/login`,
       { credentials: { username, password } },
       { timeout: 10000 },
-    );
-    const token = rsp.data?.token || rsp.data?.access_token;
-    if (!token) return null;
-    const isAdmin = rsp.data?.user?.role === "admin";
-    cachedToken = {
-      username,
-      token,
-      isAdmin,
-      expiresAt: Date.now() + 4 * 60 * 60 * 1000,
-    };
-    return { token, isAdmin };
-  } catch {
-    return null;
+    )
+    .then((rsp) => {
+      const token = rsp.data?.token || rsp.data?.access_token;
+      if (!token) return null;
+      const isAdmin = rsp.data?.user?.role === "admin";
+      cachedToken = {
+        username,
+        token,
+        isAdmin,
+        expiresAt: Date.now() + 4 * 60 * 60 * 1000,
+      };
+      return { token, isAdmin };
+    })
+    .catch(() => null);
+  loginInFlight = { username: userKey, promise };
+  try {
+    return await promise;
+  } finally {
+    if (loginInFlight?.promise === promise) loginInFlight = null;
   }
 }
+
+const _enrichCache = new Map<
+  string,
+  { at: number; data: BhavinEnrichResponse }
+>();
+const ENRICH_CACHE_TTL_MS = 30 * 60 * 1000;
 
 export async function fetchBhavinEnrichment(params: {
   title: string;
@@ -109,6 +133,12 @@ export async function fetchBhavinEnrichment(params: {
   album?: string;
   duration?: number;
 }): Promise<BhavinEnrichResponse> {
+  const cacheKey =
+    `${params.title}|${params.artist ?? ""}|${params.album ?? ""}|${Math.round(params.duration ?? 0)}`.toLowerCase();
+  const cached = _enrichCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < ENRICH_CACHE_TTL_MS) {
+    return cached.data;
+  }
   const session = await getBhavinMaSession();
   const headers: Record<string, string> = {};
   if (session?.token) {
@@ -133,7 +163,15 @@ export async function fetchBhavinEnrichment(params: {
       },
     },
   );
-  return rsp.data ?? {};
+  const data = rsp.data ?? {};
+  if (Object.keys(data).length > 0) {
+    _enrichCache.set(cacheKey, { at: Date.now(), data });
+    if (_enrichCache.size > 50) {
+      const first = _enrichCache.keys().next().value;
+      if (first) _enrichCache.delete(first);
+    }
+  }
+  return data;
 }
 
 export async function triggerBhavinIr(

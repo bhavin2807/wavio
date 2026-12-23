@@ -23,6 +23,7 @@ import {
   ActivityIndicator,
   AppState,
   Dimensions,
+  FlatList,
   Linking,
   Modal,
   PanResponder,
@@ -103,6 +104,8 @@ interface BhavinNativePlayerModalProps {
   /** Live TV channel directory (grouped) for the double-tap category list. */
   channelDirectory?: { id: string; name: string; group: string }[];
   onSelectChannel?: (channelId: string) => void;
+  /** Refetch the live channel list when the directory is empty. */
+  onRequestChannels?: () => void;
   onProgressSave?: (positionMs: number, durationMs: number) => void;
   onClose: () => void;
 }
@@ -150,6 +153,7 @@ export default function BhavinNativePlayerModal({
   onChannelStep,
   channelDirectory = [],
   onSelectChannel,
+  onRequestChannels,
   onProgressSave,
   onClose,
 }: BhavinNativePlayerModalProps) {
@@ -745,6 +749,10 @@ export default function BhavinNativePlayerModal({
       // Applies to Live TV and Cinema/VOD alike: a failed VPN route falls back
       // to the direct route of the same source before trying backups.
       if (routeIdxRef.current + 1 < playRoutes.length) {
+        const failedRoute = playRoutes[routeIdxRef.current] ?? "";
+        const vpnFailed = failedRoute.includes("/bhavin/vpn-stream")
+          ? " — VPN tunnel failed"
+          : "";
         const nextRoute = routeIdxRef.current + 1;
         routeIdxRef.current = nextRoute;
         setReconnectCount((c) => c + 1);
@@ -752,7 +760,7 @@ export default function BhavinNativePlayerModal({
         setIsBuffering(true);
         resetVodWatch();
         setStatusBanner(
-          `${errLabel} — trying route ${nextRoute + 1}/${playRoutes.length}: ${describeStreamRoute(playRoutes[nextRoute] ?? "")}…`,
+          `${errLabel}${vpnFailed} — trying route ${nextRoute + 1}/${playRoutes.length}: ${describeStreamRoute(playRoutes[nextRoute] ?? "")}…`,
         );
         return;
       }
@@ -1419,18 +1427,14 @@ export default function BhavinNativePlayerModal({
               return;
             }
             const now = Date.now();
-            const isDoubleTap = now - lastTapAtRef.current <= 320;
+            const isDoubleTap = now - lastTapAtRef.current <= 420;
             lastTapAtRef.current = isDoubleTap ? 0 : now;
-            if (
-              isDoubleTap &&
-              isLive &&
-              channelDirectory.length > 0 &&
-              onSelectChannel
-            ) {
+            if (isDoubleTap && isLive && onSelectChannel) {
               setDrawer("none");
               setChannelGroup("ALL");
               setChannelOverlay(true);
               setShowHud(false);
+              if (channelDirectory.length === 0) onRequestChannels?.();
               return;
             }
             if (drawer !== "none") {
@@ -2454,11 +2458,19 @@ export default function BhavinNativePlayerModal({
                   )}
                 </View>
 
-                {/* Live TV Channel Up / Down Zapping */}
-                {isLive && onChannelStep && (
+                {/* Live TV Channel list + Up / Down Zapping */}
+                {isLive && (onChannelStep || onSelectChannel) && (
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <Pressable
-                      onPress={() => onChannelStep(-1)}
+                      onPress={() => {
+                        setDrawer("none");
+                        setChannelGroup("ALL");
+                        setChannelOverlay(true);
+                        setShowHud(false);
+                        if (channelDirectory.length === 0) {
+                          onRequestChannels?.();
+                        }
+                      }}
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
@@ -2466,43 +2478,70 @@ export default function BhavinNativePlayerModal({
                         paddingHorizontal: 12,
                         paddingVertical: 8,
                         borderRadius: 999,
-                        backgroundColor: "rgba(255,255,255,0.18)",
+                        backgroundColor: PLAYER_ACCENT,
                       }}
                     >
-                      <ChevronUp size={15} color="#fff" />
+                      <Layers size={15} color="#000" />
                       <Text
                         style={{
-                          color: "#fff",
+                          color: "#000",
                           fontSize: 12,
-                          fontWeight: "700",
+                          fontWeight: "900",
                         }}
                       >
-                        CH -
+                        Channels
                       </Text>
                     </Pressable>
-                    <Pressable
-                      onPress={() => onChannelStep(1)}
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        borderRadius: 999,
-                        backgroundColor: "rgba(255,255,255,0.18)",
-                      }}
-                    >
-                      <ChevronDown size={15} color="#fff" />
-                      <Text
-                        style={{
-                          color: "#fff",
-                          fontSize: 12,
-                          fontWeight: "700",
-                        }}
-                      >
-                        CH +
-                      </Text>
-                    </Pressable>
+                    {onChannelStep ? (
+                      <>
+                        <Pressable
+                          onPress={() => onChannelStep(-1)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            borderRadius: 999,
+                            backgroundColor: "rgba(255,255,255,0.18)",
+                          }}
+                        >
+                          <ChevronUp size={15} color="#fff" />
+                          <Text
+                            style={{
+                              color: "#fff",
+                              fontSize: 12,
+                              fontWeight: "700",
+                            }}
+                          >
+                            CH -
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => onChannelStep(1)}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            borderRadius: 999,
+                            backgroundColor: "rgba(255,255,255,0.18)",
+                          }}
+                        >
+                          <ChevronDown size={15} color="#fff" />
+                          <Text
+                            style={{
+                              color: "#fff",
+                              fontSize: 12,
+                              fontWeight: "700",
+                            }}
+                          >
+                            CH +
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : null}
                   </View>
                 )}
               </View>
@@ -2999,21 +3038,40 @@ export default function BhavinNativePlayerModal({
               }}
             >
               <Text style={{ color: "#fff", fontSize: 18, fontWeight: "900" }}>
-                Channels ({channelDirectory.length})
+                {channelDirectory.length > 0
+                  ? `Channels (${channelDirectory.length})`
+                  : "Channels"}
               </Text>
-              <Pressable
-                onPress={() => setChannelOverlay(false)}
-                hitSlop={12}
-                style={{
-                  padding: 8,
-                  borderRadius: 999,
-                  backgroundColor: "#1b2130",
-                  borderWidth: 1,
-                  borderColor: "#262d3d",
-                }}
-              >
-                <X size={18} color="#fff" />
-              </Pressable>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {onRequestChannels ? (
+                  <Pressable
+                    onPress={() => onRequestChannels()}
+                    hitSlop={12}
+                    style={{
+                      padding: 8,
+                      borderRadius: 999,
+                      backgroundColor: "#1b2130",
+                      borderWidth: 1,
+                      borderColor: "#262d3d",
+                    }}
+                  >
+                    <RefreshCw size={18} color="#fff" />
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => setChannelOverlay(false)}
+                  hitSlop={12}
+                  style={{
+                    padding: 8,
+                    borderRadius: 999,
+                    backgroundColor: "#1b2130",
+                    borderWidth: 1,
+                    borderColor: "#262d3d",
+                  }}
+                >
+                  <X size={18} color="#fff" />
+                </Pressable>
+              </View>
             </View>
             <ScrollView
               horizontal
@@ -3047,13 +3105,18 @@ export default function BhavinNativePlayerModal({
                 </Pressable>
               ))}
             </ScrollView>
-            <ScrollView
+            <FlatList
+              data={visibleOverlayChannels}
+              keyExtractor={(ch) => ch.id}
               showsVerticalScrollIndicator={false}
+              style={{ flex: 1 }}
               contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
-            >
-              {visibleOverlayChannels.map((ch) => (
+              initialNumToRender={16}
+              maxToRenderPerBatch={20}
+              windowSize={7}
+              removeClippedSubviews
+              renderItem={({ item: ch }) => (
                 <Pressable
-                  key={ch.id}
                   onPress={() => {
                     setChannelOverlay(false);
                     onSelectChannel?.(ch.id);
@@ -3094,8 +3157,51 @@ export default function BhavinNativePlayerModal({
                     {ch.group}
                   </Text>
                 </Pressable>
-              ))}
-            </ScrollView>
+              )}
+              ListEmptyComponent={
+                <View
+                  style={{
+                    paddingVertical: 40,
+                    alignItems: "center",
+                    gap: 12,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#9ca3af",
+                      fontSize: 13,
+                      fontWeight: "700",
+                      textAlign: "center",
+                    }}
+                  >
+                    {channelDirectory.length === 0
+                      ? "Loading channels…"
+                      : "No channels in this category."}
+                  </Text>
+                  {channelDirectory.length === 0 && onRequestChannels ? (
+                    <Pressable
+                      onPress={() => onRequestChannels()}
+                      style={{
+                        paddingHorizontal: 16,
+                        paddingVertical: 9,
+                        borderRadius: 999,
+                        backgroundColor: PLAYER_ACCENT,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#000",
+                          fontSize: 12.5,
+                          fontWeight: "900",
+                        }}
+                      >
+                        Load channels
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              }
+            />
           </View>
         )}
       </View>

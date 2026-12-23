@@ -70,7 +70,7 @@ async function fetchInnerTubeFormats(
 
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 4500);
     const resp = await fetch(
       "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
       {

@@ -454,9 +454,19 @@ export async function fetchIptvEpgGrid(
   }
 }
 
+const _m3uCache = new Map<
+  string,
+  { at: number; channels: BhavinIptvChannel[] }
+>();
+const M3U_CACHE_TTL_MS = 10 * 60 * 1000;
+
 export async function parseCustomIptvM3u(
   url: string,
 ): Promise<BhavinIptvChannel[]> {
+  const cached = _m3uCache.get(url);
+  if (cached && Date.now() - cached.at < M3U_CACHE_TTL_MS) {
+    return cached.channels;
+  }
   const headers = await authHeaders();
   if (!headers) return [];
   const rsp = await axios.post<{ ok: boolean; channels: BhavinIptvChannel[] }>(
@@ -464,7 +474,15 @@ export async function parseCustomIptvM3u(
     { url },
     { headers, timeout: 20000 },
   );
-  return rsp.data?.channels ?? [];
+  const channels = rsp.data?.channels ?? [];
+  if (channels.length > 0) {
+    _m3uCache.set(url, { at: Date.now(), channels });
+    if (_m3uCache.size > 8) {
+      const first = _m3uCache.keys().next().value;
+      if (first) _m3uCache.delete(first);
+    }
+  }
+  return channels;
 }
 
 export async function fetchCinemaHome(
