@@ -25,6 +25,7 @@ type State = {
 
 type Actions = {
   setMinutes: (minutes: number) => void;
+  extendMinutes: (minutes: number) => void;
   setEndOfTrack: () => void;
   finishCurrentTrack: () => void;
   setEndOfChapter: (itemId: string, bookTime: number) => void;
@@ -57,13 +58,24 @@ function fireSleepTimer() {
   expiryHandler?.();
 }
 
-export const useSleepTimer = create<State & Actions>((set) => ({
+export const useSleepTimer = create<State & Actions>((set, get) => ({
   ...IDLE,
   setMinutes: (minutes) => {
     clearTimer();
     const ms = minutes * 60 * 1000;
     timer = setBackgroundTimeout(fireSleepTimer, ms);
     set({ ...IDLE, endsAt: Date.now() + ms, durationMs: ms });
+  },
+  extendMinutes: (minutes) => {
+    const state = get();
+    if (state.endsAt == null) return;
+    const extra = Math.max(0, minutes) * 60 * 1000;
+    if (extra <= 0) return;
+    clearTimer();
+    const remaining = Math.max(0, state.endsAt - Date.now());
+    const ms = remaining + extra;
+    timer = setBackgroundTimeout(fireSleepTimer, ms);
+    set({ ...state, endsAt: Date.now() + ms, durationMs: ms });
   },
   setEndOfTrack: () => {
     clearTimer();

@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import Search from "lucide-react-native/icons/search";
 import X from "lucide-react-native/icons/x";
 import { useEffect, useMemo, useState } from "react";
@@ -33,6 +34,7 @@ export default function BhavinChannelEditorModal({
   onClose,
 }: BhavinChannelEditorModalProps) {
   const [query, setQuery] = useState("");
+  const [copiedList, setCopiedList] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [num, setNum] = useState("");
@@ -296,6 +298,48 @@ export default function BhavinChannelEditorModal({
                     paddingHorizontal: 8,
                   }}
                 />
+                {query ? (
+                  <Pressable
+                    onPress={() => setQuery("")}
+                    hitSlop={8}
+                    style={{ padding: 4 }}
+                  >
+                    <X size={14} color="#9ca3af" />
+                  </Pressable>
+                ) : null}
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text
+                  style={{ color: "#9ca3af", fontSize: 11, fontWeight: "700" }}
+                >
+                  {filtered.length} channel(s) shown
+                </Text>
+                <Pressable
+                  onPress={async () => {
+                    const lines = filtered.map((ch) => `${ch.num}. ${ch.name}`);
+                    if (lines.length === 0) return;
+                    await Clipboard.setStringAsync(lines.join("\n"));
+                    setCopiedList(true);
+                    setTimeout(() => setCopiedList(false), 1500);
+                  }}
+                  hitSlop={6}
+                >
+                  <Text
+                    style={{
+                      color: "#a78bfa",
+                      fontSize: 11.5,
+                      fontWeight: "900",
+                    }}
+                  >
+                    {copiedList ? "Copied!" : "Copy list"}
+                  </Text>
+                </Pressable>
               </View>
               <ScrollView contentContainerStyle={{ gap: 6, paddingBottom: 18 }}>
                 {filtered.map((ch) => {

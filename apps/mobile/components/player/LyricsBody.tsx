@@ -21,10 +21,12 @@ import useApp from "@/stores/app";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import {
   agentAlign,
+  DEFAULT_LYRIC_LAYER_SIZES,
   getAgentForLine,
   isSyncedLyrics,
   type LyricLayers,
   resolveLyricsOffsetMs,
+  stepTextSize,
 } from "@/utils/lyrics";
 
 const MANUAL_SCROLL_GRACE_MS = 4000;
@@ -57,6 +59,9 @@ export default function LyricsBody({
   const lineLayoutsRef = useRef<{ y: number; height: number }[]>([]);
   const userOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
   const setLyricsOffsetMs = useBhavinSettings((s) => s.setLyricsOffsetMs);
+  const lyricsLayerSizes = useApp((s) => s.lyricsLayerSizes);
+  const setLyricsLayerSize = useApp((s) => s.setLyricsLayerSize);
+  const originalSize = lyricsLayerSizes.original;
   const offsetMs = resolveLyricsOffsetMs(lyrics?.offset ?? 0, userOffsetMs);
   const synced = isSyncedLyrics(lyrics);
   const karaokeEnabled = useApp((s) => s.karaokeEnabled);
@@ -109,65 +114,111 @@ export default function LyricsBody({
       onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
     >
       {lyrics ? (
-        <Box className="flex-row items-center justify-center gap-2 pt-2">
-          <Pressable
-            onPress={() => void copyLyrics()}
-            hitSlop={6}
-            style={{
-              backgroundColor: "rgba(255,255,255,0.10)",
-              borderRadius: 999,
-              paddingHorizontal: 12,
-              paddingVertical: 4,
-            }}
-          >
-            <Text className="text-white text-xs font-bold">
-              {copied ? "Copied!" : "Copy lyrics"}
-            </Text>
-          </Pressable>
-          {synced ? (
-            <>
-              <Pressable
-                onPress={() => setLyricsOffsetMs(userOffsetMs - 250)}
-                hitSlop={6}
-                style={{
-                  backgroundColor: "rgba(255,255,255,0.10)",
-                  borderRadius: 999,
-                  paddingHorizontal: 12,
-                  paddingVertical: 4,
-                }}
-              >
-                <Text className="text-white text-xs font-bold">−0.25s</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setLyricsOffsetMs(0)}
-                hitSlop={6}
-                style={{
-                  backgroundColor: "rgba(255,255,255,0.10)",
-                  borderRadius: 999,
-                  paddingHorizontal: 12,
-                  paddingVertical: 4,
-                }}
-              >
-                <Text className="text-white text-xs font-bold">
-                  {userOffsetMs === 0
-                    ? "Lyrics in sync"
-                    : `Lyrics ${userOffsetMs > 0 ? "+" : ""}${(userOffsetMs / 1000).toFixed(2)}s`}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setLyricsOffsetMs(userOffsetMs + 250)}
-                hitSlop={6}
-                style={{
-                  backgroundColor: "rgba(255,255,255,0.10)",
-                  borderRadius: 999,
-                  paddingHorizontal: 12,
-                  paddingVertical: 4,
-                }}
-              >
-                <Text className="text-white text-xs font-bold">+0.25s</Text>
-              </Pressable>
-            </>
-          ) : null}
+        <Box className="gap-1 pt-2">
+          <Box className="flex-row items-center justify-center gap-2">
+            <Pressable
+              onPress={() => void copyLyrics()}
+              hitSlop={6}
+              style={{
+                backgroundColor: "rgba(255,255,255,0.10)",
+                borderRadius: 999,
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+              }}
+            >
+              <Text className="text-white text-xs font-bold">
+                {copied ? "Copied!" : "Copy lyrics"}
+              </Text>
+            </Pressable>
+            {synced ? (
+              <>
+                <Pressable
+                  onPress={() => setLyricsOffsetMs(userOffsetMs - 250)}
+                  hitSlop={6}
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.10)",
+                    borderRadius: 999,
+                    paddingHorizontal: 12,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <Text className="text-white text-xs font-bold">−0.25s</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setLyricsOffsetMs(0)}
+                  hitSlop={6}
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.10)",
+                    borderRadius: 999,
+                    paddingHorizontal: 12,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <Text className="text-white text-xs font-bold">
+                    {userOffsetMs === 0
+                      ? "Lyrics in sync"
+                      : `Lyrics ${userOffsetMs > 0 ? "+" : ""}${(userOffsetMs / 1000).toFixed(2)}s`}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setLyricsOffsetMs(userOffsetMs + 250)}
+                  hitSlop={6}
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.10)",
+                    borderRadius: 999,
+                    paddingHorizontal: 12,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <Text className="text-white text-xs font-bold">+0.25s</Text>
+                </Pressable>
+              </>
+            ) : null}
+          </Box>
+          <Box className="flex-row items-center justify-center gap-2">
+            <Pressable
+              onPress={() =>
+                setLyricsLayerSize("original", stepTextSize(originalSize, -1))
+              }
+              hitSlop={6}
+              style={{
+                backgroundColor: "rgba(255,255,255,0.10)",
+                borderRadius: 999,
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+              }}
+            >
+              <Text className="text-white text-xs font-bold">A−</Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                setLyricsLayerSize(
+                  "original",
+                  DEFAULT_LYRIC_LAYER_SIZES.original,
+                )
+              }
+              hitSlop={6}
+              style={{ paddingHorizontal: 8, paddingVertical: 4 }}
+            >
+              <Text className="text-white text-xs font-bold">
+                Text {originalSize.toUpperCase()} · reset
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() =>
+                setLyricsLayerSize("original", stepTextSize(originalSize, 1))
+              }
+              hitSlop={6}
+              style={{
+                backgroundColor: "rgba(255,255,255,0.10)",
+                borderRadius: 999,
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+              }}
+            >
+              <Text className="text-white text-xs font-bold">A+</Text>
+            </Pressable>
+          </Box>
         </Box>
       ) : null}
       <MaskedView

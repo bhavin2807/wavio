@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams } from "expo-router";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Bookmark from "lucide-react-native/icons/bookmark";
@@ -548,6 +549,13 @@ export default function BhavinWatchTabScreen() {
     (s) => s.clearRecentCinemaViews,
   );
   const clearIptvRecent = useBhavinSettings((s) => s.clearIptvRecent);
+  const removeRecentCinemaSearch = useBhavinSettings(
+    (s) => s.removeRecentCinemaSearch,
+  );
+  const removeRecentCinemaView = useBhavinSettings(
+    (s) => s.removeRecentCinemaView,
+  );
+  const clearIptvFavorites = useBhavinSettings((s) => s.clearIptvFavorites);
 
   // IPTV State + TiviMate Split Mini-Preview Player
   const [iptvLoading, setIptvLoading] = useState(false);
@@ -677,6 +685,10 @@ export default function BhavinWatchTabScreen() {
   const [adultPinOpen, setAdultPinOpen] = useState(false);
   const [adultPinDraft, setAdultPinDraft] = useState("");
   const [adultPinError, setAdultPinError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== "livetv") setAdultUnlocked(false);
+  }, [mode]);
 
   const showDvrToast = useCallback((msg: string) => {
     setDvrToast(msg);
@@ -818,6 +830,7 @@ export default function BhavinWatchTabScreen() {
   // Cinema Detail Modal State
   const [detailCard, setDetailCard] = useState<BhavinCinemaCard | null>(null);
   const [simklSyncBusy, setSimklSyncBusy] = useState<string | null>(null);
+  const [watchlistSort, setWatchlistSort] = useState<"recent" | "az">("recent");
   const [detailMeta, setDetailMeta] = useState<BhavinCinemaMeta | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
@@ -1224,6 +1237,20 @@ export default function BhavinWatchTabScreen() {
       return isAdultChannelText(`${c.group} ${c.name}`);
     });
   }, [channels, iptvHiddenChannelNames, iptvHiddenGroups, kidsProfileActive]);
+
+  const lastWatchedChannel = useMemo(() => {
+    const id = iptvRecentIds[0];
+    if (!id) return null;
+    return visibleChannels.find((c) => c.id === id) ?? null;
+  }, [iptvRecentIds, visibleChannels]);
+
+  const displayedWatchlist = useMemo(
+    () =>
+      watchlistSort === "az"
+        ? [...watchlist].sort((a, b) => a.name.localeCompare(b.name))
+        : watchlist,
+    [watchlist, watchlistSort],
+  );
 
   const visibleGroups = useMemo(() => {
     const hiddenGrpSet = new Set(iptvHiddenGroups.map((g) => g.toLowerCase()));
@@ -3042,6 +3069,57 @@ export default function BhavinWatchTabScreen() {
                       </Pressable>
                     );
                   })()}
+                {lastWatchedChannel ? (
+                  <Pressable
+                    onPress={() => void openChannelPlayer(lastWatchedChannel)}
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: "#1b1f2e",
+                      borderWidth: 1,
+                      borderColor: "#38bdf8",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#bae6fd",
+                        fontSize: 10.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Last · {lastWatchedChannel.name}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    const ch = pickRandomFromRows([{ items: visibleChannels }]);
+                    if (!ch) {
+                      showDvrToast("No channels to pick from yet.");
+                      return;
+                    }
+                    void openChannelPlayer(ch);
+                  }}
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: "#1b1f2e",
+                    borderWidth: 1,
+                    borderColor: "#f59e0b",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#fde68a",
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Random
+                  </Text>
+                </Pressable>
                 <Pressable
                   onPress={() => {
                     setChannelJumpDraft("");
@@ -3089,6 +3167,45 @@ export default function BhavinWatchTabScreen() {
                       }}
                     >
                       Clear Recent
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {selectedGroup === "FAVORITES" ? (
+                  <Pressable
+                    onPress={() => {
+                      Alert.alert(
+                        "Clear favourites?",
+                        "Remove all favourite channels on this device?",
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Clear",
+                            style: "destructive",
+                            onPress: () => {
+                              clearIptvFavorites();
+                              showDvrToast("Favourites cleared.");
+                            },
+                          },
+                        ],
+                      );
+                    }}
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: "#1b1f2e",
+                      borderWidth: 1,
+                      borderColor: "#f59e0b",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#fde68a",
+                        fontSize: 10.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Clear Favourites
                     </Text>
                   </Pressable>
                 ) : null}
@@ -4255,6 +4372,7 @@ export default function BhavinWatchTabScreen() {
                         setCinemaQuery(q);
                         void runCinemaSearch(q);
                       }}
+                      onLongPress={() => removeRecentCinemaSearch(q)}
                       style={{
                         paddingHorizontal: 10,
                         paddingVertical: 4,
@@ -4617,15 +4735,34 @@ export default function BhavinWatchTabScreen() {
                       }
                       style={{ width: 112, gap: 4 }}
                     >
-                      <Image
-                        source={rv.poster ? { uri: rv.poster } : undefined}
-                        style={{
-                          width: 112,
-                          height: 164,
-                          borderRadius: 10,
-                          backgroundColor: "#1b2130",
-                        }}
-                      />
+                      <View style={{ position: "relative" }}>
+                        <Image
+                          source={rv.poster ? { uri: rv.poster } : undefined}
+                          style={{
+                            width: 112,
+                            height: 164,
+                            borderRadius: 10,
+                            backgroundColor: "#1b2130",
+                          }}
+                        />
+                        <Pressable
+                          onPress={() => removeRecentCinemaView(rv.id, rv.type)}
+                          hitSlop={6}
+                          style={{
+                            position: "absolute",
+                            top: 4,
+                            right: 4,
+                            width: 22,
+                            height: 22,
+                            borderRadius: 11,
+                            backgroundColor: "rgba(0,0,0,0.72)",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <X size={12} color="#fff" />
+                        </Pressable>
+                      </View>
                       <Text
                         numberOfLines={1}
                         style={{
@@ -4657,40 +4794,88 @@ export default function BhavinWatchTabScreen() {
                   >
                     My Watchlist ({watchlist.length})
                   </Text>
-                  <Pressable
-                    onPress={() => {
-                      Alert.alert(
-                        "Clear watchlist?",
-                        "Remove all titles from My Watchlist on this device?",
-                        [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Clear",
-                            style: "destructive",
-                            onPress: () => replaceWatchlist([]),
-                          },
-                        ],
-                      );
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
                     }}
-                    hitSlop={8}
                   >
-                    <Text
-                      style={{
-                        color: "#9ca3af",
-                        fontSize: 11,
-                        fontWeight: "800",
+                    <Pressable
+                      onPress={async () => {
+                        if (displayedWatchlist.length === 0) return;
+                        await Clipboard.setStringAsync(
+                          displayedWatchlist
+                            .map(
+                              (w) => `${w.name}${w.year ? ` (${w.year})` : ""}`,
+                            )
+                            .join("\n"),
+                        );
+                        showDvrToast("Watchlist copied to clipboard.");
                       }}
+                      hitSlop={6}
                     >
-                      Clear All
-                    </Text>
-                  </Pressable>
+                      <Text
+                        style={{
+                          color: "#9ca3af",
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Copy
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() =>
+                        setWatchlistSort((v) => (v === "az" ? "recent" : "az"))
+                      }
+                      hitSlop={6}
+                    >
+                      <Text
+                        style={{
+                          color: WATCH_ACCENT_TEXT,
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {watchlistSort === "az" ? "Sort: A–Z" : "Sort: Newest"}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        Alert.alert(
+                          "Clear watchlist?",
+                          "Remove all titles from My Watchlist on this device?",
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            {
+                              text: "Clear",
+                              style: "destructive",
+                              onPress: () => replaceWatchlist([]),
+                            },
+                          ],
+                        );
+                      }}
+                      hitSlop={6}
+                    >
+                      <Text
+                        style={{
+                          color: "#9ca3af",
+                          fontSize: 11,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Clear All
+                      </Text>
+                    </Pressable>
+                  </View>
                 </View>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
                 >
-                  {watchlist.map((wl) => (
+                  {displayedWatchlist.map((wl) => (
                     <Pressable
                       key={wl.id}
                       onPress={() =>
@@ -6716,6 +6901,39 @@ export default function BhavinWatchTabScreen() {
                       </Text>
                     </Pressable>
                   ) : null}
+                  {detailCard ? (
+                    <Pressable
+                      onPress={async () => {
+                        const title = detailMeta?.name || detailCard.name;
+                        const year = detailMeta?.year || detailCard.year;
+                        await Clipboard.setStringAsync(
+                          `${title}${year ? ` (${year})` : ""}`,
+                        );
+                        showDvrToast("Title copied to clipboard.");
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        paddingHorizontal: 12,
+                        paddingVertical: 9,
+                        borderRadius: 999,
+                        backgroundColor: "#1e2433",
+                        borderWidth: 1,
+                        borderColor: "#2d3548",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#e5e7eb",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Copy title
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   {detailCard && simklConnected ? (
                     <>
                       <Pressable
@@ -6888,6 +7106,55 @@ export default function BhavinWatchTabScreen() {
                             {simklSyncBusy === "watched"
                               ? "Saving..."
                               : "✓ Watched"}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      {detailCard.type === "movie" ? (
+                        <Pressable
+                          disabled={simklSyncBusy !== null}
+                          onPress={async () => {
+                            if (!detailCard || simklSyncBusy) return;
+                            setSimklSyncBusy("dropped");
+                            const title = detailMeta?.name || detailCard.name;
+                            const res = await simklAddToList(
+                              {
+                                imdbId: detailMeta?.imdbId || detailCard.imdbId,
+                                fallbackId: detailCard.id,
+                                type: "movie",
+                                title,
+                              },
+                              "dropped",
+                            );
+                            setSimklSyncBusy(null);
+                            showDvrToast(
+                              res.ok
+                                ? `Simkl: "${title}" moved to dropped.`
+                                : (res.error ?? "Could not update Simkl."),
+                            );
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 5,
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            borderRadius: 999,
+                            backgroundColor: "#1e2433",
+                            borderWidth: 1,
+                            borderColor: "#475569",
+                            opacity: simklSyncBusy ? 0.6 : 1,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: "#cbd5e1",
+                              fontSize: 11.5,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {simklSyncBusy === "dropped"
+                              ? "Saving..."
+                              : "✕ Simkl Dropped"}
                           </Text>
                         </Pressable>
                       ) : null}

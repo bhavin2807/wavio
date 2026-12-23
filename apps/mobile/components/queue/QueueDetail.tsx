@@ -1,9 +1,11 @@
 import { LegendList } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Check from "lucide-react-native/icons/check";
+import Copy from "lucide-react-native/icons/copy";
 import ListOrdered from "lucide-react-native/icons/list-ordered";
 import ListPlus from "lucide-react-native/icons/list-plus";
 import Timer from "lucide-react-native/icons/timer";
@@ -53,6 +55,7 @@ import { everyTrackHidden } from "@/stores/hiddenTracks";
 import usePlayHistory, { type PlayHistoryEntry } from "@/stores/playHistory";
 import useQueue, { manualLaneEnd, type QueueTrack } from "@/stores/queue";
 import { childToTrack, trackToChild } from "@/utils/childToTrack";
+import { formatSeconds } from "@/utils/date";
 import { goBackOrHome } from "@/utils/navigation";
 import { cn } from "@/utils/tailwind";
 import { TOAST_DURATION } from "@/utils/toastDuration";
@@ -367,6 +370,34 @@ export default function QueueDetail() {
 
   const handleSleepTimerPress = () => openSleepTimerSheet();
 
+  const totalQueueSeconds = useMemo(
+    () => queue.reduce((sum, q) => sum + (q.duration ?? 0), 0),
+    [queue],
+  );
+
+  const handleCopyQueuePress = async () => {
+    const lines = queue.map(
+      (q, i) =>
+        `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""}`,
+    );
+    if (lines.length === 0) return;
+    await Clipboard.setStringAsync(lines.join("\n"));
+    toast.show({
+      placement: "top",
+      duration: TOAST_DURATION.short,
+      render: () => (
+        <Toast action="success">
+          <ToastTitle>{t("app.shared.toastSuccessTitle")}</ToastTitle>
+          <ToastDescription>
+            <Text className="text-primary-100 text-sm">
+              Queue copied as text
+            </Text>
+          </ToastDescription>
+        </Toast>
+      ),
+    });
+  };
+
   const handleCreatePlaylistPress = () => setShowCreatePlaylist(true);
 
   const isEmpty = queue.length === 0;
@@ -465,6 +496,19 @@ export default function QueueDetail() {
                   </Text>
                 </HStack>
               </FadeOutScaleDown>
+              {activeTab === "queue" ? (
+                <FadeOutScaleDown
+                  onPress={isEmpty ? undefined : handleCopyQueuePress}
+                >
+                  <HStack className="items-center gap-x-2">
+                    <Copy
+                      size={16}
+                      color={isEmpty ? iconDisabledColor : iconActiveColor}
+                    />
+                    <Text className="text-white font-bold">Copy</Text>
+                  </HStack>
+                </FadeOutScaleDown>
+              ) : null}
             </HStack>
           </ScrollView>
           <LinearGradient
@@ -502,6 +546,12 @@ export default function QueueDetail() {
           activeIndex={activeTab === "queue" ? 0 : 1}
           onTabPress={handleTabPress}
         />
+        {activeTab === "queue" && !isEmpty ? (
+          <Text className="text-primary-100 text-xs px-6 mt-2">
+            {queue.length} tracks ·{" "}
+            {formatSeconds(Math.round(totalQueueSeconds))}
+          </Text>
+        ) : null}
         {/* The queue list runs edge to edge so the swipe panels behind its rows
             aren't clipped by the screen padding; its rows pad themselves. */}
         <Box

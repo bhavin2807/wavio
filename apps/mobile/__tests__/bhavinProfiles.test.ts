@@ -5,6 +5,7 @@ import {
   MAIN_PROFILE_ID,
   MAX_BHAVIN_PROFILES,
   removeBhavinProfile,
+  renameBhavinProfile,
 } from "@/services/bhavinProfiles";
 
 describe("bhavin profiles", () => {
@@ -62,5 +63,21 @@ describe("bhavin profiles", () => {
       profiles,
       activeId: MAIN_PROFILE_ID,
     });
+  });
+
+  it("renames a profile with validation", () => {
+    const base = defaultBhavinProfiles();
+    const kid = createBhavinProfile("Kids", true, base).profile;
+    if (!kid) throw new Error("profile not created");
+    const profiles = [...base, kid];
+    const ok = renameBhavinProfile(profiles, kid.id, "  Little  One ");
+    expect(ok.error).toBeUndefined();
+    expect(ok.profiles?.find((p) => p.id === kid.id)?.name).toBe("Little One");
+    expect(renameBhavinProfile(profiles, kid.id, "   ").error).toBeTruthy();
+    expect(renameBhavinProfile(profiles, kid.id, "main").error).toBeTruthy();
+    expect(renameBhavinProfile(profiles, "missing", "X").error).toBeTruthy();
+    expect(renameBhavinProfile(profiles, kid.id, "Kids").profiles).toBe(
+      profiles,
+    );
   });
 });

@@ -144,6 +144,7 @@ export default function BhavinTonightView({
   onOpenMode,
   onDismissReminder,
 }: BhavinTonightViewProps) {
+  const clearIptvReminders = useBhavinSettings((s) => s.clearIptvReminders);
   const hideScores = useBhavinSettings((s) => s.sportsHideScores);
   const setHideScores = useBhavinSettings((s) => s.setSportsHideScores);
   const setCalendarHideSpoilers = useBhavinSettings(
@@ -450,7 +451,11 @@ export default function BhavinTonightView({
       {/* Reminders */}
       {tonightReminders.length > 0 && (
         <View style={{ gap: 8 }}>
-          <SectionTitle title="⏰ Your reminders" />
+          <SectionTitle
+            title="⏰ Your reminders"
+            actionLabel="Clear all"
+            onAction={clearIptvReminders}
+          />
           {tonightReminders.slice(0, 6).map((r) => (
             <Pressable
               key={r.id}

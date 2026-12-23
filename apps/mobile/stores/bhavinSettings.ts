@@ -20,6 +20,7 @@ import {
   isKidsProfile,
   MAIN_PROFILE_ID,
   removeBhavinProfile as removeProfileFromList,
+  renameBhavinProfile as renameProfileInList,
 } from "@/services/bhavinProfiles";
 import {
   type BhavinStreamHealthMap,
@@ -341,6 +342,10 @@ interface BhavinSettingsStore {
     kids: boolean,
   ) => { ok: boolean; message: string };
   removeBhavinProfile: (id: string) => void;
+  renameBhavinProfile: (
+    id: string,
+    name: string,
+  ) => { ok: boolean; message: string };
   selectBhavinProfile: (id: string) => void;
   setStalkerConfig: (portalUrl: string, mac: string) => void;
   setIptvChannelOverride: (id: string, patch: BhavinChannelOverride) => void;
@@ -352,9 +357,15 @@ interface BhavinSettingsStore {
   setLyricsOffsetMs: (ms: number) => void;
   addRecentCinemaSearch: (query: string) => void;
   clearRecentCinemaSearches: () => void;
+  removeRecentCinemaSearch: (query: string) => void;
   addRecentCinemaView: (item: BhavinRecentCinemaView) => void;
   clearRecentCinemaViews: () => void;
+  removeRecentCinemaView: (id: string, type: "movie" | "series") => void;
   clearIptvRecent: () => void;
+  clearIptvReminders: () => void;
+  clearIptvFavorites: () => void;
+  resetBhavinCinemaData: () => void;
+  resetBhavinLiveTvData: () => void;
   setIptvMergeAcePlaylist: (v: boolean) => void;
   setIptvEpgOffsetHours: (h: number) => void;
   setIptvCustomUserAgent: (ua: string) => void;
@@ -723,6 +734,21 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             activeBhavinProfileId: res.activeId,
           };
         }),
+      renameBhavinProfile: (id, name) => {
+        const res = renameProfileInList(get().bhavinProfiles, id, name);
+        if (!res.profiles) {
+          return {
+            ok: false,
+            message: res.error ?? "Could not rename profile.",
+          };
+        }
+        set({ bhavinProfiles: res.profiles });
+        const renamed = res.profiles.find((p) => p.id === id);
+        return {
+          ok: true,
+          message: `Profile renamed to "${renamed?.name ?? name}".`,
+        };
+      },
       selectBhavinProfile: (id) =>
         set((s) => {
           if (!s.bhavinProfiles.some((p) => p.id === id)) return {};
@@ -773,6 +799,15 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         });
       },
       clearRecentCinemaSearches: () => set({ bhavinRecentCinemaSearches: [] }),
+      removeRecentCinemaSearch: (query) =>
+        set((s) => {
+          const lower = query.trim().toLowerCase();
+          return {
+            bhavinRecentCinemaSearches: s.bhavinRecentCinemaSearches.filter(
+              (x) => x.toLowerCase() !== lower,
+            ),
+          };
+        }),
       addRecentCinemaView: (item) => {
         if (!item?.id) return;
         set((s) => ({
@@ -785,7 +820,31 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         }));
       },
       clearRecentCinemaViews: () => set({ bhavinRecentCinemaViews: [] }),
+      removeRecentCinemaView: (id, type) =>
+        set((s) => ({
+          bhavinRecentCinemaViews: s.bhavinRecentCinemaViews.filter(
+            (v) => !(v.id === id && v.type === type),
+          ),
+        })),
       clearIptvRecent: () => set({ iptvRecentIds: [] }),
+      clearIptvReminders: () => set({ iptvReminders: [] }),
+      clearIptvFavorites: () => set({ iptvFavoriteIds: [] }),
+      resetBhavinCinemaData: () =>
+        set({
+          watchlist: [],
+          continueWatching: {},
+          bhavinRecentCinemaViews: [],
+          bhavinRecentCinemaSearches: [],
+        }),
+      resetBhavinLiveTvData: () =>
+        set({
+          iptvFavoriteIds: [],
+          iptvRecentIds: [],
+          iptvReminders: [],
+          iptvHiddenChannelNames: [],
+          iptvHiddenGroups: [],
+          iptvChannelOverrides: {},
+        }),
       setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
         set({ xtreamHost, xtreamUser, xtreamPass }),
       toggleIptvFavorite: (channelId) =>

@@ -54,6 +54,28 @@ export function createBhavinProfile(
   };
 }
 
+export function renameBhavinProfile(
+  profiles: BhavinProfile[],
+  id: string,
+  name: string,
+): { profiles?: BhavinProfile[]; error?: string } {
+  const clean = (name ?? "").trim().replace(/\s+/g, " ").slice(0, 24);
+  if (!clean) return { error: "Enter a profile name." };
+  const target = profiles.find((p) => p.id === id);
+  if (!target) return { error: "Profile not found." };
+  if (clean === target.name) return { profiles };
+  if (
+    profiles.some(
+      (p) => p.id !== id && p.name.toLowerCase() === clean.toLowerCase(),
+    )
+  ) {
+    return { error: "A profile with this name already exists." };
+  }
+  return {
+    profiles: profiles.map((p) => (p.id === id ? { ...p, name: clean } : p)),
+  };
+}
+
 export function removeBhavinProfile(
   profiles: BhavinProfile[],
   activeId: string,

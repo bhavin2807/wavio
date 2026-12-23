@@ -57,6 +57,7 @@ export default function SleepTimerSheet() {
   const endOfTrack = useSleepTimer((s) => s.endOfTrack);
   const active = useSleepTimer(isSleepTimerActive);
   const setMinutes = useSleepTimer((s) => s.setMinutes);
+  const extendMinutes = useSleepTimer((s) => s.extendMinutes);
   const setEndOfTrack = useSleepTimer((s) => s.setEndOfTrack);
   const setEndOfChapter = useSleepTimer((s) => s.setEndOfChapter);
   const chapterEnd = useSleepTimer((s) => s.chapterEnd);
@@ -174,6 +175,22 @@ export default function SleepTimerSheet() {
                 {t("app.player.sleepTimerOff")}
               </Text>
             </FadeOutScaleDown>
+            {durationMs != null ? (
+              <HStack className="gap-x-3">
+                <FadeOutScaleDown
+                  onPress={() => extendMinutes(15)}
+                  className="flex-1 items-center rounded-full border border-emerald-500 py-2"
+                >
+                  <Text className="text-emerald-500 font-bold">+15 min</Text>
+                </FadeOutScaleDown>
+                <FadeOutScaleDown
+                  onPress={() => extendMinutes(30)}
+                  className="flex-1 items-center rounded-full border border-emerald-500 py-2"
+                >
+                  <Text className="text-emerald-500 font-bold">+30 min</Text>
+                </FadeOutScaleDown>
+              </HStack>
+            ) : null}
             {PRESET_MINUTES.map((presetMinutes) => (
               <FadeOutScaleDown
                 key={presetMinutes}

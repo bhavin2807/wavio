@@ -1,6 +1,9 @@
+import * as Clipboard from "expo-clipboard";
 import Check from "lucide-react-native/icons/check";
 import X from "lucide-react-native/icons/x";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable, Share } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 import { Heading } from "@/components/ui/heading";
@@ -33,6 +36,20 @@ export default function TrackInfoModal({
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const [white] = Uniwind.getCSSVariable(["--color-white"]) as string[];
+  const [copied, setCopied] = useState(false);
+  const trackYear = (track as { year?: number } | null)?.year;
+  const infoText = track
+    ? [
+        track.title,
+        track.artist,
+        track.album,
+        trackYear ? `(${trackYear})` : null,
+        track.bpm ? `BPM ${track.bpm}` : null,
+        track.duration ? formatSeconds(track.duration) : null,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} closeOnOverlayClick>
@@ -292,6 +309,39 @@ export default function TrackInfoModal({
                   {track.replayGain?.trackPeak}
                 </Text>
               </VStack>
+              <Pressable
+                onPress={async () => {
+                  if (!infoText) return;
+                  await Clipboard.setStringAsync(infoText);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }}
+                style={{
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  alignItems: "center",
+                }}
+              >
+                <Text className="text-white font-bold">
+                  {copied ? "Copied!" : "Copy track info"}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (infoText) {
+                    void Share.share({ message: infoText }).catch(() => {});
+                  }
+                }}
+                style={{
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  alignItems: "center",
+                }}
+              >
+                <Text className="text-white font-bold">Share track</Text>
+              </Pressable>
             </VStack>
           )}
         </ModalBody>

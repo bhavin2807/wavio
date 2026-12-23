@@ -29,6 +29,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Linking,
   Modal,
   Pressable,
@@ -354,6 +355,8 @@ export default function BhavinSuperHubScreen() {
   const [profilePinPrompt, setProfilePinPrompt] = useState<string | null>(null);
   const [profilePinDraft, setProfilePinDraft] = useState("");
   const [profilePinError, setProfilePinError] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [utilMsg, setUtilMsg] = useState<string | null>(null);
   const [stalkerUrlDraft, setStalkerUrlDraft] = useState("");
   const [stalkerMacDraft, setStalkerMacDraft] = useState("");
   const [stalkerMsg, setStalkerMsg] = useState<string | null>(null);
@@ -678,6 +681,16 @@ export default function BhavinSuperHubScreen() {
     setStalkerUrlDraft(stalkerPortalUrl);
     setStalkerMacDraft(stalkerMac);
   }, [stalkerPortalUrl, stalkerMac]);
+
+  const activeProfile = bhavinProfiles.find(
+    (p) => p.id === activeBhavinProfileId,
+  );
+
+  useEffect(() => {
+    setRenameDraft(
+      activeProfile && activeProfile.id !== "main" ? activeProfile.name : "",
+    );
+  }, [activeProfile]);
 
   useEffect(() => {
     if (!simklCode) return;
@@ -4125,10 +4138,69 @@ export default function BhavinSuperHubScreen() {
                 })}
               </View>
               {activeBhavinProfileId !== "main" ? (
+                <View
+                  style={{ flexDirection: "row", gap: 8, alignItems: "center" }}
+                >
+                  <TextInput
+                    value={renameDraft}
+                    onChangeText={setRenameDraft}
+                    placeholder="Rename active profile"
+                    placeholderTextColor="#6b7280"
+                    style={{
+                      flex: 1,
+                      backgroundColor: "#0e1015",
+                      color: "#fff",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      fontSize: 12,
+                      borderWidth: 1,
+                      borderColor: "#252b3b",
+                    }}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      const res = useBhavinSettings
+                        .getState()
+                        .renameBhavinProfile(
+                          activeBhavinProfileId,
+                          renameDraft,
+                        );
+                      setProfileMsg(res.message);
+                    }}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: "#a78bfa",
+                    }}
+                  >
+                    <Text
+                      style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                    >
+                      Rename
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              {activeBhavinProfileId !== "main" ? (
                 <Pressable
                   onPress={() => {
-                    removeBhavinProfile(activeBhavinProfileId);
-                    setProfileMsg("Profile removed.");
+                    Alert.alert(
+                      "Remove profile?",
+                      `Remove "${activeProfile?.name ?? "this profile"}"?`,
+                      [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Remove",
+                          style: "destructive",
+                          onPress: () => {
+                            removeBhavinProfile(activeBhavinProfileId);
+                            setProfileMsg("Profile removed.");
+                          },
+                        },
+                      ],
+                    );
                   }}
                   style={{
                     paddingVertical: 8,
@@ -4628,6 +4700,30 @@ export default function BhavinSuperHubScreen() {
                   {mdbTestMsg}
                 </Text>
               ) : null}
+              {mdblistApiKey.trim() ? (
+                <Pressable
+                  onPress={() => {
+                    setMdblistApiKey("");
+                    setMdbTestMsg("MDBList key cleared.");
+                  }}
+                  style={{
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#1f2937",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#f87171",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Clear Key
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           )}
 
@@ -4776,6 +4872,196 @@ export default function BhavinSuperHubScreen() {
                   })}
                 </View>
               </View>
+            </View>
+          )}
+
+          {/* Bhavin Utilities: Diagnostics & Local Data Reset */}
+          {ctrlMatches(
+            "utilities diagnostics reset local data cleanup tools",
+          ) && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#242938",
+                gap: 9,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  BHAVIN · UTILITIES
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Diagnostics & Local Data
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Copy a short diagnostics summary, or clear local data. Secrets
+                  are never copied.
+                </Text>
+              </View>
+              <Pressable
+                onPress={async () => {
+                  const s = useBhavinSettings.getState();
+                  const kidsActive = s.bhavinProfiles.some(
+                    (p) => p.id === s.activeBhavinProfileId && p.kids,
+                  );
+                  const summary = [
+                    "Bhavin diagnostics",
+                    `Profiles: ${s.bhavinProfiles.length} · active: ${s.bhavinProfiles.find((p) => p.id === s.activeBhavinProfileId)?.name ?? "?"}${kidsActive ? " (Kids)" : ""}`,
+                    `Adult lock: ${s.iptvLockAdult ? "on" : "off"} · Parental PIN: ${s.parentalPinEnabled && s.parentalPinHash ? "set" : "not set"}`,
+                    `Stalker portal: ${s.stalkerPortalUrl ? "configured" : "not set"}`,
+                    `Simkl: ${s.simklAccessToken ? "connected" : "not connected"}`,
+                    `MDBList key: ${s.mdblistApiKey ? "set" : "not set"}`,
+                    `Home Assistant webhook: ${s.haWebhookEnabled && s.haWebhookUrl ? "on" : "off"}`,
+                    `Lyrics offset: ${s.lyricsOffsetMs} ms`,
+                    `Channel edits: ${Object.keys(s.iptvChannelOverrides).length}`,
+                    `Watchlist: ${s.watchlist.length} · Continue watching: ${Object.keys(s.continueWatching).length}`,
+                    `Recent cinema searches: ${s.bhavinRecentCinemaSearches.length} · Recently viewed: ${s.bhavinRecentCinemaViews.length}`,
+                  ].join("\n");
+                  await Clipboard.setStringAsync(summary);
+                  setUtilMsg("Diagnostics copied to clipboard.");
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#a7f3d0", fontSize: 12, fontWeight: "800" }}
+                >
+                  Copy Diagnostics
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  Alert.alert(
+                    "Reset Cinema local data?",
+                    "This removes your watchlist, Continue Watching, Recently Viewed and recent searches on this device.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Reset",
+                        style: "destructive",
+                        onPress: () => {
+                          useBhavinSettings.getState().resetBhavinCinemaData();
+                          setUtilMsg("Cinema local data cleared.");
+                        },
+                      },
+                    ],
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#fca5a5", fontSize: 12, fontWeight: "800" }}
+                >
+                  Reset Cinema Data
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  Alert.alert(
+                    "Reset Live TV local data?",
+                    "This removes favourites, recent channels, reminders, hidden channels and channel edits on this device.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Reset",
+                        style: "destructive",
+                        onPress: () => {
+                          useBhavinSettings.getState().resetBhavinLiveTvData();
+                          setUtilMsg("Live TV local data cleared.");
+                        },
+                      },
+                    ],
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#fca5a5", fontSize: 12, fontWeight: "800" }}
+                >
+                  Reset Live TV Data
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  Alert.alert(
+                    "Clear hidden channels & groups?",
+                    "Hidden channels and hidden groups will show again.",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Clear",
+                        style: "destructive",
+                        onPress: () => {
+                          resetHiddenIptvChannels();
+                          useBhavinSettings.getState().setHiddenIptvGroups([]);
+                          setUtilMsg("Hidden channels & groups cleared.");
+                        },
+                      },
+                    ],
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "800" }}
+                >
+                  Clear Hidden Channels
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setLyricsOffsetMs(0);
+                  setTrackCacheCount(5);
+                  setUtilMsg(
+                    "Music tools reset: lyrics offset 0, pre-cache 5 tracks.",
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "800" }}
+                >
+                  Reset Music Tools
+                </Text>
+              </Pressable>
+              {utilMsg ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {utilMsg}
+                </Text>
+              ) : null}
             </View>
           )}
 
