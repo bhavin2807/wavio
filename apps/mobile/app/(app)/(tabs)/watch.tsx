@@ -39,6 +39,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   useWindowDimensions,
@@ -71,6 +72,7 @@ import {
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
 import { resolveBhavinCatchupUrl } from "@/services/bhavinCatchup";
+import { findChannelByNumber } from "@/services/bhavinChannelJump";
 import {
   applyChannelOverrides,
   cleanChannelList,
@@ -529,6 +531,12 @@ export default function BhavinWatchTabScreen() {
   const clearRecentCinemaSearches = useBhavinSettings(
     (s) => s.clearRecentCinemaSearches,
   );
+  const removeContinueWatching = useBhavinSettings(
+    (s) => s.removeContinueWatching,
+  );
+  const clearContinueWatching = useBhavinSettings(
+    (s) => s.clearContinueWatching,
+  );
 
   // IPTV State + TiviMate Split Mini-Preview Player
   const [iptvLoading, setIptvLoading] = useState(false);
@@ -653,6 +661,8 @@ export default function BhavinWatchTabScreen() {
   const [customDvrDurationMin, setCustomDvrDurationMin] = useState("60");
   const [customDvrBusy, setCustomDvrBusy] = useState(false);
   const [adultUnlocked, setAdultUnlocked] = useState(false);
+  const [channelJumpOpen, setChannelJumpOpen] = useState(false);
+  const [channelJumpDraft, setChannelJumpDraft] = useState("");
   const [adultPinOpen, setAdultPinOpen] = useState(false);
   const [adultPinDraft, setAdultPinDraft] = useState("");
   const [adultPinError, setAdultPinError] = useState<string | null>(null);
@@ -3011,6 +3021,33 @@ export default function BhavinWatchTabScreen() {
                       </Pressable>
                     );
                   })()}
+                <Pressable
+                  onPress={() => {
+                    setChannelJumpDraft("");
+                    setChannelJumpOpen(true);
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: "#1b1f2e",
+                    borderWidth: 1,
+                    borderColor: "#38bdf8",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#bae6fd",
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Go to #
+                  </Text>
+                </Pressable>
                 {!kidsProfileActive &&
                 (adultUnlocked || (iptvLockAdult && hasLockedAdultChannels)) ? (
                   <Pressable
@@ -4358,16 +4395,31 @@ export default function BhavinWatchTabScreen() {
 
             {continueWatchingList.length > 0 && !cinemaSearchResults && (
               <View style={{ gap: 8 }}>
-                <Text
+                <View
                   style={{
-                    color: "#fff",
-                    fontSize: 15,
-                    fontWeight: "800",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
                     paddingHorizontal: 16,
                   }}
                 >
-                  Continue Watching
-                </Text>
+                  <Text
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                  >
+                    Continue Watching
+                  </Text>
+                  <Pressable onPress={clearContinueWatching} hitSlop={8}>
+                    <Text
+                      style={{
+                        color: "#9ca3af",
+                        fontSize: 11,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Clear
+                    </Text>
+                  </Pressable>
+                </View>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -4430,6 +4482,23 @@ export default function BhavinWatchTabScreen() {
                               }}
                             />
                           </View>
+                          <Pressable
+                            onPress={() => removeContinueWatching(cw.id)}
+                            hitSlop={6}
+                            style={{
+                              position: "absolute",
+                              top: 4,
+                              right: 4,
+                              width: 22,
+                              height: 22,
+                              borderRadius: 11,
+                              backgroundColor: "rgba(0,0,0,0.72)",
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <X size={12} color="#fff" />
+                          </Pressable>
                         </View>
                         <Text
                           numberOfLines={1}
@@ -6409,6 +6478,42 @@ export default function BhavinWatchTabScreen() {
                       />
                     </Pressable>
                   )}
+                  {detailCard ? (
+                    <Pressable
+                      onPress={() => {
+                        const title = detailMeta?.name || detailCard.name;
+                        const year = detailMeta?.year || detailCard.year;
+                        const imdb = detailMeta?.imdbId || detailCard.imdbId;
+                        const link = /^tt\d+$/i.test(imdb)
+                          ? `https://www.imdb.com/title/${imdb}/`
+                          : "";
+                        void Share.share({
+                          message: `${title}${year ? ` (${year})` : ""}${link ? `\n${link}` : ""}`,
+                        }).catch(() => {});
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 5,
+                        paddingHorizontal: 12,
+                        paddingVertical: 9,
+                        borderRadius: 999,
+                        backgroundColor: "#1e2433",
+                        borderWidth: 1,
+                        borderColor: "#2d3548",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#e5e7eb",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Share
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   {detailCard && simklConnected ? (
                     <>
                       <Pressable
@@ -7190,6 +7295,132 @@ export default function BhavinWatchTabScreen() {
       </Modal>
 
       {/* ==================== v6.0 PREMIUM MODALS: CATEGORY BUILDER, MULTI-HIDE, 20 SAVED MULTIVIEW, ACTOR FILMOGRAPHY & SMARTTUBE ==================== */}
+      {/* Live TV channel number jump */}
+      <Modal
+        visible={channelJumpOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setChannelJumpOpen(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.72)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 340,
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 18,
+              gap: 12,
+              borderWidth: 1,
+              borderColor: "#242938",
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
+              Go to Channel Number
+            </Text>
+            <Text style={{ color: "#9ca3af", fontSize: 11.5 }}>
+              Enter the channel number and tap Go to play it now.
+            </Text>
+            <TextInput
+              value={channelJumpDraft}
+              onChangeText={setChannelJumpDraft}
+              placeholder="Channel number"
+              placeholderTextColor="#6b7280"
+              keyboardType="number-pad"
+              autoFocus
+              maxLength={6}
+              onSubmitEditing={() => {
+                const target = findChannelByNumber(
+                  visibleChannels,
+                  channelJumpDraft,
+                );
+                if (!target) {
+                  showDvrToast(
+                    `No channel number ${channelJumpDraft.trim() || "?"}. Try another number.`,
+                  );
+                  return;
+                }
+                setChannelJumpOpen(false);
+                setChannelJumpDraft("");
+                void openChannelPlayer(target);
+              }}
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 18,
+                fontWeight: "800",
+                textAlign: "center",
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable
+                onPress={() => setChannelJumpOpen(false)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#cbd5e1",
+                    fontSize: 12.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const target = findChannelByNumber(
+                    visibleChannels,
+                    channelJumpDraft,
+                  );
+                  if (!target) {
+                    showDvrToast(
+                      `No channel number ${channelJumpDraft.trim() || "?"}. Try another number.`,
+                    );
+                    return;
+                  }
+                  setChannelJumpOpen(false);
+                  setChannelJumpDraft("");
+                  void openChannelPlayer(target);
+                }}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#38bdf8",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
+                  Go
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Adult channel PIN unlock (Live TV) */}
       <Modal
         visible={adultPinOpen}

@@ -353,6 +353,8 @@ interface BhavinSettingsStore {
   setFolderChannels: (folder: string, channelIds: string[]) => void;
   toggleIptvReminder: (rem: BhavinIptvReminder) => void;
   dismissIptvReminder: (id: string) => void;
+  removeContinueWatching: (id: string) => void;
+  clearContinueWatching: () => void;
   recordIptvRecent: (channelId: string) => void;
   recordIptvStreamHealth: (url: string, ok: boolean) => void;
   toggleHideIptvChannel: (name: string) => void;
@@ -1070,6 +1072,14 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         set((s) => ({
           continueWatching: { ...s.continueWatching, [item.id]: item },
         })),
+      removeContinueWatching: (id) =>
+        set((s) => {
+          if (!(id in s.continueWatching)) return {};
+          const next = { ...s.continueWatching };
+          delete next[id];
+          return { continueWatching: next };
+        }),
+      clearContinueWatching: () => set({ continueWatching: {} }),
       toggleWatchlist: (item) =>
         set((s) => {
           const exists = s.watchlist.some((w) => w.id === item.id);
