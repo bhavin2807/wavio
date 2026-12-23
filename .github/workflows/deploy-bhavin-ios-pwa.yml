@@ -83,10 +83,34 @@ jobs:
           PY
           ls -la pwa-dist
 
+      - name: Enable GitHub Pages if needed
+        env:
+          GH_TOKEN: ${{ secrets.BADGE_PAT }}
+        run: |
+          set -euo pipefail
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/pages"
+          status=$(curl -sS -o /tmp/pages.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" "$api")
+          if [ "$status" = "200" ]; then
+            echo "GitHub Pages is already enabled."
+            exit 0
+          fi
+          status=$(curl -sS -o /tmp/pages-create.json -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d '{"build_type":"workflow"}' "$api")
+          if [ "$status" = "201" ] || [ "$status" = "409" ]; then
+            echo "GitHub Pages is enabled for this repository."
+            exit 0
+          fi
+          message=$(python3 -c 'import json; print(json.load(open("/tmp/pages-create.json")).get("message","unknown error"))')
+          echo "::error title=Pages enable::HTTP ${status}: ${message}"
+          exit 1
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
