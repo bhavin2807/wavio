@@ -181,6 +181,7 @@ interface BhavinSettingsStore {
   iptvMergeAcePlaylist: boolean;
   iptvEpgOffsetHours: number;
   iptvCustomUserAgent: string;
+  iptvCleanChannelNames: boolean;
   xtreamHost: string;
   xtreamUser: string;
   xtreamPass: string;
@@ -303,6 +304,7 @@ interface BhavinSettingsStore {
   setIptvMergeAcePlaylist: (v: boolean) => void;
   setIptvEpgOffsetHours: (h: number) => void;
   setIptvCustomUserAgent: (ua: string) => void;
+  setIptvCleanChannelNames: (v: boolean) => void;
   setXtreamConfig: (host: string, user: string, pass: string) => void;
   toggleIptvFavorite: (channelId: string) => void;
   toggleChannelInFolder: (folder: string, channelId: string) => void;
@@ -451,6 +453,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       iptvMergeAcePlaylist: true,
       iptvEpgOffsetHours: 0,
       iptvCustomUserAgent: "",
+      iptvCleanChannelNames: true,
       xtreamHost: "",
       xtreamUser: "",
       xtreamPass: "",
@@ -630,6 +633,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         }),
       setIptvCustomUserAgent: (iptvCustomUserAgent) =>
         set({ iptvCustomUserAgent }),
+      setIptvCleanChannelNames: (iptvCleanChannelNames) =>
+        set({ iptvCleanChannelNames }),
       setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
         set({ xtreamHost, xtreamUser, xtreamPass }),
       toggleIptvFavorite: (channelId) =>

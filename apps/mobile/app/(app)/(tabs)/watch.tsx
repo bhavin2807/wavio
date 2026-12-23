@@ -70,6 +70,7 @@ import {
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
 import { resolveBhavinCatchupUrl } from "@/services/bhavinCatchup";
+import { cleanChannelList } from "@/services/bhavinChannelTools";
 import {
   preferIosCompatibleStreams,
   rankCinemaStreams as rankCinemaStreamsPure,
@@ -430,6 +431,9 @@ export default function BhavinWatchTabScreen() {
     (s) => s.toggleHideIptvChannel,
   );
   const iptvShowEpg = useBhavinSettings((s) => s.iptvShowEpg);
+  const iptvCleanChannelNames = useBhavinSettings(
+    (s) => s.iptvCleanChannelNames,
+  );
   const iptvCustomM3uUrl = useBhavinSettings((s) => s.iptvCustomM3uUrl);
   const multiviewLayout = useBhavinSettings((s) => s.multiviewLayout);
   const setMultiviewLayout = useBhavinSettings((s) => s.setMultiviewLayout);
@@ -771,7 +775,7 @@ export default function BhavinWatchTabScreen() {
       iptvLoadSeqRef.current = seq;
       const isCurrent = () => iptvLoadSeqRef.current === seq;
 
-      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}|epg:${iptvEpgUrls.join(",")}`;
+      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}|epg:${iptvEpgUrls.join(",")}|clean:${iptvCleanChannelNames ? 1 : 0}`;
       const cachedGuide = getCachedCustomEpg(iptvEpgUrls);
       if (cachedGuide) setCustomEpgGuide(cachedGuide);
       const cached =
@@ -832,9 +836,13 @@ export default function BhavinWatchTabScreen() {
 
       const primaryRaw = allRsp?.channels ?? [];
       const groupsRaw = allRsp?.groups ?? [];
-      let finalChannels = boostMultiProviderChannels(
-        mergeDuplicateChannels(primaryRaw, streamHealth),
-        streamHealth,
+      const cleanList = (list: BhavinIptvChannel[]) =>
+        iptvCleanChannelNames ? cleanChannelList(list) : list;
+      let finalChannels = cleanList(
+        boostMultiProviderChannels(
+          mergeDuplicateChannels(primaryRaw, streamHealth),
+          streamHealth,
+        ),
       );
       let finalSports: BhavinIptvChannel[] = [];
       let sportsRaw: BhavinIptvChannel[] | null = null;
@@ -842,13 +850,15 @@ export default function BhavinWatchTabScreen() {
       const refreshSports = () => {
         if (!sportsRaw) return;
         const sportsIds = new Set(sportsRaw.map((c) => c.id));
-        finalSports = mergeDuplicateChannels(
-          [...sportsRaw, ...finalChannels],
-          streamHealth,
-        ).filter(
-          (c) =>
-            sportsIds.has(c.id) ||
-            (c.aliasIds ?? []).some((id) => sportsIds.has(id)),
+        finalSports = cleanList(
+          mergeDuplicateChannels(
+            [...sportsRaw, ...finalChannels],
+            streamHealth,
+          ).filter(
+            (c) =>
+              sportsIds.has(c.id) ||
+              (c.aliasIds ?? []).some((id) => sportsIds.has(id)),
+          ),
         );
         if (isCurrent()) setSportsChannels(finalSports);
       };
@@ -892,12 +902,14 @@ export default function BhavinWatchTabScreen() {
         ([xtreamChs, custom, ace]) => {
           if (!isCurrent()) return;
           if (xtreamChs.length || custom.length || ace.length) {
-            finalChannels = boostMultiProviderChannels(
-              mergeDuplicateChannels(
-                [...xtreamChs, ...custom, ...primaryRaw, ...ace],
+            finalChannels = cleanList(
+              boostMultiProviderChannels(
+                mergeDuplicateChannels(
+                  [...xtreamChs, ...custom, ...primaryRaw, ...ace],
+                  streamHealth,
+                ),
                 streamHealth,
               ),
-              streamHealth,
             );
             setChannels(finalChannels);
           }
@@ -942,6 +954,7 @@ export default function BhavinWatchTabScreen() {
       iptvMergeAcePlaylist,
       iptvCustomM3uUrl,
       iptvEpgUrls,
+      iptvCleanChannelNames,
       xtreamHost,
       xtreamUser,
       xtreamPass,

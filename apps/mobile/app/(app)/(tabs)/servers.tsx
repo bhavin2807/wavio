@@ -354,6 +354,12 @@ export default function BhavinSuperHubScreen() {
   const setIptvCustomUserAgent = useBhavinSettings(
     (s) => s.setIptvCustomUserAgent,
   );
+  const iptvCleanChannelNames = useBhavinSettings(
+    (s) => s.iptvCleanChannelNames,
+  );
+  const setIptvCleanChannelNames = useBhavinSettings(
+    (s) => s.setIptvCleanChannelNames,
+  );
   const xtreamHost = useBhavinSettings((s) => s.xtreamHost);
   const xtreamUser = useBhavinSettings((s) => s.xtreamUser);
   const xtreamPass = useBhavinSettings((s) => s.xtreamPass);
@@ -3040,6 +3046,12 @@ export default function BhavinSuperHubScreen() {
                 desc: "Hides adult/18+ IPTV groups automatically. With PIN lock ON, a PIN is needed to turn this off.",
                 value: iptvLockAdult,
                 onChange: handleAdultLockToggle,
+              },
+              {
+                label: "Clean Channel Names (strip quality tags)",
+                desc: 'Shows "Star Plus" instead of "123 | Star Plus HD [Backup]" in Live TV',
+                value: iptvCleanChannelNames,
+                onChange: setIptvCleanChannelNames,
               },
               {
                 label: "Show Resolution & FPS Badge in Player",
