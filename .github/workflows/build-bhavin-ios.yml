@@ -69,7 +69,15 @@ jobs:
 
       - name: Install CocoaPods
         working-directory: apps/mobile/ios
-        run: pod install
+        run: |
+          for attempt in 1 2 3; do
+            if pod install; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "pod install failed (attempt $attempt), retrying..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Build Friends & Personal sideloadable IPAs (reusing compiled Pods)
         working-directory: apps/mobile/ios
