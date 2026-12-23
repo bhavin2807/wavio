@@ -29,6 +29,8 @@ jobs:
       EXPO_PUBLIC_CLIENT_NAME: bhavin
       EXPO_PUBLIC_ENV: production
       EXPO_PUBLIC_NUVIO_ANON_KEY: ${{ secrets.NUVIO_ANON_KEY }}
+      EXPO_PUBLIC_TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+      EXPO_PUBLIC_TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
       APP_VARIANT: production
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"

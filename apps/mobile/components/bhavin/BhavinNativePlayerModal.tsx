@@ -56,6 +56,7 @@ import {
   iosHlsVariantUrl,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
+import { classifyBhavinPlaybackError } from "@/services/bhavinNetworkDiagnostics";
 import { resolveActiveSkipPrompt } from "@/services/bhavinSkipSegments";
 import {
   findTrackByLanguage,
@@ -245,6 +246,9 @@ export default function BhavinNativePlayerModal({
   const [sourceIdx, setSourceIdx] = useState(initialSourceIdx);
   // iOS live route retry chain index (HLS/direct/VPN variants of one source).
   const [routeIdx, setRouteIdx] = useState(0);
+  const [vpnFailedSourceUrl, setVpnFailedSourceUrl] = useState<string | null>(
+    null,
+  );
   const routeIdxRef = useRef(0);
   const routeSuccessShownRef = useRef(false);
   const [aspectMode, setAspectMode] =
@@ -534,6 +538,12 @@ export default function BhavinNativePlayerModal({
     playRoutes[Math.min(routeIdx, Math.max(0, playRoutes.length - 1))] ?? "";
   const usingPrivadoVpn =
     Boolean(effectivePlayUrl) && effectivePlayUrl !== activeSource?.url;
+  const vpnFallbackActive =
+    vpnMode !== "off" &&
+    !usingPrivadoVpn &&
+    Boolean(activeSource?.url) &&
+    /^https?:\/\//i.test(activeSource?.url ?? "") &&
+    vpnFailedSourceUrl === activeSource?.url;
   const headersJson = useMemo(() => {
     const merged: Record<string, string> = { ...(activeSource?.headers ?? {}) };
     if (isLive && !merged["User-Agent"]) {
@@ -760,6 +770,9 @@ export default function BhavinNativePlayerModal({
         const vpnFailed = failedRoute.includes("/bhavin/vpn-stream")
           ? " — VPN tunnel failed"
           : "";
+        if (failedRoute.includes("/bhavin/vpn-stream")) {
+          setVpnFailedSourceUrl(sources[sourceIdx]?.url ?? null);
+        }
         const nextRoute = routeIdxRef.current + 1;
         routeIdxRef.current = nextRoute;
         setReconnectCount((c) => c + 1);
@@ -1271,11 +1284,27 @@ export default function BhavinNativePlayerModal({
           }
         } else if (msg.type === "error") {
           const detail = (msg.message || "").trim();
-          const errLabel =
-            msg.httpStatus && msg.httpStatus > 0
-              ? `HTTP ${msg.httpStatus}${detail ? ` ${detail}` : ""}`
-              : detail || msg.code || "Stream error";
-          triggerAutoFailover(errLabel.slice(0, 110));
+          const diag = classifyBhavinPlaybackError({
+            httpStatus: msg.httpStatus,
+            code: msg.code,
+            message: detail,
+          });
+          const statusNote =
+            msg.httpStatus &&
+            msg.httpStatus > 0 &&
+            !diag.label.includes(`HTTP ${msg.httpStatus}`)
+              ? ` (HTTP ${msg.httpStatus})`
+              : "";
+          const detailNote =
+            !statusNote && detail && diag.kind !== "unknown"
+              ? `: ${detail.slice(0, 60)}`
+              : "";
+          triggerAutoFailover(
+            `${diag.label}${statusNote}${detailNote} — ${diag.hint}`.slice(
+              0,
+              150,
+            ),
+          );
         }
       } catch {
         // ignore
@@ -1803,6 +1832,28 @@ export default function BhavinNativePlayerModal({
                         }}
                       >
                         🔒 PrivadoVPN
+                      </Text>
+                    </View>
+                  )}
+                  {vpnFallbackActive && (
+                    <View
+                      style={{
+                        backgroundColor: "#3a1d1d",
+                        paddingHorizontal: 7,
+                        paddingVertical: 2,
+                        borderRadius: 5,
+                        borderWidth: 1,
+                        borderColor: "#f87171",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#fecaca",
+                          fontSize: 9.5,
+                          fontWeight: "900",
+                        }}
+                      >
+                        ⚠ VPN failed · direct
                       </Text>
                     </View>
                   )}

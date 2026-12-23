@@ -1,5 +1,9 @@
 import axios from "axios";
 import {
+  resolveTraktCredentials,
+  TRAKT_HAS_BUILTIN_APP,
+} from "@/services/traktCredentials";
+import {
   buildTraktScrobbleBody,
   resolveTraktImdbId,
   type TraktPlaybackItem,
@@ -7,9 +11,12 @@ import {
 import { useBhavinSettingsBase } from "@/stores/bhavinSettings";
 
 export type { TraktPlaybackItem };
-export { buildTraktScrobbleBody };
+export { buildTraktScrobbleBody, TRAKT_HAS_BUILTIN_APP };
 
 const TRAKT_API = "https://api.trakt.tv";
+// Trakt moved every OAuth route (device code, device token, token refresh)
+// to the auth host. API calls (scrobble, stats, history) stay on api.trakt.tv.
+const TRAKT_AUTH = "https://auth.trakt.tv";
 const TRAKT_API_VERSION = "2";
 
 export interface TraktIds {
@@ -94,7 +101,9 @@ export interface TraktDashboardResult {
 }
 
 function traktHeaders(token?: string | null) {
-  const clientId = useBhavinSettingsBase.getState().traktClientId;
+  const { clientId } = resolveTraktCredentials(
+    useBhavinSettingsBase.getState(),
+  );
   return {
     "Content-Type": "application/json",
     "trakt-api-version": TRAKT_API_VERSION,
@@ -113,33 +122,45 @@ function persistTraktTokens(tokens: TraktTokens) {
   });
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
 export async function ensureTraktAccessToken(): Promise<string | null> {
   const st = useBhavinSettingsBase.getState();
   if (!st.traktAccessToken) return null;
   if (st.traktExpiresAt && Date.now() < st.traktExpiresAt - 5 * 60 * 1000) {
     return st.traktAccessToken;
   }
-  if (!st.traktRefreshToken || !st.traktClientId || !st.traktClientSecret) {
+  const creds = resolveTraktCredentials(st);
+  if (!st.traktRefreshToken || !creds.clientId) {
     return st.traktAccessToken;
   }
-  try {
-    const rsp = await axios.post<TraktTokens>(
-      `${TRAKT_API}/oauth/token`,
-      {
+  // Refresh tokens are single-use: two parallel refreshes would invalidate
+  // each other, so share one in-flight refresh.
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const body: Record<string, string> = {
         refresh_token: st.traktRefreshToken,
-        client_id: st.traktClientId,
-        client_secret: st.traktClientSecret,
+        client_id: creds.clientId,
         grant_type: "refresh_token",
         redirect_uri: "urn:ietf:wg:oauth:2.0:oob",
-      },
-      { timeout: 12000 },
-    );
-    if (!rsp.data?.access_token) return null;
-    persistTraktTokens(rsp.data);
-    return rsp.data.access_token;
-  } catch {
-    return null;
-  }
+      };
+      if (creds.clientSecret) body.client_secret = creds.clientSecret;
+      const rsp = await axios.post<TraktTokens>(
+        `${TRAKT_AUTH}/oauth/token`,
+        body,
+        { timeout: 12000 },
+      );
+      if (!rsp.data?.access_token) return null;
+      persistTraktTokens(rsp.data);
+      return rsp.data.access_token;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
 }
 
 export async function traktStartDeviceAuth(): Promise<{
@@ -148,17 +169,18 @@ export async function traktStartDeviceAuth(): Promise<{
   error?: string;
 }> {
   const st = useBhavinSettingsBase.getState();
-  if (!st.traktClientId.trim() || !st.traktClientSecret.trim()) {
+  const creds = resolveTraktCredentials(st);
+  if (!creds.clientId) {
     return {
       ok: false,
       error:
-        "Add your Trakt Client ID and Client Secret first (create a free app at trakt.tv/oauth/applications).",
+        "Add your Trakt Client ID first (create a free app at trakt.tv/settings/apps). Client Secret is optional.",
     };
   }
   try {
     const rsp = await axios.post<TraktDeviceCode>(
-      `${TRAKT_API}/oauth/device/code`,
-      { client_id: st.traktClientId.trim() },
+      `${TRAKT_AUTH}/oauth/device/code`,
+      { client_id: creds.clientId },
       { headers: traktHeaders(), timeout: 12000 },
     );
     if (!rsp.data?.device_code || !rsp.data?.user_code) {
@@ -185,14 +207,19 @@ export async function traktPollDeviceToken(
   deviceCode: string,
 ): Promise<{ status: TraktDevicePollStatus; message?: string }> {
   const st = useBhavinSettingsBase.getState();
+  const creds = resolveTraktCredentials(st);
+  if (!creds.clientId) {
+    return { status: "error", message: "Trakt Client ID is missing." };
+  }
   try {
+    const body: Record<string, string> = {
+      code: deviceCode,
+      client_id: creds.clientId,
+    };
+    if (creds.clientSecret) body.client_secret = creds.clientSecret;
     const rsp = await axios.post<TraktTokens>(
-      `${TRAKT_API}/oauth/device/token`,
-      {
-        code: deviceCode,
-        client_id: st.traktClientId.trim(),
-        client_secret: st.traktClientSecret.trim(),
-      },
+      `${TRAKT_AUTH}/oauth/device/token`,
+      body,
       { timeout: 12000 },
     );
     if (!rsp.data?.access_token) {

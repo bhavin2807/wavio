@@ -70,9 +70,14 @@ import {
   runBhavinAutoBootstrap,
 } from "@/services/bhavinBootstrap";
 import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
+import {
+  type BhavinVpnTestResult,
+  testBhavinVpnTunnel,
+} from "@/services/bhavinVpnCheck";
 import { nuvioCloudSignIn, nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { playTracks } from "@/services/player";
 import {
+  TRAKT_HAS_BUILTIN_APP,
   traktFetchProfile,
   traktPollDeviceToken,
   traktStartDeviceAuth,
@@ -373,6 +378,25 @@ export default function BhavinSuperHubScreen() {
     expiresAt: number;
   } | null>(null);
 
+  const [vpnTestBusy, setVpnTestBusy] = useState(false);
+  const [vpnTestResult, setVpnTestResult] =
+    useState<BhavinVpnTestResult | null>(null);
+
+  const runVpnTest = useCallback(async () => {
+    setVpnTestBusy(true);
+    try {
+      setVpnTestResult(await testBhavinVpnTunnel());
+    } catch {
+      setVpnTestResult({
+        ok: false,
+        status: "unreachable",
+        message: "Could not run the VPN test.",
+      });
+    } finally {
+      setVpnTestBusy(false);
+    }
+  }, []);
+
   const startTraktConnect = useCallback(async () => {
     setTraktMsg(null);
     setTraktBusy(true);
@@ -388,7 +412,15 @@ export default function BhavinSuperHubScreen() {
         verificationUrl: res.code.verification_url,
         expiresAt: Date.now() + (res.code.expires_in || 600) * 1000,
       });
-      setTraktMsg("Code ready. Open the Trakt page and enter the code.");
+      try {
+        await Clipboard.setStringAsync(res.code.user_code);
+      } catch {
+        // Clipboard can fail on restricted devices; the code stays on screen.
+      }
+      if (/^https:\/\//i.test(res.code.verification_url)) {
+        void Linking.openURL(res.code.verification_url).catch(() => {});
+      }
+      setTraktMsg("Code copied. Enter it on the Trakt page to finish login.");
     } finally {
       setTraktBusy(false);
     }
@@ -3734,9 +3766,9 @@ export default function BhavinSuperHubScreen() {
                   Built-In PrivadoVPN (All Streams)
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  Routes http:// and https:// IPTV &amp; cinema streams via your
-                  live PrivadoVPN tunnel (bypasses ISP blocks, zero extra VPN
-                  app). Falls back to direct if a stream refuses the tunnel.
+                  {
+                    "Routes http:// and https:// IPTV & cinema streams through the PrivadoVPN tunnel on your server (ma.bhavin.lat). The tunnel runs on the server, not on this phone. Streams fall back to direct if the tunnel refuses them."
+                  }
                 </Text>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -3830,6 +3862,56 @@ export default function BhavinSuperHubScreen() {
                   thumbColor={vpnAllowLan ? "#ecfdf5" : "#9ca3af"}
                 />
               </View>
+              <View
+                style={{
+                  gap: 6,
+                  borderTopWidth: 1,
+                  borderTopColor: "#242938",
+                  paddingTop: 10,
+                }}
+              >
+                <Pressable
+                  onPress={() => void runVpnTest()}
+                  disabled={vpnTestBusy}
+                  style={{
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    backgroundColor: "#0e1015",
+                    borderWidth: 1,
+                    borderColor: "#3b82f6",
+                    alignItems: "center",
+                    opacity: vpnTestBusy ? 0.6 : 1,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#93c5fd",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {vpnTestBusy ? "Testing VPN..." : "Test VPN connection"}
+                  </Text>
+                </Pressable>
+                {vpnTestResult ? (
+                  <Text
+                    style={{
+                      color: vpnTestResult.ok ? "#a7f3d0" : "#fca5a5",
+                      fontSize: 11.5,
+                    }}
+                  >
+                    {vpnTestResult.ok ? "✓ " : "✕ "}
+                    {vpnTestResult.message}
+                  </Text>
+                ) : null}
+                {vpnTestResult && !vpnTestResult.ok ? (
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    {
+                      "The PrivadoVPN tunnel runs on the server. If this test fails, restart the PrivadoVPN tunnel on ma.bhavin.lat and test again."
+                    }
+                  </Text>
+                ) : null}
+              </View>
             </View>
           )}
 
@@ -3857,10 +3939,9 @@ export default function BhavinSuperHubScreen() {
                   Trakt.tv Progress Sync
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  Sends movie and episode progress to Trakt and shows your Trakt
-                  stats and history in the Dashboard tab. Create a free Trakt
-                  API app (trakt.tv/oauth/applications) and paste its Client ID
-                  and Secret.
+                  {TRAKT_HAS_BUILTIN_APP
+                    ? "Sends movie and episode progress to Trakt and shows your Trakt stats and history in the Dashboard tab. Tap Login with Trakt, then approve the code on trakt.tv."
+                    : "Sends movie and episode progress to Trakt and shows your Trakt stats and history in the Dashboard tab. Create a free Trakt API app at trakt.tv/settings/apps and paste its Client ID. Client Secret is optional (new Trakt apps do not get one)."}
                 </Text>
               </View>
               {traktAccessToken ? (
@@ -3920,41 +4001,47 @@ export default function BhavinSuperHubScreen() {
                 </>
               ) : (
                 <>
-                  <TextInput
-                    value={traktClientId}
-                    onChangeText={(v) => setTraktClient(v, traktClientSecret)}
-                    placeholder="Trakt Client ID"
-                    placeholderTextColor="#6b7280"
-                    autoCapitalize="none"
-                    style={{
-                      backgroundColor: "#0e1015",
-                      color: "#fff",
-                      borderRadius: 10,
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      fontSize: 12,
-                      borderWidth: 1,
-                      borderColor: "#252b3b",
-                    }}
-                  />
-                  <TextInput
-                    value={traktClientSecret}
-                    onChangeText={(v) => setTraktClient(traktClientId, v)}
-                    placeholder="Trakt Client Secret"
-                    placeholderTextColor="#6b7280"
-                    autoCapitalize="none"
-                    secureTextEntry
-                    style={{
-                      backgroundColor: "#0e1015",
-                      color: "#fff",
-                      borderRadius: 10,
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      fontSize: 12,
-                      borderWidth: 1,
-                      borderColor: "#252b3b",
-                    }}
-                  />
+                  {!TRAKT_HAS_BUILTIN_APP && (
+                    <>
+                      <TextInput
+                        value={traktClientId}
+                        onChangeText={(v) =>
+                          setTraktClient(v, traktClientSecret)
+                        }
+                        placeholder="Trakt Client ID"
+                        placeholderTextColor="#6b7280"
+                        autoCapitalize="none"
+                        style={{
+                          backgroundColor: "#0e1015",
+                          color: "#fff",
+                          borderRadius: 10,
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          fontSize: 12,
+                          borderWidth: 1,
+                          borderColor: "#252b3b",
+                        }}
+                      />
+                      <TextInput
+                        value={traktClientSecret}
+                        onChangeText={(v) => setTraktClient(traktClientId, v)}
+                        placeholder="Trakt Client Secret (optional)"
+                        placeholderTextColor="#6b7280"
+                        autoCapitalize="none"
+                        secureTextEntry
+                        style={{
+                          backgroundColor: "#0e1015",
+                          color: "#fff",
+                          borderRadius: 10,
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          fontSize: 12,
+                          borderWidth: 1,
+                          borderColor: "#252b3b",
+                        }}
+                      />
+                    </>
+                  )}
                   {traktDevice ? (
                     <View
                       style={{
@@ -4046,7 +4133,11 @@ export default function BhavinSuperHubScreen() {
                           fontWeight: "900",
                         }}
                       >
-                        {traktBusy ? "Starting..." : "Connect with Trakt"}
+                        {traktBusy
+                          ? "Starting..."
+                          : TRAKT_HAS_BUILTIN_APP
+                            ? "Login with Trakt"
+                            : "Connect with Trakt"}
                       </Text>
                     </Pressable>
                   )}
