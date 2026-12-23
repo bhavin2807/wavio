@@ -48,6 +48,8 @@ export const BACKUP_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> =
     // restore can prompt for the password / fresh sign-in.
     bhavinSettingsStore: [
       "xtreamPass",
+      "parentalPinHash",
+      "haWebhookUrl",
       "nuvioAccessToken",
       "nuvioRefreshToken",
       "traktClientSecret",

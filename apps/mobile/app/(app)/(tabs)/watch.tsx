@@ -117,6 +117,7 @@ import {
   stopBhavinDvrDetailed,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
+import { isAdultChannelText } from "@/services/bhavinParentalPin";
 import {
   boostMultiProviderChannels,
   channelMatchesId,
@@ -1031,10 +1032,7 @@ export default function BhavinWatchTabScreen() {
     return channels.filter((c) => {
       if (hiddenSet.has(c.name.toLowerCase())) return false;
       if (hiddenGrpSet.has((c.group || "").toLowerCase())) return false;
-      if (
-        iptvLockAdult &&
-        /\b(adult|xxx|18\+|porn|erotic)\b/i.test(`${c.group} ${c.name}`)
-      ) {
+      if (iptvLockAdult && isAdultChannelText(`${c.group} ${c.name}`)) {
         return false;
       }
       return true;

@@ -7,6 +7,7 @@ import {
   type BhavinAudioOutputKind,
   getActiveBhavinAudioOutput,
 } from "@/modules/bhavin-dsp";
+import { hashParentalPin } from "@/services/bhavinParentalPin";
 import {
   type BhavinStreamHealthMap,
   recordStreamHealth,
@@ -173,6 +174,10 @@ interface BhavinSettingsStore {
   iptvShowFrameRate: boolean;
   iptvTimeshiftEnabled: boolean;
   iptvLockAdult: boolean;
+  parentalPinHash: string;
+  parentalPinEnabled: boolean;
+  haWebhookUrl: string;
+  haWebhookEnabled: boolean;
   iptvMergeAcePlaylist: boolean;
   iptvEpgOffsetHours: number;
   iptvCustomUserAgent: string;
@@ -291,6 +296,10 @@ interface BhavinSettingsStore {
   setIptvShowFrameRate: (v: boolean) => void;
   setIptvTimeshiftEnabled: (v: boolean) => void;
   setIptvLockAdult: (v: boolean) => void;
+  setParentalPin: (pin: string) => void;
+  setParentalPinEnabled: (v: boolean) => void;
+  setHaWebhookUrl: (url: string) => void;
+  setHaWebhookEnabled: (v: boolean) => void;
   setIptvMergeAcePlaylist: (v: boolean) => void;
   setIptvEpgOffsetHours: (h: number) => void;
   setIptvCustomUserAgent: (ua: string) => void;
@@ -435,6 +444,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       iptvShowFrameRate: true,
       iptvTimeshiftEnabled: true,
       iptvLockAdult: true,
+      parentalPinHash: "",
+      parentalPinEnabled: false,
+      haWebhookUrl: "",
+      haWebhookEnabled: false,
       iptvMergeAcePlaylist: true,
       iptvEpgOffsetHours: 0,
       iptvCustomUserAgent: "",
@@ -596,6 +609,19 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       setIptvTimeshiftEnabled: (iptvTimeshiftEnabled) =>
         set({ iptvTimeshiftEnabled }),
       setIptvLockAdult: (iptvLockAdult) => set({ iptvLockAdult }),
+      setParentalPin: (pin) => {
+        const hash = pin.trim() ? hashParentalPin(pin) : "";
+        set({
+          parentalPinHash: hash,
+          ...(hash ? {} : { parentalPinEnabled: false }),
+        });
+      },
+      setParentalPinEnabled: (parentalPinEnabled) =>
+        set((s) => ({
+          parentalPinEnabled: parentalPinEnabled && !!s.parentalPinHash,
+        })),
+      setHaWebhookUrl: (haWebhookUrl) => set({ haWebhookUrl }),
+      setHaWebhookEnabled: (haWebhookEnabled) => set({ haWebhookEnabled }),
       setIptvMergeAcePlaylist: (iptvMergeAcePlaylist) =>
         set({ iptvMergeAcePlaylist }),
       setIptvEpgOffsetHours: (iptvEpgOffsetHours) =>

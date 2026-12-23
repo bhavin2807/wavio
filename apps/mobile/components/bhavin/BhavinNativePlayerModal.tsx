@@ -44,6 +44,7 @@ import {
   stopBhavinPvrRecording,
 } from "@/modules/bhavin-player";
 import { setImmersiveFullscreen } from "@/modules/bhavin-webview";
+import { sendBhavinHaWebhook } from "@/services/bhavinHomeAssistant";
 import {
   decideLiveFreezeRecovery,
   LIVE_FREEZE_HEALTHY_RESET_MS,
@@ -170,6 +171,8 @@ export default function BhavinNativePlayerModal({
   const showFrameRate = useBhavinSettings((s) => s.iptvShowFrameRate);
   const timeshiftEnabled = useBhavinSettings((s) => s.iptvTimeshiftEnabled);
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
+  const haWebhookEnabled = useBhavinSettings((s) => s.haWebhookEnabled);
+  const haWebhookUrl = useBhavinSettings((s) => s.haWebhookUrl);
   const autoSkipIntro = useBhavinSettings((s) => s.autoSkipIntro);
   const autoSkipRecap = useBhavinSettings((s) => s.autoSkipRecap);
   const autoSkipOutro = useBhavinSettings((s) => s.autoSkipOutro);
@@ -231,6 +234,25 @@ export default function BhavinNativePlayerModal({
   useEffect(() => {
     if (visible) lastScrobbleRef.current = { at: 0, posMs: 0 };
   }, [visible, title]);
+  const haWebhookRef = useRef({ enabled: false, url: "" });
+  haWebhookRef.current = {
+    enabled: haWebhookEnabled,
+    url: haWebhookUrl.trim(),
+  };
+  useEffect(() => {
+    const { enabled, url } = haWebhookRef.current;
+    if (!enabled || !url || !visible || !title) return;
+    void sendBhavinHaWebhook(url, "playback_started", {
+      title,
+      is_live: isLive,
+    });
+    return () => {
+      void sendBhavinHaWebhook(url, "playback_stopped", {
+        title,
+        is_live: isLive,
+      });
+    };
+  }, [visible, title, isLive]);
   const [recStats, setRecStats] = useState<{ mb: string; sec: number }>({
     mb: "0.0",
     sec: 0,

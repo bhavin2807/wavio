@@ -30,6 +30,7 @@ import {
 import {
   ActivityIndicator,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   Switch,
@@ -69,6 +70,11 @@ import {
   type BhavinBootstrapSummary,
   runBhavinAutoBootstrap,
 } from "@/services/bhavinBootstrap";
+import { sendBhavinHaWebhook } from "@/services/bhavinHomeAssistant";
+import {
+  isValidParentalPin,
+  verifyParentalPin,
+} from "@/services/bhavinParentalPin";
 import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
 import {
   type BhavinVpnTestResult,
@@ -225,6 +231,16 @@ export default function BhavinSuperHubScreen() {
   );
   const iptvLockAdult = useBhavinSettings((s) => s.iptvLockAdult);
   const setIptvLockAdult = useBhavinSettings((s) => s.setIptvLockAdult);
+  const parentalPinHash = useBhavinSettings((s) => s.parentalPinHash);
+  const setParentalPin = useBhavinSettings((s) => s.setParentalPin);
+  const parentalPinEnabled = useBhavinSettings((s) => s.parentalPinEnabled);
+  const setParentalPinEnabled = useBhavinSettings(
+    (s) => s.setParentalPinEnabled,
+  );
+  const haWebhookUrl = useBhavinSettings((s) => s.haWebhookUrl);
+  const setHaWebhookUrl = useBhavinSettings((s) => s.setHaWebhookUrl);
+  const haWebhookEnabled = useBhavinSettings((s) => s.haWebhookEnabled);
+  const setHaWebhookEnabled = useBhavinSettings((s) => s.setHaWebhookEnabled);
   const iptvHiddenChannelNames = useBhavinSettings(
     (s) => s.iptvHiddenChannelNames,
   );
@@ -315,6 +331,13 @@ export default function BhavinSuperHubScreen() {
   const [settingsSearch, setSettingsSearch] = useState("");
   const [backupDraft, setBackupDraft] = useState("");
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [haStatus, setHaStatus] = useState<string | null>(null);
+  const [haBusy, setHaBusy] = useState(false);
+  const [pinDraft, setPinDraft] = useState("");
+  const [pinStatus, setPinStatus] = useState<string | null>(null);
+  const [unlockPromptVisible, setUnlockPromptVisible] = useState(false);
+  const [unlockPinDraft, setUnlockPinDraft] = useState("");
+  const [unlockError, setUnlockError] = useState<string | null>(null);
 
   // TiviMate AFR + Nuvio IntroDB + Xtream + EPG Offset
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
@@ -580,6 +603,19 @@ export default function BhavinSuperHubScreen() {
       return keywords.toLowerCase().includes(q);
     },
     [settingsSearch],
+  );
+
+  const handleAdultLockToggle = useCallback(
+    (next: boolean) => {
+      if (!next && parentalPinEnabled && parentalPinHash) {
+        setUnlockPinDraft("");
+        setUnlockError(null);
+        setUnlockPromptVisible(true);
+        return;
+      }
+      setIptvLockAdult(next);
+    },
+    [parentalPinEnabled, parentalPinHash, setIptvLockAdult],
   );
 
   const handleCreatePromptMix = useCallback(
@@ -3001,9 +3037,9 @@ export default function BhavinSuperHubScreen() {
               },
               {
                 label: "Adult Content Lock",
-                desc: "Hides adult/18+ IPTV groups automatically (from Nuvio backup)",
+                desc: "Hides adult/18+ IPTV groups automatically. With PIN lock ON, a PIN is needed to turn this off.",
                 value: iptvLockAdult,
-                onChange: setIptvLockAdult,
+                onChange: handleAdultLockToggle,
               },
               {
                 label: "Show Resolution & FPS Badge in Player",
@@ -3915,6 +3951,270 @@ export default function BhavinSuperHubScreen() {
             </View>
           )}
 
+          {/* Home Assistant Webhooks */}
+          {ctrlMatches(
+            "home assistant ha webhook automation smart home events",
+          ) && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor:
+                  haWebhookEnabled && haWebhookUrl.trim()
+                    ? "#10b981"
+                    : "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  SMART HOME AUTOMATION · PLAYBACK EVENTS
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Home Assistant Webhooks
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Sends an event to Home Assistant when the video player starts
+                  and stops. Make a webhook automation in Home Assistant, then
+                  paste its webhook URL here.
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
+                    Send playback events
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Fires when a channel or movie opens and closes.
+                  </Text>
+                </View>
+                <Switch
+                  value={haWebhookEnabled}
+                  onValueChange={setHaWebhookEnabled}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={haWebhookEnabled ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+              <TextInput
+                value={haWebhookUrl}
+                onChangeText={setHaWebhookUrl}
+                placeholder="http://homeassistant.local:8123/api/webhook/..."
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+              <Pressable
+                onPress={async () => {
+                  if (haBusy) return;
+                  setHaBusy(true);
+                  setHaStatus("Sending test event...");
+                  const res = await sendBhavinHaWebhook(haWebhookUrl, "test");
+                  setHaStatus(
+                    res.ok
+                      ? "✓ Test event sent to Home Assistant."
+                      : `✕ ${res.error ?? "Webhook failed."}`,
+                  );
+                  setHaBusy(false);
+                }}
+                disabled={haBusy || !haWebhookUrl.trim()}
+                style={{
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#1e293b",
+                  alignItems: "center",
+                  opacity: haBusy || !haWebhookUrl.trim() ? 0.5 : 1,
+                }}
+              >
+                <Text
+                  style={{ color: "#10b981", fontSize: 12, fontWeight: "900" }}
+                >
+                  {haBusy ? "Sending..." : "Send Test Event"}
+                </Text>
+              </Pressable>
+              {haStatus ? (
+                <Text
+                  style={{
+                    color: haStatus.startsWith("✓") ? "#6ee7b7" : "#f87171",
+                    fontSize: 11,
+                    fontWeight: "700",
+                  }}
+                >
+                  {haStatus}
+                </Text>
+              ) : null}
+            </View>
+          )}
+
+          {/* Parental PIN Lock */}
+          {ctrlMatches("parental pin lock adult kids child safety control") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: parentalPinHash ? "#10b981" : "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  NUVIO + TIVIMATE · PARENTAL CONTROLS
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Parental PIN Lock
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  {parentalPinHash
+                    ? "A PIN is saved on this device. The PIN itself is never stored or backed up."
+                    : "Set a 4 to 6 digit PIN to protect the Adult Content Lock."}
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
+                    Require PIN to turn off Adult Content Lock
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    A wrong PIN keeps the adult channels hidden.
+                  </Text>
+                </View>
+                <Switch
+                  value={parentalPinEnabled}
+                  onValueChange={(next) => {
+                    if (next && !parentalPinHash) {
+                      setPinStatus("Set a PIN first.");
+                      return;
+                    }
+                    setParentalPinEnabled(next);
+                    setPinStatus(next ? "PIN lock is ON." : "PIN lock is OFF.");
+                  }}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={parentalPinEnabled ? "#ecfdf5" : "#9ca3af"}
+                />
+              </View>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TextInput
+                  value={pinDraft}
+                  onChangeText={setPinDraft}
+                  placeholder={
+                    parentalPinHash ? "New 4-6 digit PIN" : "Set 4-6 digit PIN"
+                  }
+                  placeholderTextColor="#6b7280"
+                  keyboardType="number-pad"
+                  secureTextEntry
+                  maxLength={6}
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <Pressable
+                  onPress={() => {
+                    if (!isValidParentalPin(pinDraft)) {
+                      setPinStatus("PIN must be 4 to 6 digits.");
+                      return;
+                    }
+                    setParentalPin(pinDraft);
+                    setPinDraft("");
+                    setPinStatus("PIN saved. Turn on the PIN lock above.");
+                  }}
+                  disabled={!pinDraft.trim()}
+                  style={{
+                    paddingHorizontal: 14,
+                    borderRadius: 10,
+                    backgroundColor: "#10b981",
+                    justifyContent: "center",
+                    opacity: pinDraft.trim() ? 1 : 0.5,
+                  }}
+                >
+                  <Text
+                    style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                  >
+                    Save PIN
+                  </Text>
+                </Pressable>
+              </View>
+              {parentalPinHash ? (
+                <Pressable
+                  onPress={() => {
+                    setParentalPin("");
+                    setPinDraft("");
+                    setPinStatus("PIN removed. PIN lock is OFF.");
+                  }}
+                  style={{
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#1f2937",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#f87171",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Remove PIN
+                  </Text>
+                </Pressable>
+              ) : null}
+              {pinStatus ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {pinStatus}
+                </Text>
+              ) : null}
+            </View>
+          )}
+
           {/* Trakt Sync + Dashboard */}
           {ctrlMatches("trakt dashboard scrobble stats history watchlist") && (
             <View
@@ -4258,6 +4558,115 @@ export default function BhavinSuperHubScreen() {
           )}
         </ScrollView>
       )}
+
+      <Modal
+        visible={unlockPromptVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUnlockPromptVisible(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.72)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 340,
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 18,
+              gap: 12,
+              borderWidth: 1,
+              borderColor: "#242938",
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
+              Enter Parental PIN
+            </Text>
+            <Text style={{ color: "#9ca3af", fontSize: 11.5 }}>
+              Enter your PIN to turn off the Adult Content Lock.
+            </Text>
+            <TextInput
+              value={unlockPinDraft}
+              onChangeText={setUnlockPinDraft}
+              placeholder="PIN"
+              placeholderTextColor="#6b7280"
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={6}
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 14,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+            {unlockError ? (
+              <Text style={{ color: "#f87171", fontSize: 11.5 }}>
+                {unlockError}
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable
+                onPress={() => setUnlockPromptVisible(false)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#cbd5e1",
+                    fontSize: 12.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (verifyParentalPin(unlockPinDraft, parentalPinHash)) {
+                    setIptvLockAdult(false);
+                    setUnlockPromptVisible(false);
+                    setUnlockPinDraft("");
+                    setUnlockError(null);
+                    setPinStatus("Adult Content Lock turned off.");
+                  } else {
+                    setUnlockError("Wrong PIN. Adult Content Lock stays on.");
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#10b981",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
+                  Unlock
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {isAdmin && (
         <BhavinBrowserModal
