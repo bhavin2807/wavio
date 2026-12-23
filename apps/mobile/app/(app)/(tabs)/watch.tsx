@@ -88,6 +88,7 @@ import {
   getChannelProgrammesForModal,
   getChannelSchedule,
 } from "@/services/bhavinCustomEpg";
+import { buildCustomDvrWindow } from "@/services/bhavinDvrSchedule";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 import {
   BHAVIN_IPTV_USER_AGENT,
@@ -122,7 +123,10 @@ import {
   stopBhavinDvrDetailed,
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
-import { isAdultChannelText } from "@/services/bhavinParentalPin";
+import {
+  isAdultChannelText,
+  verifyParentalPin,
+} from "@/services/bhavinParentalPin";
 import { isKidsProfile } from "@/services/bhavinProfiles";
 import {
   fetchStalkerPortal,
@@ -463,6 +467,7 @@ export default function BhavinWatchTabScreen() {
     (s) => s.iptvHiddenChannelNames,
   );
   const iptvLockAdult = useBhavinSettings((s) => s.iptvLockAdult);
+  const parentalPinHash = useBhavinSettings((s) => s.parentalPinHash);
   const iptvMergeAcePlaylist = useBhavinSettings((s) => s.iptvMergeAcePlaylist);
   const toggleIptvFavorite = useBhavinSettings((s) => s.toggleIptvFavorite);
   const recordIptvRecent = useBhavinSettings((s) => s.recordIptvRecent);
@@ -625,6 +630,18 @@ export default function BhavinWatchTabScreen() {
     BhavinLocalRecording[]
   >([]);
   const [dvrToast, setDvrToast] = useState<string | null>(null);
+  const [customDvrOpen, setCustomDvrOpen] = useState(false);
+  const [customDvrTitle, setCustomDvrTitle] = useState("");
+  const [customDvrChannelQuery, setCustomDvrChannelQuery] = useState("");
+  const [customDvrChannel, setCustomDvrChannel] =
+    useState<BhavinIptvChannel | null>(null);
+  const [customDvrStartMin, setCustomDvrStartMin] = useState("5");
+  const [customDvrDurationMin, setCustomDvrDurationMin] = useState("60");
+  const [customDvrBusy, setCustomDvrBusy] = useState(false);
+  const [adultUnlocked, setAdultUnlocked] = useState(false);
+  const [adultPinOpen, setAdultPinOpen] = useState(false);
+  const [adultPinDraft, setAdultPinDraft] = useState("");
+  const [adultPinError, setAdultPinError] = useState<string | null>(null);
 
   const showDvrToast = useCallback((msg: string) => {
     setDvrToast(msg);
@@ -1143,7 +1160,7 @@ export default function BhavinWatchTabScreen() {
       if (hiddenSet.has(c.name.toLowerCase())) return false;
       if (hiddenGrpSet.has((c.group || "").toLowerCase())) return false;
       if (
-        (iptvLockAdult || kidsProfileActive) &&
+        (kidsProfileActive || (iptvLockAdult && !adultUnlocked)) &&
         isAdultChannelText(`${c.group} ${c.name}`)
       ) {
         return false;
@@ -1156,7 +1173,21 @@ export default function BhavinWatchTabScreen() {
     iptvHiddenGroups,
     iptvLockAdult,
     kidsProfileActive,
+    adultUnlocked,
   ]);
+
+  const hasLockedAdultChannels = useMemo(() => {
+    if (kidsProfileActive) return false;
+    const hiddenSet = new Set(
+      iptvHiddenChannelNames.map((n) => n.toLowerCase()),
+    );
+    const hiddenGrpSet = new Set(iptvHiddenGroups.map((g) => g.toLowerCase()));
+    return channels.some((c) => {
+      if (hiddenSet.has(c.name.toLowerCase())) return false;
+      if (hiddenGrpSet.has((c.group || "").toLowerCase())) return false;
+      return isAdultChannelText(`${c.group} ${c.name}`);
+    });
+  }, [channels, iptvHiddenChannelNames, iptvHiddenGroups, kidsProfileActive]);
 
   const visibleGroups = useMemo(() => {
     const hiddenGrpSet = new Set(iptvHiddenGroups.map((g) => g.toLowerCase()));
@@ -2964,6 +2995,49 @@ export default function BhavinWatchTabScreen() {
                       </Pressable>
                     );
                   })()}
+                {!kidsProfileActive &&
+                (adultUnlocked || (iptvLockAdult && hasLockedAdultChannels)) ? (
+                  <Pressable
+                    onPress={() => {
+                      if (adultUnlocked) {
+                        setAdultUnlocked(false);
+                        return;
+                      }
+                      if (!parentalPinHash) {
+                        setAdultUnlocked(true);
+                        return;
+                      }
+                      setAdultPinDraft("");
+                      setAdultPinError(null);
+                      setAdultPinOpen(true);
+                    }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: adultUnlocked ? "#2b2109" : "#1b1f2e",
+                      borderWidth: 1,
+                      borderColor: adultUnlocked ? "#f59e0b" : "#f472b6",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: adultUnlocked ? "#fde68a" : "#f9a8d4",
+                        fontSize: 10.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {adultUnlocked
+                        ? "Lock Adult Channels"
+                        : parentalPinHash
+                          ? "Unlock Adult (PIN)"
+                          : "Show Adult Channels"}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   onPress={() => setChannelEditorOpen(true)}
                   style={{
@@ -4753,6 +4827,31 @@ export default function BhavinWatchTabScreen() {
               </Text>{" "}
               to auto-record every airing automatically.
             </Text>
+            <Pressable
+              onPress={() => {
+                setCustomDvrTitle("");
+                setCustomDvrChannelQuery("");
+                setCustomDvrStartMin("5");
+                setCustomDvrDurationMin("60");
+                setCustomDvrOpen(true);
+              }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                paddingVertical: 9,
+                borderRadius: 10,
+                backgroundColor: "#1f2937",
+                borderWidth: 1,
+                borderColor: "#f59e0b",
+              }}
+            >
+              <Text
+                style={{ color: "#fbbf24", fontSize: 12, fontWeight: "900" }}
+              >
+                Schedule Custom-Time Recording
+              </Text>
+            </Pressable>
           </View>
 
           {/* Active & Scheduled Server Recordings */}
@@ -6871,6 +6970,436 @@ export default function BhavinWatchTabScreen() {
       </Modal>
 
       {/* ==================== v6.0 PREMIUM MODALS: CATEGORY BUILDER, MULTI-HIDE, 20 SAVED MULTIVIEW, ACTOR FILMOGRAPHY & SMARTTUBE ==================== */}
+      {/* Adult channel PIN unlock (Live TV) */}
+      <Modal
+        visible={adultPinOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAdultPinOpen(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.72)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 340,
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 18,
+              gap: 12,
+              borderWidth: 1,
+              borderColor: "#242938",
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
+              Unlock Adult Channels
+            </Text>
+            <Text style={{ color: "#9ca3af", fontSize: 11.5 }}>
+              Enter your Parental PIN to show adult channels until you leave
+              this screen.
+            </Text>
+            <TextInput
+              value={adultPinDraft}
+              onChangeText={setAdultPinDraft}
+              placeholder="PIN"
+              placeholderTextColor="#6b7280"
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={6}
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 14,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+            {adultPinError ? (
+              <Text style={{ color: "#f87171", fontSize: 11.5 }}>
+                {adultPinError}
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable
+                onPress={() => setAdultPinOpen(false)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#cbd5e1",
+                    fontSize: 12.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (verifyParentalPin(adultPinDraft, parentalPinHash)) {
+                    setAdultUnlocked(true);
+                    setAdultPinOpen(false);
+                    setAdultPinDraft("");
+                    setAdultPinError(null);
+                  } else {
+                    setAdultPinError("Wrong PIN.");
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#10b981",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
+                  Unlock
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Custom-time DVR scheduler */}
+      <Modal
+        visible={customDvrOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCustomDvrOpen(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.78)",
+            justifyContent: "center",
+            padding: 18,
+          }}
+        >
+          <View
+            style={{
+              maxHeight: "88%",
+              backgroundColor: "#11151e",
+              borderRadius: 18,
+              padding: 16,
+              borderWidth: 1,
+              borderColor: "#f59e0b",
+              gap: 10,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <Text style={{ color: "#fff", fontSize: 15, fontWeight: "900" }}>
+                Schedule Custom-Time Recording
+              </Text>
+              <Pressable
+                onPress={() => setCustomDvrOpen(false)}
+                style={{ padding: 6 }}
+              >
+                <X size={16} color="#9ca3af" />
+              </Pressable>
+            </View>
+            <TextInput
+              value={customDvrTitle}
+              onChangeText={setCustomDvrTitle}
+              placeholder="Recording title (e.g. Cricket final)"
+              placeholderTextColor="#6b7280"
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 12.5,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+            <TextInput
+              value={customDvrChannelQuery}
+              onChangeText={setCustomDvrChannelQuery}
+              placeholder="Search channel..."
+              placeholderTextColor="#6b7280"
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 12.5,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+            <ScrollView
+              style={{ maxHeight: 150 }}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {(() => {
+                const q = customDvrChannelQuery.trim().toLowerCase();
+                const list = (
+                  q
+                    ? visibleChannels.filter((c) =>
+                        `${c.name} ${c.group ?? ""}`.toLowerCase().includes(q),
+                      )
+                    : visibleChannels
+                ).slice(0, 40);
+                if (list.length === 0) {
+                  return (
+                    <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                      No channels found.
+                    </Text>
+                  );
+                }
+                return list.map((ch) => {
+                  const active = customDvrChannel?.id === ch.id;
+                  return (
+                    <Pressable
+                      key={ch.id}
+                      onPress={() => setCustomDvrChannel(ch)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        borderRadius: 9,
+                        backgroundColor: active ? "#f59e0b" : "#161922",
+                        borderWidth: 1,
+                        borderColor: active ? "#f59e0b" : "#242938",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {ch.name}
+                      </Text>
+                    </Pressable>
+                  );
+                });
+              })()}
+            </ScrollView>
+            {customDvrChannel ? (
+              <Text style={{ color: "#fbbf24", fontSize: 11.5 }}>
+                Channel: {customDvrChannel.name}
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <View style={{ flex: 1, gap: 5 }}>
+                <Text
+                  style={{ color: "#cbd5e1", fontSize: 11, fontWeight: "700" }}
+                >
+                  Start in (minutes)
+                </Text>
+                <TextInput
+                  value={customDvrStartMin}
+                  onChangeText={setCustomDvrStartMin}
+                  keyboardType="number-pad"
+                  placeholder="5"
+                  placeholderTextColor="#6b7280"
+                  style={{
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    fontSize: 12.5,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}
+                >
+                  {[0, 5, 15, 30, 60].map((n) => (
+                    <Pressable
+                      key={n}
+                      onPress={() => setCustomDvrStartMin(String(n))}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor:
+                          customDvrStartMin === String(n)
+                            ? "#f59e0b"
+                            : "#1f2937",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color:
+                            customDvrStartMin === String(n)
+                              ? "#000"
+                              : "#cbd5e1",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {n === 0 ? "Now" : `+${n}m`}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+              <View style={{ flex: 1, gap: 5 }}>
+                <Text
+                  style={{ color: "#cbd5e1", fontSize: 11, fontWeight: "700" }}
+                >
+                  Duration (minutes)
+                </Text>
+                <TextInput
+                  value={customDvrDurationMin}
+                  onChangeText={setCustomDvrDurationMin}
+                  keyboardType="number-pad"
+                  placeholder="60"
+                  placeholderTextColor="#6b7280"
+                  style={{
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    fontSize: 12.5,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}
+                >
+                  {[30, 60, 120].map((n) => (
+                    <Pressable
+                      key={n}
+                      onPress={() => setCustomDvrDurationMin(String(n))}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor:
+                          customDvrDurationMin === String(n)
+                            ? "#f59e0b"
+                            : "#1f2937",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color:
+                            customDvrDurationMin === String(n)
+                              ? "#000"
+                              : "#cbd5e1",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {n}m
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable
+                onPress={() => setCustomDvrOpen(false)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#cbd5e1",
+                    fontSize: 12.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                disabled={customDvrBusy}
+                onPress={async () => {
+                  if (customDvrBusy) return;
+                  if (!customDvrChannel) {
+                    showDvrToast("Pick a channel first.");
+                    return;
+                  }
+                  const win = buildCustomDvrWindow({
+                    nowSec: Math.floor(Date.now() / 1000),
+                    startInMin: Number(customDvrStartMin),
+                    durationMin: Number(customDvrDurationMin),
+                  });
+                  if (!win) {
+                    showDvrToast(
+                      "Start delay must be 0 to 10080 minutes, duration 1 to 720 minutes.",
+                    );
+                    return;
+                  }
+                  const title =
+                    customDvrTitle.trim() ||
+                    `${customDvrChannel.name} recording`;
+                  setCustomDvrBusy(true);
+                  await handleScheduleDvr(
+                    customDvrChannel,
+                    title,
+                    win.startTs,
+                    win.stopTs,
+                    false,
+                  );
+                  setCustomDvrBusy(false);
+                  setCustomDvrOpen(false);
+                  setCustomDvrTitle("");
+                  setCustomDvrChannel(null);
+                  setCustomDvrChannelQuery("");
+                }}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#f59e0b",
+                  alignItems: "center",
+                  opacity: customDvrBusy ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
+                  {customDvrBusy ? "Scheduling..." : "Schedule"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <BhavinChannelEditorModal
         visible={channelEditorOpen}
         channels={channels}

@@ -349,6 +349,9 @@ export default function BhavinSuperHubScreen() {
   const [profileName, setProfileName] = useState("");
   const [profileKids, setProfileKids] = useState(false);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [profilePinPrompt, setProfilePinPrompt] = useState<string | null>(null);
+  const [profilePinDraft, setProfilePinDraft] = useState("");
+  const [profilePinError, setProfilePinError] = useState<string | null>(null);
   const [stalkerUrlDraft, setStalkerUrlDraft] = useState("");
   const [stalkerMacDraft, setStalkerMacDraft] = useState("");
   const [stalkerMsg, setStalkerMsg] = useState<string | null>(null);
@@ -384,6 +387,9 @@ export default function BhavinSuperHubScreen() {
   const addBhavinProfile = useBhavinSettings((s) => s.addBhavinProfile);
   const removeBhavinProfile = useBhavinSettings((s) => s.removeBhavinProfile);
   const selectBhavinProfile = useBhavinSettings((s) => s.selectBhavinProfile);
+  const activeProfileIsKids = useBhavinSettings((s) =>
+    s.bhavinProfiles.some((p) => p.id === s.activeBhavinProfileId && p.kids),
+  );
   const stalkerPortalUrl = useBhavinSettings((s) => s.stalkerPortalUrl);
   const stalkerMac = useBhavinSettings((s) => s.stalkerMac);
   const setStalkerConfig = useBhavinSettings((s) => s.setStalkerConfig);
@@ -4072,6 +4078,18 @@ export default function BhavinSuperHubScreen() {
                     <Pressable
                       key={p.id}
                       onPress={() => {
+                        if (p.id === activeBhavinProfileId) return;
+                        if (
+                          activeProfileIsKids &&
+                          parentalPinEnabled &&
+                          parentalPinHash &&
+                          !p.kids
+                        ) {
+                          setProfilePinDraft("");
+                          setProfilePinError(null);
+                          setProfilePinPrompt(p.id);
+                          return;
+                        }
                         selectBhavinProfile(p.id);
                         setProfileMsg(
                           `Switched to ${p.name}${p.kids ? " · Kids mode: adult content locked" : ""}`,
@@ -5367,6 +5385,122 @@ export default function BhavinSuperHubScreen() {
                     setPinStatus("Adult Content Lock turned off.");
                   } else {
                     setUnlockError("Wrong PIN. Adult Content Lock stays on.");
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#10b981",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#000", fontSize: 12.5, fontWeight: "900" }}
+                >
+                  Unlock
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={profilePinPrompt !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProfilePinPrompt(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(0,0,0,0.72)",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 340,
+              backgroundColor: "#161922",
+              borderRadius: 16,
+              padding: 18,
+              gap: 12,
+              borderWidth: 1,
+              borderColor: "#242938",
+            }}
+          >
+            <Text style={{ color: "#fff", fontSize: 16, fontWeight: "900" }}>
+              Enter Parental PIN
+            </Text>
+            <Text style={{ color: "#9ca3af", fontSize: 11.5 }}>
+              Enter your PIN to leave the Kids profile.
+            </Text>
+            <TextInput
+              value={profilePinDraft}
+              onChangeText={setProfilePinDraft}
+              placeholder="PIN"
+              placeholderTextColor="#6b7280"
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={6}
+              style={{
+                backgroundColor: "#0e1015",
+                color: "#fff",
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 14,
+                borderWidth: 1,
+                borderColor: "#252b3b",
+              }}
+            />
+            {profilePinError ? (
+              <Text style={{ color: "#f87171", fontSize: 11.5 }}>
+                {profilePinError}
+              </Text>
+            ) : null}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable
+                onPress={() => setProfilePinPrompt(null)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#cbd5e1",
+                    fontSize: 12.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const targetId = profilePinPrompt;
+                  if (!targetId) return;
+                  if (!verifyParentalPin(profilePinDraft, parentalPinHash)) {
+                    setProfilePinError("Wrong PIN. Kids profile stays active.");
+                    return;
+                  }
+                  const target = bhavinProfiles.find((p) => p.id === targetId);
+                  selectBhavinProfile(targetId);
+                  setProfilePinPrompt(null);
+                  setProfilePinDraft("");
+                  setProfilePinError(null);
+                  if (target) {
+                    setProfileMsg(
+                      `Switched to ${target.name}${target.kids ? " · Kids mode: adult content locked" : ""}`,
+                    );
                   }
                 }}
                 style={{
