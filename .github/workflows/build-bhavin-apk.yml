@@ -41,6 +41,7 @@ jobs:
       EXPO_PUBLIC_BHAVIN_AUTO_USER: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_USER || secrets.BHAVIN_FRIENDS_USER }}
       EXPO_PUBLIC_BHAVIN_AUTO_PASS: ${{ matrix.edition == 'personal' && secrets.BHAVIN_PERSONAL_PASS || secrets.BHAVIN_FRIENDS_PASS }}
       EXPO_PUBLIC_TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+      EXPO_PUBLIC_SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
       EXPO_PUBLIC_TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
       APP_VARIANT: production
       SENTRY_DISABLE_AUTO_UPLOAD: "true"

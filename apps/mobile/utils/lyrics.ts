@@ -487,6 +487,26 @@ export function sanitizeStructuredLyrics(
 }
 
 const LRC_TIMESTAMP_RE = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+// User-tweakable lyric offset (Symfonium/Plexamp style). The value is added to
+// the line timestamps: positive shows lines later, negative shows them earlier.
+export const MAX_USER_LYRICS_OFFSET_MS = 10000;
+
+export function clampUserLyricsOffsetMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 0;
+  return Math.max(
+    -MAX_USER_LYRICS_OFFSET_MS,
+    Math.min(MAX_USER_LYRICS_OFFSET_MS, Math.round(ms / 50) * 50),
+  );
+}
+
+export function resolveLyricsOffsetMs(
+  tagOffsetMs: number,
+  userOffsetMs: number,
+): number {
+  const tag = Number.isFinite(tagOffsetMs) ? tagOffsetMs : 0;
+  return tag + clampUserLyricsOffsetMs(userOffsetMs);
+}
+
 // Same sign as OpenSubsonic's `offset`: positive shows the lyrics earlier.
 const LRC_OFFSET_RE = /^\s*\[offset:\s*([+-]?\d+)\s*\]/im;
 const A2_WORD_STAMP_RE = /<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>/g;

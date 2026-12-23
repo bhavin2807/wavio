@@ -7,7 +7,12 @@ import {
 } from "@/hooks/player/playbackSnapshot";
 import { useLyricsClock } from "@/hooks/player/useLyricsClock";
 import type { Line, StructuredLyrics } from "@/services/openSubsonic/types";
-import { findCurrentLineIndex, isSyncedLyrics } from "@/utils/lyrics";
+import useBhavinSettings from "@/stores/bhavinSettings";
+import {
+  findCurrentLineIndex,
+  isSyncedLyrics,
+  resolveLyricsOffsetMs,
+} from "@/utils/lyrics";
 
 /**
  * Synthesize smooth, character-weighted virtual timestamps for plain unsynced lyrics
@@ -63,7 +68,8 @@ export function useLyricsLineIndex(
     scrollLeadMs = 0,
   }: { frameAccurate: boolean; scrollLeadMs?: number },
 ) {
-  const offsetMs = lyrics?.offset ?? 0;
+  const userOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
+  const offsetMs = resolveLyricsOffsetMs(lyrics?.offset ?? 0, userOffsetMs);
   const lines = lyrics?.line;
   const synced = isSyncedLyrics(lyrics);
   const clockOn = frameAccurate && synced;

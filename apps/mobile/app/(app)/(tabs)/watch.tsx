@@ -45,6 +45,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import BhavinChannelEditorModal from "@/components/bhavin/BhavinChannelEditorModal";
 import BhavinNativePlayerModal, {
   type BhavinPlayableSource,
 } from "@/components/bhavin/BhavinNativePlayerModal";
@@ -70,7 +71,10 @@ import {
   startBhavinVoiceSearch,
 } from "@/modules/bhavin-player";
 import { resolveBhavinCatchupUrl } from "@/services/bhavinCatchup";
-import { cleanChannelList } from "@/services/bhavinChannelTools";
+import {
+  applyChannelOverrides,
+  cleanChannelList,
+} from "@/services/bhavinChannelTools";
 import {
   preferIosCompatibleStreams,
   rankCinemaStreams as rankCinemaStreamsPure,
@@ -119,14 +123,25 @@ import {
   wrapBhavinVpnStreamUrl,
 } from "@/services/bhavinMediaHub";
 import { isAdultChannelText } from "@/services/bhavinParentalPin";
+import { isKidsProfile } from "@/services/bhavinProfiles";
+import {
+  fetchStalkerPortal,
+  resolveStalkerStreamUrl,
+} from "@/services/bhavinStalker";
 import {
   boostMultiProviderChannels,
   channelMatchesId,
   mergeDuplicateChannels,
   sortChannelsByWorkingProviders,
 } from "@/services/bhavinStreamRedundancy";
+import { fetchMdbListRatings, type MdbRating } from "@/services/mdblist";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { pause as pauseMusicPlayer } from "@/services/player";
+import {
+  type SimklPlaybackItem,
+  simklScrobbleProgress,
+  simklScrobbleStop,
+} from "@/services/simkl";
 import {
   type TraktHistoryItem,
   type TraktPlaybackItem,
@@ -184,6 +199,30 @@ function traktItemFromKey(
     imdbId: key.imdbId,
     fallbackId: key.id,
     type: key.type,
+    season: key.season,
+    episode: key.episode,
+  };
+}
+
+function simklItemFromKey(
+  key:
+    | {
+        id: string;
+        imdbId?: string;
+        type: "movie" | "series";
+        name?: string;
+        season?: number;
+        episode?: number;
+      }
+    | null
+    | undefined,
+): SimklPlaybackItem | null {
+  if (!key) return null;
+  return {
+    imdbId: key.imdbId,
+    fallbackId: key.id,
+    type: key.type,
+    title: key.name,
     season: key.season,
     episode: key.episode,
   };
@@ -434,6 +473,19 @@ export default function BhavinWatchTabScreen() {
   const iptvCleanChannelNames = useBhavinSettings(
     (s) => s.iptvCleanChannelNames,
   );
+  const iptvChannelOverrides = useBhavinSettings((s) => s.iptvChannelOverrides);
+  const setIptvChannelOverride = useBhavinSettings(
+    (s) => s.setIptvChannelOverride,
+  );
+  const clearIptvChannelOverride = useBhavinSettings(
+    (s) => s.clearIptvChannelOverride,
+  );
+  const stalkerPortalUrl = useBhavinSettings((s) => s.stalkerPortalUrl);
+  const stalkerMac = useBhavinSettings((s) => s.stalkerMac);
+  const mdblistApiKey = useBhavinSettings((s) => s.mdblistApiKey);
+  const kidsProfileActive = useBhavinSettings((s) =>
+    isKidsProfile(s.bhavinProfiles, s.activeBhavinProfileId),
+  );
   const iptvCustomM3uUrl = useBhavinSettings((s) => s.iptvCustomM3uUrl);
   const multiviewLayout = useBhavinSettings((s) => s.multiviewLayout);
   const setMultiviewLayout = useBhavinSettings((s) => s.setMultiviewLayout);
@@ -548,6 +600,7 @@ export default function BhavinWatchTabScreen() {
   }, [mode, customEpgGuide, channels]);
   const [showLangPicker, setShowLangPicker] = useState(false);
   const [categoryBuilderOpen, setCategoryBuilderOpen] = useState(false);
+  const [channelEditorOpen, setChannelEditorOpen] = useState(false);
   const [multiHideOpen, setMultiHideOpen] = useState(false);
   const [saveMultiModalOpen, setSaveMultiModalOpen] = useState(false);
 
@@ -724,6 +777,30 @@ export default function BhavinWatchTabScreen() {
   const [resolvedSubtitles, setResolvedSubtitles] = useState<
     BhavinCinemaSubtitle[]
   >([]);
+  const [mdblistRatings, setMdblistRatings] = useState<MdbRating[]>([]);
+  useEffect(() => {
+    const type = detailMeta?.type ?? detailCard?.type ?? "movie";
+    const imdbId =
+      detailMeta?.imdbId || detailCard?.imdbId || detailCard?.id || "";
+    if (!mdblistApiKey.trim() || !/^tt\d+$/i.test(imdbId)) {
+      setMdblistRatings([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchMdbListRatings(imdbId, type, mdblistApiKey).then((ratings) => {
+      if (!cancelled) setMdblistRatings(ratings);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    detailMeta?.imdbId,
+    detailMeta?.type,
+    detailCard?.id,
+    detailCard?.imdbId,
+    detailCard?.type,
+    mdblistApiKey,
+  ]);
 
   // Unified Native Player Modal State
   const [playerState, setPlayerState] = useState<{
@@ -775,7 +852,7 @@ export default function BhavinWatchTabScreen() {
       iptvLoadSeqRef.current = seq;
       const isCurrent = () => iptvLoadSeqRef.current === seq;
 
-      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}|epg:${iptvEpgUrls.join(",")}|clean:${iptvCleanChannelNames ? 1 : 0}`;
+      const sourceKey = `${iptvMergeAcePlaylist ? 1 : 0}|${iptvCustomM3uUrl.trim()}|${xtreamHost.trim()}|${xtreamUser.trim()}|${xtreamPass.trim()}|epg:${iptvEpgUrls.join(",")}|clean:${iptvCleanChannelNames ? 1 : 0}|stalker:${stalkerPortalUrl.trim()}`;
       const cachedGuide = getCachedCustomEpg(iptvEpgUrls);
       if (cachedGuide) setCustomEpgGuide(cachedGuide);
       const cached =
@@ -783,9 +860,11 @@ export default function BhavinWatchTabScreen() {
       const cacheFresh =
         cached != null && Date.now() - cached.at < BHAVIN_IPTV_CACHE_TTL_MS;
       if (cached && !force) {
-        setChannels(cached.channels);
+        const restore = (list: BhavinIptvChannel[]) =>
+          applyChannelOverrides(list, iptvChannelOverrides);
+        setChannels(restore(cached.channels));
         setGroups(cached.groups);
-        setSportsChannels(cached.sports);
+        setSportsChannels(restore(cached.sports));
         if (cacheFresh) {
           setIptvLoading(false);
           return;
@@ -817,6 +896,13 @@ export default function BhavinWatchTabScreen() {
         ? parseCustomIptvM3u(iptvCustomM3uUrl.trim()).catch(() => [])
         : Promise.resolve([]);
 
+      const stalkerP: Promise<BhavinIptvChannel[]> =
+        stalkerPortalUrl.trim() && stalkerMac.trim()
+          ? fetchStalkerPortal(stalkerPortalUrl.trim(), stalkerMac.trim())
+              .then((r) => r.channels ?? [])
+              .catch(() => [])
+          : Promise.resolve([]);
+
       const xtreamBase = xtreamHost.trim().replace(/\/+$/, "");
       const xtreamP: Promise<BhavinIptvChannel[]> =
         xtreamBase && xtreamUser.trim() && xtreamPass.trim()
@@ -837,7 +923,10 @@ export default function BhavinWatchTabScreen() {
       const primaryRaw = allRsp?.channels ?? [];
       const groupsRaw = allRsp?.groups ?? [];
       const cleanList = (list: BhavinIptvChannel[]) =>
-        iptvCleanChannelNames ? cleanChannelList(list) : list;
+        applyChannelOverrides(
+          iptvCleanChannelNames ? cleanChannelList(list) : list,
+          iptvChannelOverrides,
+        );
       let finalChannels = cleanList(
         boostMultiProviderChannels(
           mergeDuplicateChannels(primaryRaw, streamHealth),
@@ -898,14 +987,19 @@ export default function BhavinWatchTabScreen() {
         refreshSports();
       });
 
-      const extrasTask = Promise.all([xtreamP, customP, aceP]).then(
-        ([xtreamChs, custom, ace]) => {
+      const extrasTask = Promise.all([xtreamP, customP, aceP, stalkerP]).then(
+        ([xtreamChs, custom, ace, stalker]) => {
           if (!isCurrent()) return;
-          if (xtreamChs.length || custom.length || ace.length) {
+          if (
+            xtreamChs.length ||
+            custom.length ||
+            ace.length ||
+            stalker.length
+          ) {
             finalChannels = cleanList(
               boostMultiProviderChannels(
                 mergeDuplicateChannels(
-                  [...xtreamChs, ...custom, ...primaryRaw, ...ace],
+                  [...xtreamChs, ...custom, ...stalker, ...primaryRaw, ...ace],
                   streamHealth,
                 ),
                 streamHealth,
@@ -955,6 +1049,9 @@ export default function BhavinWatchTabScreen() {
       iptvCustomM3uUrl,
       iptvEpgUrls,
       iptvCleanChannelNames,
+      iptvChannelOverrides,
+      stalkerPortalUrl,
+      stalkerMac,
       xtreamHost,
       xtreamUser,
       xtreamPass,
@@ -1045,12 +1142,21 @@ export default function BhavinWatchTabScreen() {
     return channels.filter((c) => {
       if (hiddenSet.has(c.name.toLowerCase())) return false;
       if (hiddenGrpSet.has((c.group || "").toLowerCase())) return false;
-      if (iptvLockAdult && isAdultChannelText(`${c.group} ${c.name}`)) {
+      if (
+        (iptvLockAdult || kidsProfileActive) &&
+        isAdultChannelText(`${c.group} ${c.name}`)
+      ) {
         return false;
       }
       return true;
     });
-  }, [channels, iptvHiddenChannelNames, iptvHiddenGroups, iptvLockAdult]);
+  }, [
+    channels,
+    iptvHiddenChannelNames,
+    iptvHiddenGroups,
+    iptvLockAdult,
+    kidsProfileActive,
+  ]);
 
   const visibleGroups = useMemo(() => {
     const hiddenGrpSet = new Set(iptvHiddenGroups.map((g) => g.toLowerCase()));
@@ -1197,28 +1303,49 @@ export default function BhavinWatchTabScreen() {
       setSmartTubeState({ visible: false });
       setPreviewChannel(null);
       recordIptvRecent(ch.id);
-      const sources: BhavinPlayableSource[] = ch.streams.map((s) => ({
+      const baseSources: BhavinPlayableSource[] = ch.streams.map((s) => ({
         url: s.url,
         label: s.label,
         subtitle: ch.group,
         quality: s.quality,
       }));
-      setPlayerState({
-        visible: true,
-        title: ch.name,
-        subtitle: matchOverlay
-          ? `${matchOverlay.league} · ${matchOverlay.homeTeam}${matchOverlay.awayTeam ? ` vs ${matchOverlay.awayTeam}` : ""}`
-          : ch.now?.title
-            ? `Now: ${ch.now.title}`
-            : ch.group,
-        isLive: true,
-        sources,
-        initialSourceIdx: 0,
-        startPositionMs: 0,
-        externalSubtitles: [],
-        activeChannelId: ch.id,
-        liveMatchOverlay: matchOverlay ?? null,
-      });
+      const launch = (sources: BhavinPlayableSource[]) => {
+        setPlayerState({
+          visible: true,
+          title: ch.name,
+          subtitle: matchOverlay
+            ? `${matchOverlay.league} · ${matchOverlay.homeTeam}${matchOverlay.awayTeam ? ` vs ${matchOverlay.awayTeam}` : ""}`
+            : ch.now?.title
+              ? `Now: ${ch.now.title}`
+              : ch.group,
+          isLive: true,
+          sources,
+          initialSourceIdx: 0,
+          startPositionMs: 0,
+          externalSubtitles: [],
+          activeChannelId: ch.id,
+          liveMatchOverlay: matchOverlay ?? null,
+        });
+      };
+      const stalkerUrl = baseSources.find((s) =>
+        s.url.startsWith("stalker://"),
+      )?.url;
+      if (stalkerUrl) {
+        void resolveStalkerStreamUrl(
+          stalkerUrl,
+          useBhavinSettings.getState().stalkerMac,
+        ).then((url) => {
+          launch(
+            url
+              ? baseSources.map((s) =>
+                  s.url.startsWith("stalker://") ? { ...s, url } : s,
+                )
+              : baseSources,
+          );
+        });
+        return;
+      }
+      launch(baseSources);
     },
     [recordIptvRecent],
   );
@@ -2837,6 +2964,30 @@ export default function BhavinWatchTabScreen() {
                       </Pressable>
                     );
                   })()}
+                <Pressable
+                  onPress={() => setChannelEditorOpen(true)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: "#1b1f2e",
+                    borderWidth: 1,
+                    borderColor: "#a78bfa",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#ddd6fe",
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    ✎ Edit Channels
+                  </Text>
+                </Pressable>
                 <Pressable
                   onPress={() => setCategoryBuilderOpen(true)}
                   style={{
@@ -5889,6 +6040,29 @@ export default function BhavinWatchTabScreen() {
                       </Text>
                     </View>
                   ) : null}
+                  {mdblistRatings.map((r) => (
+                    <View
+                      key={r.source}
+                      style={{
+                        backgroundColor: "#1e293b",
+                        paddingHorizontal: 7,
+                        paddingVertical: 2.5,
+                        borderRadius: 6,
+                        borderWidth: 1,
+                        borderColor: "#334155",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#cbd5e1",
+                          fontSize: 10,
+                          fontWeight: "900",
+                        }}
+                      >
+                        {r.label} {r.value}
+                      </Text>
+                    </View>
+                  ))}
                   {detailMeta?.ratings?.erdbPoster && (
                     <View
                       style={{
@@ -6697,6 +6871,15 @@ export default function BhavinWatchTabScreen() {
       </Modal>
 
       {/* ==================== v6.0 PREMIUM MODALS: CATEGORY BUILDER, MULTI-HIDE, 20 SAVED MULTIVIEW, ACTOR FILMOGRAPHY & SMARTTUBE ==================== */}
+      <BhavinChannelEditorModal
+        visible={channelEditorOpen}
+        channels={channels}
+        overrides={iptvChannelOverrides}
+        onSave={setIptvChannelOverride}
+        onClear={clearIptvChannelOverride}
+        onClose={() => setChannelEditorOpen(false)}
+      />
+
       <BhavinCategoryBuilderModal
         visible={categoryBuilderOpen}
         channels={visibleChannels}
@@ -6831,6 +7014,10 @@ export default function BhavinWatchTabScreen() {
                 if (traktItem) {
                   void traktScrobbleStop(traktItem, posMs, durMs);
                 }
+                const simklItem = simklItemFromKey(key);
+                if (simklItem) {
+                  void simklScrobbleStop(simklItem, posMs, durMs);
+                }
               }
             : undefined
         }
@@ -6840,6 +7027,10 @@ export default function BhavinWatchTabScreen() {
                 const traktItem = traktItemFromKey(playerState.cinemaResumeKey);
                 if (traktItem) {
                   void traktScrobbleProgress(traktItem, posMs, durMs);
+                }
+                const simklItem = simklItemFromKey(playerState.cinemaResumeKey);
+                if (simklItem) {
+                  void simklScrobbleProgress(simklItem, posMs, durMs);
                 }
               }
             : undefined

@@ -83,12 +83,20 @@ import {
 import { nuvioCloudSignIn, nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { playTracks } from "@/services/player";
 import {
+  resolveSimklClientId,
+  SIMKL_HAS_BUILTIN_APP,
+  type SimklDeviceCode,
+  simklPollDeviceToken,
+  simklStartDeviceAuth,
+} from "@/services/simkl";
+import {
   TRAKT_HAS_BUILTIN_APP,
   traktFetchProfile,
   traktPollDeviceToken,
   traktStartDeviceAuth,
   traktSyncDashboard,
 } from "@/services/trakt";
+import useApp, { TRACK_CACHE_COUNTS } from "@/stores/app";
 import useAudiobookshelf from "@/stores/audiobookshelf";
 import useAudioMuse from "@/stores/audioMuse";
 import useAuth from "@/stores/auth";
@@ -338,6 +346,15 @@ export default function BhavinSuperHubScreen() {
   const [unlockPromptVisible, setUnlockPromptVisible] = useState(false);
   const [unlockPinDraft, setUnlockPinDraft] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [profileName, setProfileName] = useState("");
+  const [profileKids, setProfileKids] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [stalkerUrlDraft, setStalkerUrlDraft] = useState("");
+  const [stalkerMacDraft, setStalkerMacDraft] = useState("");
+  const [stalkerMsg, setStalkerMsg] = useState<string | null>(null);
+  const [simklCode, setSimklCode] = useState<SimklDeviceCode | null>(null);
+  const [simklBusy, setSimklBusy] = useState(false);
+  const [simklMsg, setSimklMsg] = useState<string | null>(null);
 
   // TiviMate AFR + Nuvio IntroDB + Xtream + EPG Offset
   const afrEnabled = useBhavinSettings((s) => s.afrEnabled);
@@ -360,6 +377,27 @@ export default function BhavinSuperHubScreen() {
   const setIptvCleanChannelNames = useBhavinSettings(
     (s) => s.setIptvCleanChannelNames,
   );
+  const bhavinProfiles = useBhavinSettings((s) => s.bhavinProfiles);
+  const activeBhavinProfileId = useBhavinSettings(
+    (s) => s.activeBhavinProfileId,
+  );
+  const addBhavinProfile = useBhavinSettings((s) => s.addBhavinProfile);
+  const removeBhavinProfile = useBhavinSettings((s) => s.removeBhavinProfile);
+  const selectBhavinProfile = useBhavinSettings((s) => s.selectBhavinProfile);
+  const stalkerPortalUrl = useBhavinSettings((s) => s.stalkerPortalUrl);
+  const stalkerMac = useBhavinSettings((s) => s.stalkerMac);
+  const setStalkerConfig = useBhavinSettings((s) => s.setStalkerConfig);
+  const simklClientId = useBhavinSettings((s) => s.simklClientId);
+  const setSimklClientId = useBhavinSettings((s) => s.setSimklClientId);
+  const simklAccessToken = useBhavinSettings((s) => s.simklAccessToken);
+  const setSimklSession = useBhavinSettings((s) => s.setSimklSession);
+  const clearSimklAuth = useBhavinSettings((s) => s.clearSimklAuth);
+  const mdblistApiKey = useBhavinSettings((s) => s.mdblistApiKey);
+  const setMdblistApiKey = useBhavinSettings((s) => s.setMdblistApiKey);
+  const lyricsOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
+  const setLyricsOffsetMs = useBhavinSettings((s) => s.setLyricsOffsetMs);
+  const trackCacheCount = useApp((s) => s.trackCacheCount);
+  const setTrackCacheCount = useApp((s) => s.setTrackCacheCount);
   const xtreamHost = useBhavinSettings((s) => s.xtreamHost);
   const xtreamUser = useBhavinSettings((s) => s.xtreamUser);
   const xtreamPass = useBhavinSettings((s) => s.xtreamPass);
@@ -623,6 +661,42 @@ export default function BhavinSuperHubScreen() {
     },
     [parentalPinEnabled, parentalPinHash, setIptvLockAdult],
   );
+
+  useEffect(() => {
+    setStalkerUrlDraft(stalkerPortalUrl);
+    setStalkerMacDraft(stalkerMac);
+  }, [stalkerPortalUrl, stalkerMac]);
+
+  useEffect(() => {
+    if (!simklCode) return;
+    let cancelled = false;
+    const expiresAt = Date.now() + simklCode.expiresInSec * 1000;
+    const timer = setInterval(async () => {
+      if (cancelled) return;
+      if (Date.now() > expiresAt) {
+        setSimklCode(null);
+        setSimklMsg("Simkl code expired. Try again.");
+        return;
+      }
+      const res = await simklPollDeviceToken(
+        useBhavinSettings.getState().simklClientId,
+        simklCode.deviceCode,
+      );
+      if (cancelled) return;
+      if (res.status === "ok" && res.accessToken) {
+        setSimklSession(res.accessToken);
+        setSimklCode(null);
+        setSimklMsg("Connected to Simkl.");
+      } else if (res.status === "error") {
+        setSimklCode(null);
+        setSimklMsg(res.error ?? "Simkl login failed.");
+      }
+    }, Math.max(5, simklCode.intervalSec) * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [simklCode, setSimklSession]);
 
   const handleCreatePromptMix = useCallback(
     async (rawPrompt?: string) => {
@@ -3959,6 +4033,640 @@ export default function BhavinSuperHubScreen() {
                     }
                   </Text>
                 ) : null}
+              </View>
+            </View>
+          )}
+
+          {/* User Profiles & Kids Mode */}
+          {ctrlMatches("profiles kids child family user switch") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  IMPLAYER + REELY · USER PROFILES
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Profiles & Kids Mode
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Tap a profile to switch. A Kids profile always keeps the Adult
+                  Content Lock on.
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                {bhavinProfiles.map((p) => {
+                  const active = p.id === activeBhavinProfileId;
+                  return (
+                    <Pressable
+                      key={p.id}
+                      onPress={() => {
+                        selectBhavinProfile(p.id);
+                        setProfileMsg(
+                          `Switched to ${p.name}${p.kids ? " · Kids mode: adult content locked" : ""}`,
+                        );
+                      }}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        backgroundColor: active ? p.color : "#0e1015",
+                        borderWidth: 1,
+                        borderColor: active ? p.color : "#262c3c",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? "#000" : "#e5e7eb",
+                          fontSize: 11.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {p.name}
+                        {p.kids ? " · Kids" : ""}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {activeBhavinProfileId !== "main" ? (
+                <Pressable
+                  onPress={() => {
+                    removeBhavinProfile(activeBhavinProfileId);
+                    setProfileMsg("Profile removed.");
+                  }}
+                  style={{
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#1f2937",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#f87171",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Remove Active Profile
+                  </Text>
+                </Pressable>
+              ) : null}
+              <View
+                style={{ flexDirection: "row", gap: 8, alignItems: "center" }}
+              >
+                <TextInput
+                  value={profileName}
+                  onChangeText={setProfileName}
+                  placeholder="New profile name"
+                  placeholderTextColor="#6b7280"
+                  style={{
+                    flex: 1,
+                    backgroundColor: "#0e1015",
+                    color: "#fff",
+                    borderRadius: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    fontSize: 12,
+                    borderWidth: 1,
+                    borderColor: "#252b3b",
+                  }}
+                />
+                <Pressable
+                  onPress={() => setProfileKids(!profileKids)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: profileKids ? "#7c3aed" : "#1f2937",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: profileKids ? "#fff" : "#cbd5e1",
+                      fontSize: 11.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Kids {profileKids ? "ON" : "OFF"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const res = addBhavinProfile(profileName, profileKids);
+                    setProfileMsg(res.message);
+                    if (res.ok) {
+                      setProfileName("");
+                      setProfileKids(false);
+                    }
+                  }}
+                  disabled={!profileName.trim()}
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#10b981",
+                    opacity: profileName.trim() ? 1 : 0.5,
+                  }}
+                >
+                  <Text
+                    style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                  >
+                    Add
+                  </Text>
+                </Pressable>
+              </View>
+              {profileMsg ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {profileMsg}
+                </Text>
+              ) : null}
+            </View>
+          )}
+
+          {/* Stalker / Ministra Portal */}
+          {ctrlMatches("stalker ministra portal mac") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: stalkerPortalUrl ? "#10b981" : "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  NUVIO + IPTV · STALKER / MINISTRA PORTAL
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Stalker Portal Source
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Load live channels from a Stalker or Ministra portal. Enter
+                  the portal URL and the MAC address your provider gave you. Tap
+                  Save, then open Live TV and refresh.
+                </Text>
+              </View>
+              <TextInput
+                value={stalkerUrlDraft}
+                onChangeText={setStalkerUrlDraft}
+                placeholder="http://portal.example.com:8080"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+              <TextInput
+                value={stalkerMacDraft}
+                onChangeText={setStalkerMacDraft}
+                placeholder="MAC address e.g. 00:1A:79:00:00:00"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable
+                  onPress={() => {
+                    setStalkerConfig(
+                      stalkerUrlDraft.trim(),
+                      stalkerMacDraft.trim(),
+                    );
+                    setStalkerMsg(
+                      "Saved. Open Live TV and refresh to load portal channels.",
+                    );
+                  }}
+                  disabled={!stalkerUrlDraft.trim() || !stalkerMacDraft.trim()}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 10,
+                    borderRadius: 10,
+                    backgroundColor: "#10b981",
+                    alignItems: "center",
+                    opacity:
+                      stalkerUrlDraft.trim() && stalkerMacDraft.trim()
+                        ? 1
+                        : 0.5,
+                  }}
+                >
+                  <Text
+                    style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                  >
+                    Save Portal
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setStalkerConfig("", "");
+                    setStalkerUrlDraft("");
+                    setStalkerMacDraft("");
+                    setStalkerMsg("Stalker portal cleared.");
+                  }}
+                  style={{
+                    paddingHorizontal: 14,
+                    justifyContent: "center",
+                    borderRadius: 10,
+                    backgroundColor: "#1f2937",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#f87171",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Clear
+                  </Text>
+                </Pressable>
+              </View>
+              {stalkerMsg ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {stalkerMsg}
+                </Text>
+              ) : null}
+            </View>
+          )}
+
+          {/* Simkl Sync */}
+          {ctrlMatches("simkl scrobble anime sync") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: simklAccessToken ? "#10b981" : "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  SIMKL · SCROBBLE & PROGRESS
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Simkl Sync
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  {SIMKL_HAS_BUILTIN_APP
+                    ? "Sends movie and episode progress to Simkl while you watch. Tap Login with Simkl and approve the code on simkl.com/pin."
+                    : "Sends movie and episode progress to Simkl while you watch. Create a free Simkl API app at simkl.com/settings/developer with the device/PIN flow, then paste its Client ID."}
+                </Text>
+              </View>
+              {simklAccessToken ? (
+                <>
+                  <Text style={{ color: "#a7f3d0", fontSize: 12.5 }}>
+                    Connected to Simkl
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      clearSimklAuth();
+                      setSimklMsg("Disconnected from Simkl.");
+                    }}
+                    style={{
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                      backgroundColor: "#1f2937",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#f87171",
+                        fontSize: 12,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Disconnect Simkl
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  {!SIMKL_HAS_BUILTIN_APP ? (
+                    <TextInput
+                      value={simklClientId}
+                      onChangeText={setSimklClientId}
+                      placeholder="Simkl Client ID"
+                      placeholderTextColor="#6b7280"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={{
+                        backgroundColor: "#0e1015",
+                        color: "#fff",
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        fontSize: 12,
+                        borderWidth: 1,
+                        borderColor: "#252b3b",
+                      }}
+                    />
+                  ) : null}
+                  <Pressable
+                    disabled={simklBusy || !resolveSimklClientId(simklClientId)}
+                    onPress={async () => {
+                      setSimklBusy(true);
+                      setSimklMsg(null);
+                      const res = await simklStartDeviceAuth(
+                        useBhavinSettings.getState().simklClientId,
+                      );
+                      setSimklBusy(false);
+                      if (!res.ok || !res.code) {
+                        setSimklMsg(res.error ?? "Simkl login failed.");
+                        return;
+                      }
+                      setSimklCode(res.code);
+                      setSimklMsg(
+                        `Enter code ${res.code.userCode} on simkl.com/pin. This screen checks automatically.`,
+                      );
+                      Linking.openURL(res.code.verificationUriComplete).catch(
+                        () => {},
+                      );
+                    }}
+                    style={{
+                      paddingVertical: 10,
+                      borderRadius: 10,
+                      backgroundColor: "#10b981",
+                      alignItems: "center",
+                      opacity:
+                        simklBusy || !resolveSimklClientId(simklClientId)
+                          ? 0.5
+                          : 1,
+                    }}
+                  >
+                    <Text
+                      style={{ color: "#000", fontSize: 12, fontWeight: "900" }}
+                    >
+                      {simklBusy ? "Starting..." : "Login with Simkl"}
+                    </Text>
+                  </Pressable>
+                  {simklCode ? (
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 18,
+                        fontWeight: "900",
+                        textAlign: "center",
+                        letterSpacing: 1,
+                      }}
+                    >
+                      {simklCode.userCode}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+              {simklMsg ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {simklMsg}
+                </Text>
+              ) : null}
+            </View>
+          )}
+
+          {/* MDBList Ratings */}
+          {ctrlMatches(
+            "mdblist ratings imdb rt tomato metacritic letterboxd",
+          ) && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: mdblistApiKey.trim() ? "#10b981" : "#242938",
+                gap: 10,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  NUVIO · MDBLIST RATINGS
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  MDBList Ratings
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Add your free MDBList API key to show IMDb, RT, Metacritic,
+                  Trakt and Letterboxd ratings on movie and series pages. The
+                  key stays on this device and is left out of backups.
+                </Text>
+              </View>
+              <TextInput
+                value={mdblistApiKey}
+                onChangeText={setMdblistApiKey}
+                placeholder="MDBList API key"
+                placeholderTextColor="#6b7280"
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                style={{
+                  backgroundColor: "#0e1015",
+                  color: "#fff",
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  fontSize: 12,
+                  borderWidth: 1,
+                  borderColor: "#252b3b",
+                }}
+              />
+            </View>
+          )}
+
+          {/* Music Tools: Lyrics Offset & Queue Pre-cache */}
+          {ctrlMatches("music tools lyrics offset queue pre-cache cache") && (
+            <View
+              style={{
+                backgroundColor: "#161922",
+                borderRadius: 16,
+                padding: 15,
+                borderWidth: 1,
+                borderColor: "#242938",
+                gap: 11,
+              }}
+            >
+              <View>
+                <Text
+                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
+                >
+                  SYMFONIUM + PLEXAMP · MUSIC TOOLS
+                </Text>
+                <Text
+                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
+                >
+                  Lyrics Offset & Queue Pre-cache
+                </Text>
+                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
+                  Shift synced lyrics when they run early or late, and pick how
+                  many upcoming tracks stay ready on this device.
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
+                    Lyrics offset
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Positive shows lines later. Current:{" "}
+                    {(lyricsOffsetMs / 1000).toFixed(2)}s
+                  </Text>
+                </View>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  <Pressable
+                    onPress={() => setLyricsOffsetMs(lyricsOffsetMs - 500)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: 9,
+                      backgroundColor: "#1f2937",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      -0.5s
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setLyricsOffsetMs(0)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: 9,
+                      backgroundColor: "#1f2937",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#cbd5e1",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      0
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setLyricsOffsetMs(lyricsOffsetMs + 500)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: 9,
+                      backgroundColor: "#1f2937",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      +0.5s
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+              <View style={{ gap: 6 }}>
+                <Text
+                  style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                >
+                  Pre-cache next tracks
+                </Text>
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+                >
+                  {TRACK_CACHE_COUNTS.map((n) => {
+                    const active = trackCacheCount === n;
+                    return (
+                      <Pressable
+                        key={n}
+                        onPress={() => setTrackCacheCount(n)}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          backgroundColor: active ? "#10b981" : "#0e1015",
+                          borderWidth: 1,
+                          borderColor: active ? "#10b981" : "#262c3c",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: active ? "#000" : "#e5e7eb",
+                            fontSize: 11.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          {n} tracks
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
             </View>
           )}

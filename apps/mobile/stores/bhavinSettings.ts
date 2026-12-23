@@ -7,12 +7,26 @@ import {
   type BhavinAudioOutputKind,
   getActiveBhavinAudioOutput,
 } from "@/modules/bhavin-dsp";
+import {
+  type BhavinChannelOverride,
+  type BhavinChannelOverrideMap,
+  setChannelOverride,
+} from "@/services/bhavinChannelTools";
 import { hashParentalPin } from "@/services/bhavinParentalPin";
+import {
+  type BhavinProfile,
+  createBhavinProfile,
+  defaultBhavinProfiles,
+  isKidsProfile,
+  MAIN_PROFILE_ID,
+  removeBhavinProfile as removeProfileFromList,
+} from "@/services/bhavinProfiles";
 import {
   type BhavinStreamHealthMap,
   recordStreamHealth,
 } from "@/services/bhavinStreamRedundancy";
 import createSelectors from "@/utils/createSelectors";
+import { clampUserLyricsOffsetMs } from "@/utils/lyrics";
 
 export type BhavinAudioOutputMode = "pcm_32_192" | "hires_flac";
 export type BhavinVideoAspectPref = "stretch" | "zoom" | "fit";
@@ -178,6 +192,15 @@ interface BhavinSettingsStore {
   parentalPinEnabled: boolean;
   haWebhookUrl: string;
   haWebhookEnabled: boolean;
+  iptvChannelOverrides: BhavinChannelOverrideMap;
+  bhavinProfiles: BhavinProfile[];
+  activeBhavinProfileId: string;
+  stalkerPortalUrl: string;
+  stalkerMac: string;
+  simklClientId: string;
+  simklAccessToken: string;
+  mdblistApiKey: string;
+  lyricsOffsetMs: number;
   iptvMergeAcePlaylist: boolean;
   iptvEpgOffsetHours: number;
   iptvCustomUserAgent: string;
@@ -301,6 +324,20 @@ interface BhavinSettingsStore {
   setParentalPinEnabled: (v: boolean) => void;
   setHaWebhookUrl: (url: string) => void;
   setHaWebhookEnabled: (v: boolean) => void;
+  addBhavinProfile: (
+    name: string,
+    kids: boolean,
+  ) => { ok: boolean; message: string };
+  removeBhavinProfile: (id: string) => void;
+  selectBhavinProfile: (id: string) => void;
+  setStalkerConfig: (portalUrl: string, mac: string) => void;
+  setIptvChannelOverride: (id: string, patch: BhavinChannelOverride) => void;
+  clearIptvChannelOverride: (id: string) => void;
+  setSimklClientId: (clientId: string) => void;
+  setSimklSession: (accessToken: string) => void;
+  clearSimklAuth: () => void;
+  setMdblistApiKey: (apiKey: string) => void;
+  setLyricsOffsetMs: (ms: number) => void;
   setIptvMergeAcePlaylist: (v: boolean) => void;
   setIptvEpgOffsetHours: (h: number) => void;
   setIptvCustomUserAgent: (ua: string) => void;
@@ -450,6 +487,15 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       parentalPinEnabled: false,
       haWebhookUrl: "",
       haWebhookEnabled: false,
+      iptvChannelOverrides: {},
+      bhavinProfiles: defaultBhavinProfiles(),
+      activeBhavinProfileId: MAIN_PROFILE_ID,
+      stalkerPortalUrl: "",
+      stalkerMac: "",
+      simklClientId: "",
+      simklAccessToken: "",
+      mdblistApiKey: "",
+      lyricsOffsetMs: 0,
       iptvMergeAcePlaylist: true,
       iptvEpgOffsetHours: 0,
       iptvCustomUserAgent: "",
@@ -635,6 +681,61 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         set({ iptvCustomUserAgent }),
       setIptvCleanChannelNames: (iptvCleanChannelNames) =>
         set({ iptvCleanChannelNames }),
+      addBhavinProfile: (name, kids) => {
+        const existing = get().bhavinProfiles;
+        const res = createBhavinProfile(name, kids, existing);
+        if (!res.profile) {
+          return { ok: false, message: res.error ?? "Could not add profile." };
+        }
+        set({ bhavinProfiles: [...existing, res.profile] });
+        return { ok: true, message: `Profile "${res.profile.name}" added.` };
+      },
+      removeBhavinProfile: (id) =>
+        set((s) => {
+          const res = removeProfileFromList(
+            s.bhavinProfiles,
+            s.activeBhavinProfileId,
+            id,
+          );
+          return {
+            bhavinProfiles: res.profiles,
+            activeBhavinProfileId: res.activeId,
+          };
+        }),
+      selectBhavinProfile: (id) =>
+        set((s) => {
+          if (!s.bhavinProfiles.some((p) => p.id === id)) return {};
+          return {
+            activeBhavinProfileId: id,
+            ...(isKidsProfile(s.bhavinProfiles, id)
+              ? { iptvLockAdult: true }
+              : {}),
+          };
+        }),
+      setStalkerConfig: (stalkerPortalUrl, stalkerMac) =>
+        set({ stalkerPortalUrl, stalkerMac }),
+      setIptvChannelOverride: (id, patch) =>
+        set((s) => ({
+          iptvChannelOverrides: setChannelOverride(
+            s.iptvChannelOverrides,
+            id,
+            patch,
+          ),
+        })),
+      clearIptvChannelOverride: (id) =>
+        set((s) => ({
+          iptvChannelOverrides: setChannelOverride(
+            s.iptvChannelOverrides,
+            id,
+            {},
+          ),
+        })),
+      setSimklClientId: (simklClientId) => set({ simklClientId }),
+      setSimklSession: (simklAccessToken) => set({ simklAccessToken }),
+      clearSimklAuth: () => set({ simklAccessToken: "" }),
+      setMdblistApiKey: (mdblistApiKey) => set({ mdblistApiKey }),
+      setLyricsOffsetMs: (ms) =>
+        set({ lyricsOffsetMs: clampUserLyricsOffsetMs(ms) }),
       setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
         set({ xtreamHost, xtreamUser, xtreamPass }),
       toggleIptvFavorite: (channelId) =>

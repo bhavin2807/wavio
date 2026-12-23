@@ -1,5 +1,8 @@
 import {
+  applyChannelOverrides,
   cleanChannelList,
+  normaliseChannelOverride,
+  setChannelOverride,
   stripChannelTags,
 } from "@/services/bhavinChannelTools";
 import type { BhavinIptvChannel } from "@/services/bhavinMediaHub";
@@ -25,6 +28,41 @@ describe("bhavin channel name cleanup", () => {
     expect(stripChannelTags("4K")).toBe("4K");
     expect(stripChannelTags("News 24")).toBe("News 24");
     expect(stripChannelTags("")).toBe("");
+  });
+
+  it("applies name, number and logo overrides if valid", () => {
+    expect(normaliseChannelOverride({})).toEqual({});
+    expect(
+      normaliseChannelOverride({
+        name: "  My TV ",
+        num: 12.6,
+        logo: "ftp://x",
+      }),
+    ).toEqual({ name: "My TV", num: 13 });
+    expect(
+      normaliseChannelOverride({ logo: "https://cdn.example.com/a.png" }),
+    ).toEqual({ logo: "https://cdn.example.com/a.png" });
+    const map = setChannelOverride({}, "ch1", {
+      name: "My TV",
+      num: 7,
+    });
+    expect(map).toEqual({ ch1: { name: "My TV", num: 7 } });
+    expect(setChannelOverride(map, "ch1", {})).toEqual({});
+    const ch = {
+      id: "ch1",
+      num: 1,
+      name: "Old",
+      group: "Hindi",
+      logo: "",
+      tvgId: "",
+      quality: "HD",
+      streams: [],
+      backupCount: 0,
+    } satisfies BhavinIptvChannel;
+    const out = applyChannelOverrides([ch], map);
+    expect(out[0].name).toBe("My TV");
+    expect(out[0].num).toBe(7);
+    expect(out[0].logo).toBe("");
   });
 
   it("cleans a channel list without changing other fields", () => {
