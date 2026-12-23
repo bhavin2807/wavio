@@ -1,7 +1,5 @@
 name: Deploy Bhavin iPhone & iPad Web App (PWA)
 
-# Runs on standard GitHub-hosted runners, which are free for public repos.
-# Keep this repo public: private-repo minutes were blocked by billing on 2026-12-22.
 on:
   workflow_dispatch:
   push:
@@ -12,111 +10,38 @@ on:
 
 permissions:
   contents: read
-  pages: write
   id-token: write
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
-      - name: Assemble iPhone & iPad PWA bundle
-        env:
-          NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
-        run: |
-          mkdir -p pwa-dist/assets
-          cp desktop/assets/icon.png pwa-dist/assets/icon.png
-          cp desktop/renderer/style.css pwa-dist/style.css
-          cp desktop/renderer/app.js pwa-dist/app.js
-          sed -i 's|\.\./assets/icon\.png|assets/icon.png|g' pwa-dist/app.js
-
-          cat > pwa-dist/manifest.webmanifest <<'EOF'
-          {
-            "name": "Bhavin Super-App",
-            "short_name": "Bhavin",
-            "start_url": "./",
-            "display": "standalone",
-            "background_color": "#0c0e13",
-            "theme_color": "#10b981",
-            "icons": [
-              { "src": "assets/icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }
-            ]
-          }
-          EOF
-
-          python3 - <<'PY'
-          import json, os, pathlib
-          html = pathlib.Path("desktop/renderer/index.html").read_text(encoding="utf-8")
-          html = html.replace("../assets/icon.png", "assets/icon.png")
-          html = html.replace(
-              '<script src="../node_modules/hls.js/dist/hls.min.js"></script>',
-              '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>'
-          )
-          html = html.replace(
-              '<script src="../node_modules/mpegts.js/dist/mpegts.js"></script>',
-              '<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>'
-          )
-          pwa_head = """
-            <meta name="apple-mobile-web-app-capable" content="yes" />
-            <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-            <meta name="apple-mobile-web-app-title" content="Bhavin" />
-            <meta name="theme-color" content="#0c0e13" />
-            <link rel="apple-touch-icon" href="assets/icon.png" />
-            <link rel="manifest" href="manifest.webmanifest" />
-            <script>window.BHAVIN_PWA_CONFIG = """ + json.dumps({
-                "edition": "friends",
-                "nuvioAnonKey": os.environ.get("NUVIO_KEY", ""),
-                "autoUser": "",
-                "autoPass": "",
-            }) + """;</script>
-          """
-          html = html.replace("</head>", pwa_head + "\n</head>", 1)
-          pathlib.Path("pwa-dist/index.html").write_text(html, encoding="utf-8")
-          PY
-          ls -la pwa-dist
-
-      - name: Enable GitHub Pages if needed
-        env:
-          GH_TOKEN: ${{ secrets.BADGE_PAT }}
-        run: |
-          set -euo pipefail
-          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/pages"
-          status=$(curl -sS -o /tmp/pages.json -w "%{http_code}" \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" "$api")
-          if [ "$status" = "200" ]; then
-            echo "GitHub Pages is already enabled."
-            exit 0
-          fi
-          status=$(curl -sS -o /tmp/pages-create.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d '{"build_type":"workflow"}' "$api")
-          if [ "$status" = "201" ] || [ "$status" = "409" ]; then
-            echo "GitHub Pages is enabled for this repository."
-            exit 0
-          fi
-          message=$(python3 -c 'import json; print(json.load(open("/tmp/pages-create.json")).get("message","unknown error"))')
-          echo "::error title=Pages enable::HTTP ${status}: ${message}"
-          exit 1
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - id: auth
+        uses: google-github-actions/auth@v2
         with:
-          path: pwa-dist
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          create_credentials_file: false
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Probe Firebase Hosting access
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          project_id=$(jq -r '.project_info.project_id' apps/mobile/google-services.json)
+          echo "project=$project_id"
+          status=$(curl -sS -o /tmp/sites.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            "https://firebasehosting.googleapis.com/v1beta1/projects/${project_id}/sites")
+          echo "HTTP $status"
+          head -c 800 /tmp/sites.json
+          echo
+          if [ "$status" != "200" ]; then
+            msg=$(python3 -c 'import json; d=json.load(open("/tmp/sites.json")); print(d.get("error",{}).get("message","unknown"))')
+            echo "::error title=Hosting probe::HTTP ${status}: ${msg}"
+            exit 1
+          fi
+          echo "::notice title=Hosting probe::HTTP 200"
