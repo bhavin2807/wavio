@@ -10,7 +10,10 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+
+concurrency:
+  group: "bhavin-pwa"
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
@@ -18,30 +21,87 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - id: auth
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
-          create_credentials_file: false
-
-      - name: Probe Firebase Hosting access
+      - name: Assemble iPhone & iPad PWA bundle
         env:
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          NUVIO_KEY: ${{ secrets.NUVIO_ANON_KEY }}
         run: |
-          project_id=$(jq -r '.project_info.project_id' apps/mobile/google-services.json)
-          echo "project=$project_id"
-          status=$(curl -sS -o /tmp/sites.json -w "%{http_code}" \
-            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-            "https://firebasehosting.googleapis.com/v1beta1/projects/${project_id}/sites")
-          echo "HTTP $status"
-          head -c 800 /tmp/sites.json
-          echo
-          if [ "$status" != "200" ]; then
-            msg=$(python3 -c 'import json; d=json.load(open("/tmp/sites.json")); print(d.get("error",{}).get("message","unknown"))')
-            echo "::error title=Hosting probe::HTTP ${status}: ${msg}"
+          mkdir -p pwa-dist/assets
+          cp desktop/assets/icon.png pwa-dist/assets/icon.png
+          cp desktop/renderer/style.css pwa-dist/style.css
+          cp desktop/renderer/app.js pwa-dist/app.js
+          sed -i 's|\.\./assets/icon\.png|assets/icon.png|g' pwa-dist/app.js
+
+          cat > pwa-dist/manifest.webmanifest <<'EOF'
+          {
+            "name": "Bhavin Super-App",
+            "short_name": "Bhavin",
+            "start_url": "./",
+            "display": "standalone",
+            "background_color": "#0c0e13",
+            "theme_color": "#10b981",
+            "icons": [
+              { "src": "assets/icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }
+            ]
+          }
+          EOF
+
+          python3 - <<'PY'
+          import json, os, pathlib
+          html = pathlib.Path("desktop/renderer/index.html").read_text(encoding="utf-8")
+          html = html.replace("../assets/icon.png", "assets/icon.png")
+          html = html.replace(
+              '<script src="../node_modules/hls.js/dist/hls.min.js"></script>',
+              '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>'
+          )
+          html = html.replace(
+              '<script src="../node_modules/mpegts.js/dist/mpegts.js"></script>',
+              '<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>'
+          )
+          pwa_head = """
+            <meta name="apple-mobile-web-app-capable" content="yes" />
+            <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+            <meta name="apple-mobile-web-app-title" content="Bhavin" />
+            <meta name="theme-color" content="#0c0e13" />
+            <link rel="apple-touch-icon" href="assets/icon.png" />
+            <link rel="manifest" href="manifest.webmanifest" />
+            <script>window.BHAVIN_PWA_CONFIG = """ + json.dumps({
+                "edition": "friends",
+                "nuvioAnonKey": os.environ.get("NUVIO_KEY", ""),
+                "autoUser": "",
+                "autoPass": "",
+            }) + """;</script>
+          """
+          html = html.replace("</head>", pwa_head + "\n</head>", 1)
+          pathlib.Path("pwa-dist/index.html").write_text(html, encoding="utf-8")
+          PY
+          ls -la pwa-dist
+
+      # No repo settings are needed. Without an account this deploys to a public
+      # ShipStatic link that lasts 3 days and the run summary has a free claim link
+      # to keep it. To make every deploy permanent on one fixed address, save a
+      # free API key as SHIP_TOKEN (https://my.shipstatic.com/api-key) and a
+      # ShipStatic subdomain such as bhavin.shipstatic.com as the SHIP_PWA_DOMAIN
+      # repository variable.
+      - name: Deploy PWA with ShipStatic
+        id: deploy
+        uses: shipstatic/action@v3
+        with:
+          token: ${{ secrets.SHIP_TOKEN }}
+          domain: ${{ vars.SHIP_PWA_DOMAIN }}
+          path: ./pwa-dist
+          github-token: ""
+
+      - name: Report PWA link
+        env:
+          PWA_URL: ${{ steps.deploy.outputs.url }}
+          PWA_EXPIRES: ${{ steps.deploy.outputs.expires }}
+        run: |
+          if [ -z "${PWA_URL}" ]; then
+            echo "::error title=Bhavin PWA::ShipStatic did not return a site URL"
             exit 1
           fi
-          echo "::notice title=Hosting probe::HTTP 200"
+          note="${PWA_URL}"
+          if [ -n "${PWA_EXPIRES}" ]; then
+            note="${note} (expires $(date -u -d "@${PWA_EXPIRES}" +%Y-%m-%dT%H:%MZ) unless claimed)"
+          fi
+          echo "::notice title=Bhavin PWA::${note}"
