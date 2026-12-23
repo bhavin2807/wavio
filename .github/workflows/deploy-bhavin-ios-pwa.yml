@@ -9,7 +9,7 @@ on:
       - ".github/workflows/deploy-bhavin-ios-pwa.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: "bhavin-pwa"
@@ -20,6 +20,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+
+      - name: Delete test gh-pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sS -o /dev/null -w "delete gh-pages: %{http_code}\n" -X DELETE \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/refs/heads/gh-pages"
 
       - name: Assemble iPhone & iPad PWA bundle
         env:
@@ -94,6 +103,7 @@ jobs:
       - name: Report PWA link
         env:
           PWA_URL: ${{ steps.deploy.outputs.url }}
+          PWA_CLAIM: ${{ steps.deploy.outputs.claim }}
           PWA_EXPIRES: ${{ steps.deploy.outputs.expires }}
         run: |
           if [ -z "${PWA_URL}" ]; then
@@ -103,5 +113,8 @@ jobs:
           note="${PWA_URL}"
           if [ -n "${PWA_EXPIRES}" ]; then
             note="${note} (expires $(date -u -d "@${PWA_EXPIRES}" +%Y-%m-%dT%H:%MZ) unless claimed)"
+          fi
+          if [ -n "${PWA_CLAIM}" ]; then
+            note="${note} | claim: ${PWA_CLAIM}"
           fi
           echo "::notice title=Bhavin PWA::${note}"
