@@ -76,18 +76,17 @@ jobs:
           PY
           ls -la pwa-dist
 
-      # No repo settings are needed. Without an account this deploys to a public
-      # ShipStatic link that lasts 3 days and the run summary has a free claim link
-      # to keep it. To make every deploy permanent on one fixed address, save a
-      # free API key as SHIP_TOKEN (https://my.shipstatic.com/api-key) and a
-      # ShipStatic subdomain such as bhavin.shipstatic.com as the SHIP_PWA_DOMAIN
-      # repository variable.
+      # Without the SHIP_TOKEN secret this deploys to a temporary public link (3
+      # days) with a free claim link in the run summary. Once the free ShipStatic
+      # API key is saved as the SHIP_TOKEN secret, every push deploys for good and
+      # links the fixed https://bhavin-pwa.shipstatic.com address. Set the
+      # SHIP_PWA_DOMAIN repository variable to use another ShipStatic subdomain.
       - name: Deploy PWA with ShipStatic
         id: deploy
         uses: shipstatic/action@v3
         with:
           token: ${{ secrets.SHIP_TOKEN }}
-          domain: ${{ vars.SHIP_PWA_DOMAIN }}
+          domain: ${{ secrets.SHIP_TOKEN != '' && (vars.SHIP_PWA_DOMAIN || 'bhavin-pwa.shipstatic.com') || '' }}
           path: ./pwa-dist
           github-token: ""
 
