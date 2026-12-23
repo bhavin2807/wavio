@@ -2624,6 +2624,7 @@ export default function BhavinWatchTabScreen() {
             setMode("cinema");
             void openCinemaDetail(card);
           }}
+          onDismissReminder={(id) => dismissIptvReminder(id)}
           onOpenMode={(nextMode) => {
             setPreviewChannel(null);
             setMode(nextMode);
@@ -4558,15 +4559,34 @@ export default function BhavinWatchTabScreen() {
                       }
                       style={{ width: 112, gap: 4 }}
                     >
-                      <Image
-                        source={wl.poster ? { uri: wl.poster } : undefined}
-                        style={{
-                          width: 112,
-                          height: 164,
-                          borderRadius: 10,
-                          backgroundColor: "#1b2130",
-                        }}
-                      />
+                      <View style={{ position: "relative" }}>
+                        <Image
+                          source={wl.poster ? { uri: wl.poster } : undefined}
+                          style={{
+                            width: 112,
+                            height: 164,
+                            borderRadius: 10,
+                            backgroundColor: "#1b2130",
+                          }}
+                        />
+                        <Pressable
+                          onPress={() => toggleWatchlist(wl)}
+                          hitSlop={6}
+                          style={{
+                            position: "absolute",
+                            top: 4,
+                            right: 4,
+                            width: 22,
+                            height: 22,
+                            borderRadius: 11,
+                            backgroundColor: "rgba(0,0,0,0.72)",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <X size={12} color="#fff" />
+                        </Pressable>
+                      </View>
                       <Text
                         numberOfLines={1}
                         style={{
@@ -6568,6 +6588,55 @@ export default function BhavinWatchTabScreen() {
                             : "＋ Simkl Watchlist"}
                         </Text>
                       </Pressable>
+                      {detailCard.type === "series" ? (
+                        <Pressable
+                          disabled={simklSyncBusy !== null}
+                          onPress={async () => {
+                            if (!detailCard || simklSyncBusy) return;
+                            setSimklSyncBusy("watching");
+                            const title = detailMeta?.name || detailCard.name;
+                            const res = await simklAddToList(
+                              {
+                                imdbId: detailMeta?.imdbId || detailCard.imdbId,
+                                fallbackId: detailCard.id,
+                                type: "series",
+                                title,
+                              },
+                              "watching",
+                            );
+                            setSimklSyncBusy(null);
+                            showDvrToast(
+                              res.ok
+                                ? `Added "${title}" to Simkl Watching.`
+                                : (res.error ?? "Could not update Simkl."),
+                            );
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 5,
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            borderRadius: 999,
+                            backgroundColor: WATCH_ACCENT_SOFT,
+                            borderWidth: 1,
+                            borderColor: WATCH_ACCENT,
+                            opacity: simklSyncBusy ? 0.6 : 1,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: WATCH_ACCENT_TEXT,
+                              fontSize: 11.5,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {simklSyncBusy === "watching"
+                              ? "Saving..."
+                              : "▶ Simkl Watching"}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                       {detailCard.type === "movie" ? (
                         <Pressable
                           disabled={simklSyncBusy !== null}

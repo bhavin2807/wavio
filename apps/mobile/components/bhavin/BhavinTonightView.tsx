@@ -9,6 +9,7 @@ import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import Star from "lucide-react-native/icons/star";
 import Tv from "lucide-react-native/icons/tv";
+import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -75,6 +76,7 @@ interface BhavinTonightViewProps {
   ) => void;
   onOpenCinema: (card: BhavinCinemaCard) => void;
   onOpenMode: (mode: BhavinTonightTargetMode) => void;
+  onDismissReminder: (id: string) => void;
 }
 
 function formatTime(unixSec: number): string {
@@ -139,6 +141,7 @@ export default function BhavinTonightView({
   onRecordChannel,
   onOpenCinema,
   onOpenMode,
+  onDismissReminder,
 }: BhavinTonightViewProps) {
   const hideScores = useBhavinSettings((s) => s.sportsHideScores);
   const setHideScores = useBhavinSettings((s) => s.setSportsHideScores);
@@ -465,6 +468,13 @@ export default function BhavinTonightView({
                   {r.title}
                 </Text>
               </View>
+              <Pressable
+                onPress={() => onDismissReminder(r.id)}
+                hitSlop={8}
+                style={{ padding: 4 }}
+              >
+                <X size={15} color="#fca5a5" />
+              </Pressable>
               <Play size={15} color="#f59e0b" fill="#f59e0b" />
             </Pressable>
           ))}

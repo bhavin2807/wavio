@@ -1,7 +1,7 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollView, type ScrollViewInstance } from "react-native";
+import { Pressable, ScrollView, type ScrollViewInstance } from "react-native";
 import LyricGroup, {
   LYRIC_GROUP_MIN_HEIGHT,
 } from "@/components/player/LyricGroup";
@@ -17,11 +17,13 @@ import { useLyricsLineIndex } from "@/hooks/player/useLyricsLineIndex";
 import type { StructuredLyrics } from "@/services/openSubsonic/types";
 import { seekTo } from "@/services/player";
 import useApp from "@/stores/app";
+import useBhavinSettings from "@/stores/bhavinSettings";
 import {
   agentAlign,
   getAgentForLine,
   isSyncedLyrics,
   type LyricLayers,
+  resolveLyricsOffsetMs,
 } from "@/utils/lyrics";
 
 const MANUAL_SCROLL_GRACE_MS = 4000;
@@ -51,7 +53,9 @@ export default function LyricsBody({
   const [containerHeight, setContainerHeight] = useState(0);
   const userScrollingUntilRef = useRef(0);
   const lineLayoutsRef = useRef<{ y: number; height: number }[]>([]);
-  const offsetMs = lyrics?.offset ?? 0;
+  const userOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
+  const setLyricsOffsetMs = useBhavinSettings((s) => s.setLyricsOffsetMs);
+  const offsetMs = resolveLyricsOffsetMs(lyrics?.offset ?? 0, userOffsetMs);
   const synced = isSyncedLyrics(lyrics);
   const karaokeEnabled = useApp((s) => s.karaokeEnabled);
   const karaokeWordFill = useApp((s) => s.karaokeWordFill);
@@ -91,6 +95,50 @@ export default function LyricsBody({
       className="flex-1"
       onLayout={(e) => setContainerHeight(e.nativeEvent.layout.height)}
     >
+      {lyrics && synced ? (
+        <Box className="flex-row items-center justify-center gap-2 pt-2">
+          <Pressable
+            onPress={() => setLyricsOffsetMs(userOffsetMs - 250)}
+            hitSlop={6}
+            style={{
+              backgroundColor: "rgba(255,255,255,0.10)",
+              borderRadius: 999,
+              paddingHorizontal: 12,
+              paddingVertical: 4,
+            }}
+          >
+            <Text className="text-white text-xs font-bold">−0.25s</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setLyricsOffsetMs(0)}
+            hitSlop={6}
+            style={{
+              backgroundColor: "rgba(255,255,255,0.10)",
+              borderRadius: 999,
+              paddingHorizontal: 12,
+              paddingVertical: 4,
+            }}
+          >
+            <Text className="text-white text-xs font-bold">
+              {userOffsetMs === 0
+                ? "Lyrics in sync"
+                : `Lyrics ${userOffsetMs > 0 ? "+" : ""}${(userOffsetMs / 1000).toFixed(2)}s`}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setLyricsOffsetMs(userOffsetMs + 250)}
+            hitSlop={6}
+            style={{
+              backgroundColor: "rgba(255,255,255,0.10)",
+              borderRadius: 999,
+              paddingHorizontal: 12,
+              paddingVertical: 4,
+            }}
+          >
+            <Text className="text-white text-xs font-bold">+0.25s</Text>
+          </Pressable>
+        </Box>
+      ) : null}
       <MaskedView
         style={{ flex: 1 }}
         maskElement={
