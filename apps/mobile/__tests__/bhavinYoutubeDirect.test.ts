@@ -161,4 +161,107 @@ describe("resolveDirectYouTubeStream", () => {
     expect(stream?.height).toBe(1080);
     expect(stream?.qualityLabel).toBe("FHD 1080P");
   });
+
+  it("uses the bundled VP9 decoder for 1080p when hardware VP9 is missing", async () => {
+    const payload = payloadWithFormats();
+    payload.streamingData.adaptiveFormats = [
+      {
+        itag: 248,
+        url: "https://v/vp9-1080",
+        mimeType: 'video/webm; codecs="vp09.00.40.08"',
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        bitrate: 2500000,
+      },
+      {
+        itag: 136,
+        url: "https://v/avc-720",
+        mimeType: 'video/mp4; codecs="avc1.4d401f"',
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate: 2000000,
+      },
+      {
+        itag: 140,
+        url: "https://a/aac",
+        mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+        bitrate: 128000,
+      },
+    ];
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => payload,
+    }) as unknown as typeof fetch;
+
+    const bundledVp9Caps: YouTubeVideoCapabilities = {
+      avc: { hardware: true, maxHeight: 1080, maxHeight60: 1080 },
+      hevc: { hardware: true, maxHeight: 1080, maxHeight60: 1080 },
+      vp9: {
+        hardware: false,
+        maxHeight: 1080,
+        maxHeight60: 720,
+        bundled: true,
+      },
+    };
+
+    const stream = await resolveDirectYouTubeStream(
+      "bundledVp91234",
+      2160,
+      bundledVp9Caps,
+    );
+
+    expect(stream?.videoUrl).toBe("https://v/vp9-1080");
+    expect(stream?.height).toBe(1080);
+    expect(stream?.qualityLabel).toBe("FHD 1080P");
+  });
+
+  it("keeps plain software decoders without a bundled codec at 720p", async () => {
+    const payload = payloadWithFormats();
+    payload.streamingData.adaptiveFormats = [
+      {
+        itag: 248,
+        url: "https://v/vp9-1080",
+        mimeType: 'video/webm; codecs="vp09.00.40.08"',
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        bitrate: 2500000,
+      },
+      {
+        itag: 136,
+        url: "https://v/avc-720",
+        mimeType: 'video/mp4; codecs="avc1.4d401f"',
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate: 2000000,
+      },
+      {
+        itag: 140,
+        url: "https://a/aac",
+        mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+        bitrate: 128000,
+      },
+    ];
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => payload,
+    }) as unknown as typeof fetch;
+
+    const softwareCaps: YouTubeVideoCapabilities = {
+      avc: { hardware: true, maxHeight: 1080, maxHeight60: 1080 },
+      vp9: { hardware: false, maxHeight: 1080, maxHeight60: 720 },
+    };
+
+    const stream = await resolveDirectYouTubeStream(
+      "plainSoft1234",
+      2160,
+      softwareCaps,
+    );
+
+    expect(stream?.videoUrl).toBe("https://v/avc-720");
+    expect(stream?.height).toBe(720);
+  });
 });

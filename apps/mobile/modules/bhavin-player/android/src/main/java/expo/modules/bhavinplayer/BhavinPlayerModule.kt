@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -56,6 +57,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -65,6 +67,15 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+private val BUNDLED_VIDEO_MIMES = setOf(
+  MimeTypes.VIDEO_H264,
+  MimeTypes.VIDEO_H265,
+  MimeTypes.VIDEO_VP8,
+  MimeTypes.VIDEO_VP9
+)
+
+private val BUNDLED_SOFTWARE_CODECS = setOf("avc", "hevc", "vp9")
 
 @UnstableApi
 @SuppressLint("ViewConstructor")
@@ -355,8 +366,22 @@ class BhavinNativeMediaPlayerView(
         .build()
     }
 
-    val renderersFactory = DefaultRenderersFactory(context)
-      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+    val hardwareVideoSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+      val decoders = MediaCodecSelector.DEFAULT.getDecoderInfos(
+        mimeType,
+        requiresSecureDecoder,
+        requiresTunnelingDecoder
+      )
+      if (!BUNDLED_VIDEO_MIMES.contains(mimeType)) {
+        decoders
+      } else {
+        decoders.filter { it.hardwareAccelerated }
+      }
+    }
+
+    val renderersFactory = NextRenderersFactory(context)
+      .setMediaCodecSelector(hardwareVideoSelector)
+      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
       .setEnableDecoderFallback(true)
 
     val audioAttrs = AudioAttributes.Builder()
@@ -1288,8 +1313,19 @@ class BhavinPlayerModule : Module() {
             bestSoftware = entry
           }
         }
-        val chosen = bestHardware ?: bestSoftware
-        if (chosen != null) root.put(family, chosen)
+        val chosen = bestHardware ?: if (family == "av1") bestSoftware else null
+        if (chosen != null) {
+          root.put(family, chosen)
+        } else if (family in BUNDLED_SOFTWARE_CODECS) {
+          root.put(
+            family,
+            JSONObject()
+              .put("hardware", false)
+              .put("maxHeight", 1080)
+              .put("maxHeight60", 720)
+              .put("bundled", true)
+          )
+        }
       }
     } catch (_: Throwable) {
     }

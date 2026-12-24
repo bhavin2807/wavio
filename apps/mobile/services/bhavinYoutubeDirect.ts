@@ -24,6 +24,7 @@ export interface YouTubeCodecCapability {
   hardware: boolean;
   maxHeight: number;
   maxHeight60?: number;
+  bundled?: boolean;
 }
 
 export type YouTubeVideoCapabilities = Partial<
@@ -180,11 +181,12 @@ function hardwareMaxHeight(
     fps > 45
       ? Math.min(cap.maxHeight, cap.maxHeight60 ?? cap.maxHeight)
       : cap.maxHeight;
-  return cap.hardware ? heightCap : Math.min(heightCap, 720);
+  return cap.hardware || cap.bundled ? heightCap : Math.min(heightCap, 720);
 }
 
 /**
- * Picks the best hardware-decodable video + AAC audio pair for ExoPlayer.
+ * Picks the best video + AAC audio pair: hardware decoders first, then
+ * the software decoders bundled in the app (1080p cap).
  * @param maxHeight 2160 for 4K Max, 1440, 1080, or 720.
  */
 export async function resolveDirectYouTubeStream(

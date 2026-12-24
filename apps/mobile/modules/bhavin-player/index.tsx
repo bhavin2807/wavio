@@ -51,6 +51,7 @@ export interface BhavinVideoCodecCapability {
   hardware: boolean;
   maxHeight: number;
   maxHeight60: number;
+  bundled?: boolean;
 }
 
 export type BhavinVideoCapabilities = Partial<
