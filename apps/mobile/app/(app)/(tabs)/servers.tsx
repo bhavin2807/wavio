@@ -74,10 +74,7 @@ import {
   runBhavinAutoBootstrap,
 } from "@/services/bhavinBootstrap";
 import { formatBhavinDiagnostics } from "@/services/bhavinExtras";
-import {
-  buildBhavinHaPayload,
-  sendBhavinHaWebhook,
-} from "@/services/bhavinHomeAssistant";
+import { sendBhavinHaWebhook } from "@/services/bhavinHomeAssistant";
 import {
   isValidParentalPin,
   verifyParentalPin,
@@ -388,7 +385,6 @@ export default function BhavinSuperHubScreen() {
   const [profilePinError, setProfilePinError] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [utilMsg, setUtilMsg] = useState<string | null>(null);
-  const [musicMsg, setMusicMsg] = useState<string | null>(null);
   const [powerMsg, setPowerMsg] = useState<string | null>(null);
   const [stalkerUrlDraft, setStalkerUrlDraft] = useState("");
   const [stalkerMacDraft, setStalkerMacDraft] = useState("");
@@ -4171,33 +4167,6 @@ export default function BhavinSuperHubScreen() {
                 })}
               </View>
               <View style={{ flexDirection: "row", gap: 8 }}>
-                <Pressable
-                  onPress={async () => {
-                    const lines = bhavinProfiles.map(
-                      (p) =>
-                        `${p.name}${p.kids ? " (Kids)" : ""}${p.id === activeBhavinProfileId ? " · active" : ""}`,
-                    );
-                    await Clipboard.setStringAsync(lines.join("\n"));
-                    setProfileMsg("Profile list copied to clipboard.");
-                  }}
-                  style={{
-                    flex: 1,
-                    paddingVertical: 8,
-                    borderRadius: 10,
-                    backgroundColor: "#1f2937",
-                    alignItems: "center",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#cbd5e1",
-                      fontSize: 12,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Copy profiles
-                  </Text>
-                </Pressable>
                 {activeBhavinProfileId !== "main" ? (
                   <Pressable
                     onPress={() => {
@@ -4602,31 +4571,6 @@ export default function BhavinSuperHubScreen() {
                     Connected to Simkl
                   </Text>
                   <View style={{ flexDirection: "row", gap: 8 }}>
-                    <Pressable
-                      onPress={async () => {
-                        await Clipboard.setStringAsync(
-                          `Simkl: connected${simklClientId ? " · custom Client ID" : " · built-in app"}`,
-                        );
-                        setSimklMsg("Simkl status copied to clipboard.");
-                      }}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 9,
-                        borderRadius: 10,
-                        backgroundColor: "#1f2937",
-                        alignItems: "center",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: "#a7f3d0",
-                          fontSize: 12,
-                          fontWeight: "800",
-                        }}
-                      >
-                        Copy status
-                      </Text>
-                    </Pressable>
                     <Pressable
                       onPress={() => {
                         clearSimklAuth();
@@ -5037,33 +4981,6 @@ export default function BhavinSuperHubScreen() {
                   })}
                 </View>
               </View>
-              <Pressable
-                onPress={async () => {
-                  await Clipboard.setStringAsync(
-                    `Bhavin music tools\nLyrics offset: ${(lyricsOffsetMs / 1000).toFixed(2)}s\nPre-cache next tracks: ${trackCacheCount}`,
-                  );
-                  setMusicMsg("Music tools summary copied to clipboard.");
-                }}
-                style={{
-                  paddingVertical: 9,
-                  borderRadius: 10,
-                  backgroundColor: "#1f2937",
-                  alignItems: "center",
-                }}
-              >
-                <Text
-                  style={{ color: "#a7f3d0", fontSize: 12, fontWeight: "800" }}
-                >
-                  Copy music settings
-                </Text>
-              </Pressable>
-              {musicMsg ? (
-                <Text
-                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
-                >
-                  {musicMsg}
-                </Text>
-              ) : null}
             </View>
           )}
 
@@ -5093,28 +5010,10 @@ export default function BhavinSuperHubScreen() {
                   Diagnostics & Local Data
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  Copy a short diagnostics summary, or clear local data. Secrets
-                  are never copied.
+                  Share a short diagnostics summary, or clear local data.
+                  Secrets are never shared.
                 </Text>
               </View>
-              <Pressable
-                onPress={async () => {
-                  await Clipboard.setStringAsync(bhavinDiagnosticsText());
-                  setUtilMsg("Diagnostics copied to clipboard.");
-                }}
-                style={{
-                  paddingVertical: 9,
-                  borderRadius: 10,
-                  backgroundColor: "#1f2937",
-                  alignItems: "center",
-                }}
-              >
-                <Text
-                  style={{ color: "#a7f3d0", fontSize: 12, fontWeight: "800" }}
-                >
-                  Copy Diagnostics
-                </Text>
-              </Pressable>
               <Pressable
                 onPress={() => {
                   void Share.share({ message: bhavinDiagnosticsText() }).catch(
@@ -5363,7 +5262,7 @@ export default function BhavinSuperHubScreen() {
                   Quick Settings Tools
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  One-tap copy, open and reset actions for music, portals and
+                  One-tap open and reset actions for music, portals and
                   protection settings.
                 </Text>
               </View>
@@ -5386,16 +5285,6 @@ export default function BhavinSuperHubScreen() {
                     },
                   },
                   {
-                    id: "copy-offset",
-                    label: "Copy lyrics offset",
-                    onPress: async () => {
-                      await Clipboard.setStringAsync(
-                        `${(lyricsOffsetMs / 1000).toFixed(2)}s`,
-                      );
-                      setPowerMsg("Lyrics offset copied to clipboard.");
-                    },
-                  },
-                  {
                     id: "clear-simkl-client",
                     label: "Clear Simkl Client ID",
                     onPress: () => {
@@ -5406,16 +5295,6 @@ export default function BhavinSuperHubScreen() {
                       setSimklClientId("");
                       setSimklMsg("Custom Simkl Client ID cleared.");
                       setPowerMsg("Custom Simkl Client ID cleared.");
-                    },
-                  },
-                  {
-                    id: "copy-mdblist-status",
-                    label: "Copy MDBList status",
-                    onPress: async () => {
-                      await Clipboard.setStringAsync(
-                        `MDBList key: ${mdblistApiKey ? "set" : "not set"}`,
-                      );
-                      setPowerMsg("MDBList status copied to clipboard.");
                     },
                   },
                   {
@@ -5444,45 +5323,6 @@ export default function BhavinSuperHubScreen() {
                     },
                   },
                   {
-                    id: "copy-stalker-host",
-                    label: "Copy Stalker host",
-                    onPress: async () => {
-                      const raw = stalkerPortalUrl.trim();
-                      if (!raw) {
-                        setPowerMsg("Stalker portal is not set.");
-                        return;
-                      }
-                      let host = raw;
-                      try {
-                        host = new URL(raw).host;
-                      } catch {
-                        // keep the raw text
-                      }
-                      await Clipboard.setStringAsync(host);
-                      setPowerMsg("Stalker portal host copied.");
-                    },
-                  },
-                  {
-                    id: "copy-parental-status",
-                    label: "Copy parental status",
-                    onPress: async () => {
-                      await Clipboard.setStringAsync(
-                        `Adult lock: ${iptvLockAdult ? "on" : "off"}\nParental PIN: ${parentalPinHash ? "set" : "not set"}\nRequire PIN: ${parentalPinEnabled ? "on" : "off"}`,
-                      );
-                      setPowerMsg("Parental controls status copied.");
-                    },
-                  },
-                  {
-                    id: "copy-ha-status",
-                    label: "Copy Home Assistant status",
-                    onPress: async () => {
-                      await Clipboard.setStringAsync(
-                        `Home Assistant webhook: ${haWebhookEnabled && haWebhookUrl ? "on" : "off"}`,
-                      );
-                      setPowerMsg("Home Assistant status copied.");
-                    },
-                  },
-                  {
                     id: "reset-hidden-groups",
                     label: "Reset hidden groups",
                     onPress: () => {
@@ -5500,16 +5340,6 @@ export default function BhavinSuperHubScreen() {
                       useBhavinSettings.getState().clearIptvChannelOverrides();
                       setUtilMsg("Channel edits cleared.");
                       setPowerMsg("All channel edits cleared.");
-                    },
-                  },
-                  {
-                    id: "copy-vpn-status",
-                    label: "Copy VPN status",
-                    onPress: async () => {
-                      await Clipboard.setStringAsync(
-                        `VPN: ${vpnMode}\nPermanent: ${vpnPermanent ? "on" : "off"}\nAllow LAN: ${vpnAllowLan ? "on" : "off"}`,
-                      );
-                      setPowerMsg("VPN status copied to clipboard.");
                     },
                   },
                 ]}
@@ -5627,26 +5457,6 @@ export default function BhavinSuperHubScreen() {
                   style={{ color: "#10b981", fontSize: 12, fontWeight: "900" }}
                 >
                   {haBusy ? "Sending..." : "Send Test Event"}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={async () => {
-                  await Clipboard.setStringAsync(
-                    JSON.stringify(buildBhavinHaPayload("test"), null, 2),
-                  );
-                  setHaStatus("✓ Test payload copied to clipboard.");
-                }}
-                style={{
-                  paddingVertical: 8,
-                  borderRadius: 10,
-                  backgroundColor: "#1f2937",
-                  alignItems: "center",
-                }}
-              >
-                <Text
-                  style={{ color: "#bae6fd", fontSize: 12, fontWeight: "800" }}
-                >
-                  Copy payload example
                 </Text>
               </Pressable>
               {haStatus ? (
@@ -5876,30 +5686,6 @@ export default function BhavinSuperHubScreen() {
                       ? ` · last sync ${new Date(traktLastSyncAt).toLocaleString()}`
                       : ""}
                   </Text>
-                  <Pressable
-                    onPress={async () => {
-                      await Clipboard.setStringAsync(
-                        `Trakt: connected${traktUsername ? ` as ${traktUsername}` : ""}${traktLastSyncAt ? `\nLast sync: ${new Date(traktLastSyncAt).toLocaleString()}` : ""}`,
-                      );
-                      setTraktMsg("Trakt status copied to clipboard.");
-                    }}
-                    style={{
-                      paddingVertical: 8,
-                      borderRadius: 10,
-                      backgroundColor: "#1f2937",
-                      alignItems: "center",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: "#bae6fd",
-                        fontSize: 12,
-                        fontWeight: "800",
-                      }}
-                    >
-                      Copy Trakt status
-                    </Text>
-                  </Pressable>
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <Pressable
                       onPress={() => void syncTraktNow()}
@@ -6035,27 +5821,6 @@ export default function BhavinSuperHubScreen() {
                             }}
                           >
                             Open Trakt page
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() =>
-                            void Clipboard.setStringAsync(traktDevice.userCode)
-                          }
-                          style={{
-                            paddingHorizontal: 12,
-                            paddingVertical: 7,
-                            borderRadius: 9,
-                            backgroundColor: "#1e293b",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: "#e5e7eb",
-                              fontSize: 11.5,
-                              fontWeight: "800",
-                            }}
-                          >
-                            Copy code
                           </Text>
                         </Pressable>
                       </View>

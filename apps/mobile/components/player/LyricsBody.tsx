@@ -1,4 +1,3 @@
-import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,7 +19,6 @@ import {
   useLyricLayerSizes,
 } from "@/hooks/player/useLyricGroups";
 import { useLyricsLineIndex } from "@/hooks/player/useLyricsLineIndex";
-import { formatLrcText } from "@/services/bhavinExtras";
 import type { StructuredLyrics } from "@/services/openSubsonic/types";
 import { seekTo } from "@/services/player";
 import useApp from "@/stores/app";
@@ -60,8 +58,6 @@ export default function LyricsBody({
   const { t } = useTranslation();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const [containerHeight, setContainerHeight] = useState(0);
-  const [copied, setCopied] = useState(false);
-  const [timedCopied, setTimedCopied] = useState(false);
   const userScrollingUntilRef = useRef(0);
   const lineLayoutsRef = useRef<{ y: number; height: number }[]>([]);
   const userOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
@@ -80,27 +76,6 @@ export default function LyricsBody({
     karaokeWordFill &&
     visible &&
     groups.some((rows) => rows.some((row) => row.fill));
-  const copyLyrics = async () => {
-    if (!lyrics) return;
-    const text = lyrics.line
-      .map((l) => l.value)
-      .join("\n")
-      .trim();
-    if (!text) return;
-    await Clipboard.setStringAsync(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-  const copyTimedLyrics = async () => {
-    if (!lyrics) return;
-    const text = formatLrcText(
-      lyrics.line.map((l) => ({ value: l.value, start: l.start ?? null })),
-    );
-    if (!text) return;
-    await Clipboard.setStringAsync(text);
-    setTimedCopied(true);
-    setTimeout(() => setTimedCopied(false), 1500);
-  };
   const shareLyrics = async () => {
     if (!lyrics) return;
     const text = lyrics.line
@@ -142,36 +117,6 @@ export default function LyricsBody({
       {lyrics ? (
         <Box className="gap-1 pt-2">
           <Box className="flex-row flex-wrap items-center justify-center gap-2">
-            <Pressable
-              onPress={() => void copyLyrics()}
-              hitSlop={6}
-              style={{
-                backgroundColor: "rgba(255,255,255,0.10)",
-                borderRadius: 999,
-                paddingHorizontal: 12,
-                paddingVertical: 4,
-              }}
-            >
-              <Text className="text-white text-xs font-bold">
-                {copied ? "Copied!" : "Copy lyrics"}
-              </Text>
-            </Pressable>
-            {synced ? (
-              <Pressable
-                onPress={() => void copyTimedLyrics()}
-                hitSlop={6}
-                style={{
-                  backgroundColor: "rgba(255,255,255,0.10)",
-                  borderRadius: 999,
-                  paddingHorizontal: 12,
-                  paddingVertical: 4,
-                }}
-              >
-                <Text className="text-white text-xs font-bold">
-                  {timedCopied ? "Timestamps copied!" : "Copy timestamps"}
-                </Text>
-              </Pressable>
-            ) : null}
             <Pressable
               onPress={() => void shareLyrics()}
               hitSlop={6}

@@ -1,11 +1,9 @@
 import { LegendList } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import Check from "lucide-react-native/icons/check";
-import Copy from "lucide-react-native/icons/copy";
 import ListOrdered from "lucide-react-native/icons/list-ordered";
 import ListPlus from "lucide-react-native/icons/list-plus";
 import Timer from "lucide-react-native/icons/timer";
@@ -385,29 +383,6 @@ export default function QueueDetail() {
     [queue],
   );
 
-  const handleCopyQueuePress = async () => {
-    const lines = queue.map(
-      (q, i) =>
-        `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""}`,
-    );
-    if (lines.length === 0) return;
-    await Clipboard.setStringAsync(lines.join("\n"));
-    toast.show({
-      placement: "top",
-      duration: TOAST_DURATION.short,
-      render: () => (
-        <Toast action="success">
-          <ToastTitle>{t("app.shared.toastSuccessTitle")}</ToastTitle>
-          <ToastDescription>
-            <Text className="text-primary-100 text-sm">
-              Queue copied as text
-            </Text>
-          </ToastDescription>
-        </Toast>
-      ),
-    });
-  };
-
   const duplicateCount = useMemo(() => countDuplicates(queue), [queue]);
 
   const showQueueToast = (message: string) => {
@@ -439,16 +414,6 @@ export default function QueueDetail() {
     showQueueToast(
       `Removed ${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"}`,
     );
-  };
-
-  const handleCopyHistoryPress = async () => {
-    if (history.length === 0) return;
-    const lines = history.map(
-      (h, i) =>
-        `${i + 1}. ${h.title ?? "Unknown"}${h.artist ? ` — ${h.artist}` : ""}`,
-    );
-    await Clipboard.setStringAsync(lines.join("\n"));
-    showQueueToast("Recently played copied as text");
   };
 
   const handleShareQueuePress = () => {
@@ -516,32 +481,6 @@ export default function QueueDetail() {
         showQueueToast(
           `Removed ${upcomingTracks.length - kept.length} podcast episode${upcomingTracks.length - kept.length === 1 ? "" : "s"}`,
         );
-      },
-    },
-    {
-      id: "copy-upcoming",
-      label: "Copy upcoming",
-      disabled: upcomingTracks.length === 0,
-      onPress: async () => {
-        const lines = upcomingTracks.map(
-          (q, i) =>
-            `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""}`,
-        );
-        await Clipboard.setStringAsync(lines.join("\n"));
-        showQueueToast("Upcoming tracks copied as text");
-      },
-    },
-    {
-      id: "copy-durations",
-      label: "Copy with durations",
-      disabled: queue.length === 0,
-      onPress: async () => {
-        const lines = queue.map(
-          (q, i) =>
-            `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""} (${formatSeconds(Math.round(q.duration ?? 0))})`,
-        );
-        await Clipboard.setStringAsync(lines.join("\n"));
-        showQueueToast("Queue copied with durations");
       },
     },
   ];
@@ -645,17 +584,6 @@ export default function QueueDetail() {
               {activeTab === "queue" ? (
                 <>
                   <FadeOutScaleDown
-                    onPress={isEmpty ? undefined : handleCopyQueuePress}
-                  >
-                    <HStack className="items-center gap-x-2">
-                      <Copy
-                        size={16}
-                        color={isEmpty ? iconDisabledColor : iconActiveColor}
-                      />
-                      <Text className="text-white font-bold">Copy</Text>
-                    </HStack>
-                  </FadeOutScaleDown>
-                  <FadeOutScaleDown
                     onPress={
                       duplicateCount === 0 ? undefined : handleDedupePress
                     }
@@ -689,27 +617,7 @@ export default function QueueDetail() {
                     </HStack>
                   </FadeOutScaleDown>
                 </>
-              ) : (
-                <FadeOutScaleDown
-                  onPress={
-                    history.length === 0
-                      ? undefined
-                      : () => void handleCopyHistoryPress()
-                  }
-                >
-                  <HStack className="items-center gap-x-2">
-                    <Copy
-                      size={16}
-                      color={
-                        history.length === 0
-                          ? iconDisabledColor
-                          : iconActiveColor
-                      }
-                    />
-                    <Text className="text-white font-bold">Copy</Text>
-                  </HStack>
-                </FadeOutScaleDown>
-              )}
+              ) : null}
             </HStack>
           </ScrollView>
           <LinearGradient

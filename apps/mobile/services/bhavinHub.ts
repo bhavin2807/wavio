@@ -88,7 +88,6 @@ export interface HubPresetAction {
 }
 
 export interface BhavinHubInput {
-  copy: (text: string, label: string) => HubRunResult;
   share: (text: string, label: string) => HubRunResult;
   datasets: HubDataset[];
   shareDatasetIds: string[];
@@ -170,26 +169,6 @@ export function buildBhavinHubActions(
   input: BhavinHubInput,
 ): BhavinHubAction[] {
   const out: BhavinHubAction[] = [];
-
-  for (const ds of input.datasets) {
-    for (const fmt of HUB_EXPORT_FORMATS) {
-      const rowsLabel =
-        ds.rows.length === 0
-          ? "No rows yet"
-          : `${ds.rows.length} row${ds.rows.length === 1 ? "" : "s"}`;
-      out.push({
-        id: `copy-${ds.id}-${fmt.id}`,
-        category: ds.category,
-        title: `Copy ${ds.title} · ${fmt.label}`,
-        subtitle: `${rowsLabel} · ${fmt.label}`,
-        run: () =>
-          input.copy(
-            formatHubRows(ds.columns, ds.rows, fmt.id),
-            `${ds.title} (${fmt.label})`,
-          ),
-      });
-    }
-  }
 
   const shareSet = new Set(input.shareDatasetIds);
   for (const ds of input.datasets) {

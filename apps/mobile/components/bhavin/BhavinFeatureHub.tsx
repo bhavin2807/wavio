@@ -198,7 +198,7 @@ export default function BhavinFeatureHub({
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search copy, share, toggles, presets..."
+              placeholder="Search share, toggles, presets..."
               placeholderTextColor="#64748b"
               autoCorrect={false}
               autoCapitalize="none"
@@ -336,7 +336,7 @@ export default function BhavinFeatureHub({
                     textAlign: "center",
                   }}
                 >
-                  Try a short word like "copy", "share", "sort" or "speed".
+                  Try a short word like "share", "sort" or "speed".
                 </Text>
                 <Pressable
                   onPress={() => {

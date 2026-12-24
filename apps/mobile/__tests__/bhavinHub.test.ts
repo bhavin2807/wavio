@@ -1,7 +1,6 @@
 import {
   buildBhavinHubActions,
   formatHubRows,
-  HUB_EXPORT_FORMATS,
   HUB_SHARE_FORMATS,
 } from "../services/bhavinHub";
 
@@ -60,13 +59,8 @@ describe("bhavinHub", () => {
   });
 
   it("builds every action type with unique ids", async () => {
-    const copied: string[] = [];
     let flag = true;
     const actions = buildBhavinHubActions({
-      copy: (text) => {
-        copied.push(text);
-        return "copied";
-      },
       share: () => "shared",
       datasets: [
         {
@@ -122,20 +116,11 @@ describe("bhavinHub", () => {
       ],
     });
 
-    expect(actions).toHaveLength(
-      2 * HUB_EXPORT_FORMATS.length + HUB_SHARE_FORMATS.length + 4,
-    );
+    expect(actions).toHaveLength(HUB_SHARE_FORMATS.length + 4);
     expect(new Set(actions.map((action) => action.id)).size).toBe(
       actions.length,
     );
-
-    const copyCsv = actions.find((action) => action.id === "copy-a-csv");
-    expect(copyCsv?.title).toBe("Copy Alpha list · CSV");
-    expect(await Promise.resolve(copyCsv?.run())).toBe("copied");
-    expect(copied[0]).toContain("Name,Type");
-
-    const emptyCopy = actions.find((action) => action.id === "copy-b-plain");
-    expect(emptyCopy?.subtitle).toContain("No rows yet");
+    expect(actions.some((action) => action.id.startsWith("copy-"))).toBe(false);
 
     const shareJson = actions.find((action) => action.id === "share-a-json");
     expect(shareJson?.title).toBe("Share Alpha list · JSON");
