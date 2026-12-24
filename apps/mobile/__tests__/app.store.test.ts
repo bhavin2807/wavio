@@ -282,11 +282,13 @@ describe("app store", () => {
     await useAppBase.persist.rehydrate();
     expect(useAppBase.getState().autoSignOutOnServerUnreachable).toBe(false);
     const persisted = JSON.parse(storage.getItem("app") as string);
-    expect(persisted.version).toBe(5);
+    expect(persisted.version).toBe(6);
     expect(persisted.state.autoSignOutOnServerUnreachable).toBe(false);
     // v5: never chose a cloud provider -> Google Drive (Main) by default.
     expect(persisted.state.cloudStorageProvider).toBe("google-drive");
     expect(persisted.state.cloudStorageProviderChosen).toBe(false);
+    // v6: keep the screen awake while lyrics play.
+    expect(persisted.state.lyricsKeepScreenOn).toBe(true);
   });
 
   it("migrates v3 translations to the show-translation setting", async () => {
