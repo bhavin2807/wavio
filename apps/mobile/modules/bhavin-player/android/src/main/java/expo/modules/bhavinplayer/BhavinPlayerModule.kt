@@ -34,6 +34,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
@@ -107,6 +108,8 @@ class BhavinNativeMediaPlayerView(
   private var aspectMode: String = "stretch"
   private var preferHindiAudio: Boolean = true
   private var preferredAudioLangs: List<String> = listOf("gu", "guj", "hi", "hin", "en")
+  private var preferHardwareVideo: Boolean = false
+  private var videoHeightCap: Int = 0
   private var pinchZoomEnabled: Boolean = true
   private var zoomScale: Float = 1.0f
   private var userPaused: Boolean = false
@@ -442,6 +445,8 @@ class BhavinNativeMediaPlayerView(
       tParamsBuilder
         .setMaxVideoSize(960, 540)
         .setMaxVideoFrameRate(30)
+    } else {
+      applyVideoPreferences(tParamsBuilder)
     }
     exo.trackSelectionParameters = tParamsBuilder.build()
     exo.videoScalingMode = if (aspectMode == "zoom") {
@@ -880,6 +885,47 @@ class BhavinNativeMediaPlayerView(
 
   fun setPinchZoom(enabled: Boolean) {
     pinchZoomEnabled = enabled
+  }
+
+  private fun applyVideoPreferences(
+    builder: TrackSelectionParameters.Builder,
+    reset: Boolean = false
+  ) {
+    if (preferHardwareVideo) {
+      builder.setPreferredVideoMimeTypes(
+        MimeTypes.VIDEO_H264,
+        MimeTypes.VIDEO_H265,
+        MimeTypes.VIDEO_VP9,
+        MimeTypes.VIDEO_AV1
+      )
+    } else if (reset) {
+      builder.setPreferredVideoMimeTypes()
+    }
+    if (videoHeightCap > 0) {
+      builder.setMaxVideoSize((videoHeightCap * 16) / 9, videoHeightCap)
+    } else if (reset) {
+      builder.setMaxVideoSize(Integer.MAX_VALUE, Integer.MAX_VALUE)
+    }
+  }
+
+  private fun refreshVideoPreferences() {
+    val exo = player ?: return
+    val builder = exo.trackSelectionParameters.buildUpon()
+    applyVideoPreferences(builder, reset = true)
+    exo.trackSelectionParameters = builder.build()
+  }
+
+  fun setPreferHardwareVideo(enabled: Boolean) {
+    if (enabled == preferHardwareVideo) return
+    preferHardwareVideo = enabled
+    refreshVideoPreferences()
+  }
+
+  fun setVideoHeightCap(height: Double) {
+    val cap = height.toInt().coerceAtLeast(0)
+    if (cap == videoHeightCap) return
+    videoHeightCap = cap
+    refreshVideoPreferences()
   }
 
   fun runCommand(cmd: String?) {
@@ -1587,6 +1633,14 @@ class BhavinPlayerModule : Module() {
 
       Prop("pinchZoomEnabled") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->
         view.setPinchZoom(enabled)
+      }
+
+      Prop("preferHardwareVideo") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->
+        view.setPreferHardwareVideo(enabled)
+      }
+
+      Prop("videoHeightCap") { view: BhavinNativeMediaPlayerView, height: Double ->
+        view.setVideoHeightCap(height)
       }
 
       Prop("command") { view: BhavinNativeMediaPlayerView, cmd: String? ->

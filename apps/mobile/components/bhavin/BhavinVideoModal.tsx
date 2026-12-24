@@ -129,14 +129,12 @@ export default function BhavinVideoModal({
   ytFreePlayingRef.current = ytFreePlaying;
   const nativeStartedAtRef = useRef(Date.now());
   const nativeReadyRef = useRef(false);
+  const nativeReadyAtRef = useRef(0);
   const nativeEndedRef = useRef(false);
   const nativeLastFrameAtRef = useRef(0);
   const nativeWatchPausedRef = useRef(false);
-  // Playback liveness that works for every renderer: the position (and buffer)
-  // moving forward. Software-decoder renderers never report a frame age.
   const nativeLastProgressAtRef = useRef(0);
   const nativeLastPosRef = useRef(0);
-  const nativeBufferedRef = useRef(0);
   const nativeFrameReportedRef = useRef(false);
   const musicPausedByVideoRef = useRef(false);
   const resumeOnActiveRef = useRef<() => void>(() => {});
@@ -213,8 +211,12 @@ export default function BhavinVideoModal({
     return { pos: prev.pos + elapsed, playing };
   }, []);
 
-  const isNativeEngine = (eng: VideoEngine) =>
-    eng === "direct" || eng === "vps_hls";
+  // Stable reference: hooks below list it as a dependency, and an inline
+  // arrow would restart the sync loop and acoustic lookup on every render.
+  const isNativeEngine = useCallback(
+    (eng: VideoEngine) => eng === "direct" || eng === "vps_hls",
+    [],
+  );
 
   // Seamless Audio Switch: Hi-Res FLAC <-> YouTube Audio (clean Android AudioFocus handoff!)
   const handleToggleAudioMode = useCallback(() => {
@@ -436,6 +438,9 @@ export default function BhavinVideoModal({
       .then((sync) => {
         if (cancelled || !sync?.ok) return;
         if (sync.confidence >= 0.22) {
+          // The sync loop below applies the new offset with small speed trims
+          // or one hard seek when far off. Forcing a seek here re-buffered the
+          // video right when the offset arrived.
           setAcousticOffset(sync.offset_sec);
           setAcousticConf(sync.confidence);
           if (sync.best_video_id && sync.best_video_id !== selectedVideo.id) {
@@ -444,21 +449,6 @@ export default function BhavinVideoModal({
             );
             if (betterIdx >= 0) {
               setSelectedIdx(betterIdx);
-              return;
-            }
-          }
-          if (audioModeRef.current === "flac") {
-            const { pos } = computeInterpolatedAudioPos();
-            const lead = btSyncLeadMsRef.current / 1000;
-            const snapTarget = Math.max(0, pos + sync.offset_sec + lead);
-            if (isNativeEngine(engineRef.current)) {
-              sendNativeCmd(
-                `syncTo:${Math.round(snapTarget * 1000)}:true:force`,
-              );
-            } else {
-              sendJs(
-                `window.__bhavinForceSeek && window.__bhavinForceSeek(${snapTarget.toFixed(3)});`,
-              );
             }
           }
         }
@@ -470,17 +460,7 @@ export default function BhavinVideoModal({
     return () => {
       cancelled = true;
     };
-  }, [
-    visible,
-    videoAutoAcousticSync,
-    track?.id,
-    selectedVideo?.id,
-    videos,
-    computeInterpolatedAudioPos,
-    sendNativeCmd,
-    sendJs,
-    isNativeEngine,
-  ]);
+  }, [visible, videoAutoAcousticSync, track?.id, selectedVideo?.id, videos]);
 
   const forceResyncNow = useCallback(() => {
     if (audioModeRef.current === "yt") {
@@ -627,12 +607,6 @@ export default function BhavinVideoModal({
             }
             nativeLastPosRef.current = msg.positionMs;
           }
-          if (typeof msg.bufferedMs === "number") {
-            if (msg.bufferedMs > nativeBufferedRef.current + 100) {
-              nativeLastProgressAtRef.current = now;
-            }
-            nativeBufferedRef.current = msg.bufferedMs;
-          }
           if (
             typeof msg.videoFrameAgeMs === "number" &&
             msg.videoFrameAgeMs >= 0
@@ -675,6 +649,7 @@ export default function BhavinVideoModal({
         } else if (msg.type === "state") {
           if (msg.state === "ready") {
             nativeReadyRef.current = true;
+            nativeReadyAtRef.current = Date.now();
             nativeLastProgressAtRef.current = Date.now();
             setNativeBuffering(false);
             const readyKey = `${activeVideoId}:${engineRef.current}`;
@@ -716,21 +691,20 @@ export default function BhavinVideoModal({
   );
 
   // Native video watchdog: move to the next engine (direct -> VPS HLS ->
-  // WebView) only when the player is genuinely stalled. A slow software decoder
-  // gets a long startup budget and any forward progress (position or buffer
-  // growth) resets it; once ready, only a renderer that reports frame ages is
-  // judged by them, otherwise a music video with an FFmpeg-decoded stream would
-  // be flipped to another engine every few seconds while it plays fine.
+  // WebView) only when the player is genuinely stalled. Startup gets a long
+  // budget, reset by any forward position progress. Once ready, a stale video
+  // frame or a frozen position means the picture stopped; buffer growth alone
+  // does not count, because a stream can download slowly while stuck.
   useEffect(() => {
     if (!visible || !isNativeEngine(engine)) return;
     nativeStartedAtRef.current = Date.now();
     nativeReadyRef.current = false;
+    nativeReadyAtRef.current = 0;
     nativeEndedRef.current = false;
     nativeLastFrameAtRef.current = 0;
     nativeWatchPausedRef.current = false;
     nativeLastProgressAtRef.current = Date.now();
     nativeLastPosRef.current = 0;
-    nativeBufferedRef.current = 0;
     nativeFrameReportedRef.current = false;
     const id = setInterval(() => {
       if (loading || resolvingDirect) return;
@@ -765,23 +739,29 @@ export default function BhavinVideoModal({
         }
       };
       if (!nativeReadyRef.current) {
-        const limit = engine === "direct" ? 20000 : 20000;
         const lastActivity = Math.max(
           nativeLastProgressAtRef.current,
           nativeLastFrameAtRef.current,
           nativeStartedAtRef.current,
         );
         if (
-          now - nativeStartedAtRef.current > limit &&
-          now - lastActivity > 8000
+          now - nativeStartedAtRef.current > 15000 &&
+          now - lastActivity > 6000
         ) {
           advance();
         }
         return;
       }
       if (nativeFrameReportedRef.current) {
-        if (now - nativeLastFrameAtRef.current > 6000) advance();
-      } else if (now - nativeLastProgressAtRef.current > 8000) {
+        if (
+          now - nativeLastFrameAtRef.current > 6000 ||
+          now - nativeLastProgressAtRef.current > 8000
+        ) {
+          advance();
+        }
+      } else if (now - nativeReadyAtRef.current > 6000) {
+        // Ready but no video frame was drawn (black screen from an
+        // unsupported or too-slow decoder).
         advance();
       }
     }, 1000);
@@ -978,6 +958,14 @@ export default function BhavinVideoModal({
                 url={nativeUrl}
                 audioTrackUrl={nativeAudioUrl || undefined}
                 headersJson={nativeHeadersJson}
+                preferHardwareVideo
+                videoHeightCap={
+                  engine === "vps_hls"
+                    ? canHardware4kFallback
+                      ? 2160
+                      : 1080
+                    : 0
+                }
                 muted={audioMode === "flac"}
                 manageAudioFocus={false}
                 startPositionMs={initialStartPosMs}

@@ -725,6 +725,8 @@ public class BhavinPlayerModule: Module {
       Prop("audioTrackUrl") { (view: BhavinIosMediaPlayerView, url: String?) in
         view.setAudioTrackUrl(url)
       }
+      Prop("preferHardwareVideo") { (_ view: BhavinIosMediaPlayerView, _ enabled: Bool) in }
+      Prop("videoHeightCap") { (_ view: BhavinIosMediaPlayerView, _ height: Double) in }
       Prop("headersJson") { (view: BhavinIosMediaPlayerView, json: String?) in
         view.setHeadersJson(json)
       }
