@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import ProviderBadge from "@/components/bhavin/ProviderBadge";
 import { findOtherTrackSources } from "@/services/bhavinTrackSources";
 import type { Child } from "@/services/openSubsonic/types";
@@ -36,6 +37,7 @@ export default function BhavinSourceSwitchModal({
   track,
   onClose,
 }: BhavinSourceSwitchModalProps) {
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sources, setSources] = useState<Child[]>([]);
@@ -108,11 +110,13 @@ export default function BhavinSourceSwitchModal({
             backgroundColor: "#11151e",
             borderTopLeftRadius: 22,
             borderTopRightRadius: 22,
-            padding: 18,
-            maxHeight: "86%",
+            paddingHorizontal: 16,
+            paddingTop: 16,
+            paddingBottom: 14 + insets.bottom,
+            maxHeight: "92%",
             borderTopWidth: 1.5,
             borderColor: "#38bdf8",
-            gap: 14,
+            gap: 12,
           }}
         >
           <View
@@ -120,6 +124,7 @@ export default function BhavinSourceSwitchModal({
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
+              flexShrink: 0,
             }}
           >
             <View
@@ -164,6 +169,7 @@ export default function BhavinSourceSwitchModal({
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 10,
+                flexShrink: 0,
               }}
             >
               <View style={{ flex: 1, gap: 3 }}>
@@ -246,7 +252,11 @@ export default function BhavinSourceSwitchModal({
               </Text>
             </View>
           ) : (
-            <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              nestedScrollEnabled
+              contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+            >
               {sources.map((child) => (
                 <Pressable
                   key={child.id}

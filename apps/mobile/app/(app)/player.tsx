@@ -784,7 +784,19 @@ export default function PlayerScreen() {
           </FadeOutScaleDown>
         </HStack>
         <VStack className={cn("flex-1", isTwoColumn && "flex-row")}>
-          <VStack className={cn("flex-1", isTwoColumn && "mr-4")}>
+          <VStack
+            className="flex-1"
+            style={
+              isTwoColumn
+                ? {
+                    width: "50%",
+                    flexGrow: 0,
+                    flexShrink: 0,
+                    paddingRight: 12,
+                  }
+                : undefined
+            }
+          >
             <Box
               className="flex-1 overflow-hidden mb-4"
               onLayout={(e) =>
@@ -888,8 +900,15 @@ export default function PlayerScreen() {
                 />
               ))}
           </VStack>
-          <VStack className={cn(isTwoColumn && "flex-1 justify-center")}>
-            <VStack className="px-6">
+          <VStack
+            className={cn(isTwoColumn && "justify-center")}
+            style={
+              isTwoColumn
+                ? { width: "50%", flexGrow: 0, flexShrink: 0 }
+                : undefined
+            }
+          >
+            <VStack className={cn(isTwoColumn ? "px-4" : "px-6")}>
               <HStack className="items-center justify-between gap-x-4">
                 <VStack className="mb-2 flex-1">
                   {titleOpensScreen ? (
@@ -1051,7 +1070,7 @@ export default function PlayerScreen() {
               <HStack
                 className={cn(
                   "items-center justify-between",
-                  isTwoColumn ? "mt-2 mb-2" : "mt-4 mb-6",
+                  isTwoColumn ? "mt-2 mb-2 flex-wrap gap-3" : "mt-4 mb-6",
                 )}
               >
                 {/* Rendered on lyrics-capable tracks even when this one has

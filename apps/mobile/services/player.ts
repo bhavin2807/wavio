@@ -34,6 +34,11 @@ import { isIndexBacked } from "@/services/backend/dispatch";
 import { scrobble } from "@/services/backend/mediaAnnotation";
 import { isNetworkShareType } from "@/services/backend/serverTraits";
 import { streamUrl, trackTranscodeInfo } from "@/services/backend/streaming";
+import {
+  type BackgroundTimer,
+  clearBackgroundTimer,
+  setBackgroundTimeout,
+} from "@/services/backgroundTimer";
 import { bhavinCrossfadeVolume } from "@/services/bhavinCrossfade";
 import { fetchEndlessExtension } from "@/services/endlessRadio";
 import {
@@ -1748,6 +1753,27 @@ function canRetryAfterTokenRefresh(trackId: string): boolean {
   return true;
 }
 
+// The car has no screen to tap play on. If an automatic advance queued the next
+// track but the engine did not actually start it (a refused audio focus, or a
+// load that failed before it reached the engine), try once more off a
+// native-backed timer, which keeps running while the app is backgrounded. A
+// pause from the listener in between cancels the retry.
+function ensureAutoAdvanceStarted(track: QueueTrack) {
+  if (autoAdvanceTimer != null) clearBackgroundTimer(autoAdvanceTimer);
+  const token = ++autoAdvanceToken;
+  const paused = manualPauseSerial;
+  autoAdvanceTimer = setBackgroundTimeout(() => {
+    autoAdvanceTimer = null;
+    if (token !== autoAdvanceToken) return;
+    if (activeRemoteTarget()) return;
+    if (paused !== manualPauseSerial) return;
+    if (useQueue.getState().getCurrent()?.id !== track.id) return;
+    if (player.playing) return;
+    if (loadedTrackId === track.id) player.play();
+    else loadAndPlay(track);
+  }, 3000);
+}
+
 function handlePlaybackStatus(status: AudioStatus) {
   if (!status.error && status.playbackState !== "idle") {
     playingBeforeError = status.playing;
@@ -2210,8 +2236,16 @@ function handlePlaybackStatus(status: AudioStatus) {
       extendEndlessQueue(seed);
       return;
     }
-    // Default path: advance queue and load on the player.
-    useQueue.getState().next();
+    // Default path: advance queue and load on the player. `autoAdvancePending`
+    // makes the queue subscription start the new track even when the stores
+    // hydrated late, and the background retry below covers a load the engine
+    // did not actually start.
+    autoAdvancePending = true;
+    try {
+      useQueue.getState().next();
+    } finally {
+      autoAdvancePending = false;
+    }
     const c = useQueue.getState().getCurrent();
     if (!c) {
       player.pause();
@@ -2220,7 +2254,9 @@ function handlePlaybackStatus(status: AudioStatus) {
     }
     if (c.id === previousId) {
       loadAndPlay(c);
+      return;
     }
+    ensureAutoAdvanceStarted(c);
   }
 }
 
@@ -2345,6 +2381,16 @@ let lastTrack: QueueTrack | null = null;
 // re-record the episode it just cleared.
 let finishedPodcastId: string | null = null;
 let hasHydrated = false;
+// Set while the end-of-track handler advances the queue, so the subscription
+// that fires for the new track always starts it instead of taking the silent
+// cold-start load, which would stop the music after one track in a headless
+// car session.
+let autoAdvancePending = false;
+// Bumped by every pause the listener asked for, so the background retry armed
+// by an automatic advance stands down if a pause landed in between.
+let manualPauseSerial = 0;
+let autoAdvanceTimer: BackgroundTimer | null = null;
+let autoAdvanceToken = 0;
 // When restoring a queue saved on the server, we want the same "load but don't
 // auto-play" behaviour as cold-start hydration. This flag tells the next queue
 // subscription firing to load silently.
@@ -2412,7 +2458,7 @@ const queueUnsub = useQueue.subscribe((state) => {
       resetScrobbleState();
       return;
     }
-    if (!hasHydrated) {
+    if (!hasHydrated && !autoAdvancePending) {
       // Persist rehydration emits a state change before onFinishHydration
       // fires; load the restored track silently so reopening the app does
       // not auto-resume playback. It is the launch track, so armed first: this
@@ -2920,6 +2966,7 @@ export function togglePlayPause() {
     return;
   }
   if (player.playing) {
+    manualPauseSerial += 1;
     player.pause();
     return;
   }
@@ -2952,6 +2999,7 @@ export function pause() {
     remote.pause();
     return;
   }
+  manualPauseSerial += 1;
   // Persist the resume position immediately on pause rather than waiting for
   // the next throttled tick that may never come once playback stops.
   const current = useQueue.getState().getCurrent();

@@ -227,8 +227,20 @@ export default function AudioQualityLine({
         testID="player-source-switch"
         accessibilityRole="button"
         accessibilityLabel="Switch song source"
-        hitSlop={10}
+        hitSlop={6}
         onPress={onPressProvider}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          alignSelf: "flex-start",
+          gap: 8,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: 999,
+          backgroundColor: "rgba(255,255,255,0.10)",
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.18)",
+        }}
       >
         {content}
       </Pressable>
@@ -249,9 +261,9 @@ export default function AudioQualityLine({
   }
 
   return withSourceSwitch(
-    <HStack className="items-center gap-x-1.5 flex-wrap">
+    <HStack className="items-center gap-x-2">
       {track && <ProviderBadge item={track} />}
-      <Text className={LINE_CLASS} numberOfLines={1}>
+      <Text className={LINE_CLASS} numberOfLines={1} style={{ flexShrink: 1 }}>
         {audioOutputMode === "pcm_32_192" && track?.id?.startsWith("ma_")
           ? "32-bit · 192 kHz Hi-Res"
           : label}
@@ -261,9 +273,7 @@ export default function AudioQualityLine({
           {t("app.player.original")}
         </Text>
       )}
-      {onPressProvider && (
-        <ArrowLeftRight size={12} color="rgba(255,255,255,0.55)" />
-      )}
+      {onPressProvider && <ArrowLeftRight size={18} color="#ffffff" />}
     </HStack>,
   );
 }

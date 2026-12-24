@@ -976,7 +976,7 @@ class BhavinNativeMediaPlayerView(
         "speed" -> {
           val spd = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0.5f, 2.5f) ?: 1.0f
           lastSyncRate = spd
-          exo.playbackParameters = PlaybackParameters(spd)
+          exo.playbackParameters = PlaybackParameters(spd, 1.0f)
         }
         "syncTo" -> {
           val targetMs = parts.getOrNull(1)?.toLongOrNull() ?: return@post
@@ -990,7 +990,7 @@ class BhavinNativeMediaPlayerView(
             }
             if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
               lastSyncRate = 1.0f
-              exo.playbackParameters = PlaybackParameters(1.0f)
+              exo.playbackParameters = PlaybackParameters(1.0f, 1.0f)
             }
             return@post
           }
@@ -1009,27 +1009,29 @@ class BhavinNativeMediaPlayerView(
           val absDiff = kotlin.math.abs(diff)
           lastSyncDriftMs = diff
           val now = System.currentTimeMillis()
-          if (forceSeek || (absDiff > 1500L && (now - lastSyncHardSeekAt) > 5000L)) {
+          if (forceSeek || (absDiff > 2000L && (now - lastSyncHardSeekAt) > 6000L)) {
             if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
               lastSyncRate = 1.0f
-              exo.playbackParameters = PlaybackParameters(1.0f)
+              exo.playbackParameters = PlaybackParameters(1.0f, 1.0f)
             }
             lastSyncHardSeekAt = now
             exo.seekTo((clamped + 40L).coerceAtLeast(0L))
-          } else if (absDiff > 35L) {
+          } else if (absDiff > 60L) {
+            // Gentle, pitch-preserved speed trims: the old coarse steps warped
+            // the audio and kept the picture engine re-seeking.
             val step = when {
-              absDiff > 600L -> 0.08f
-              absDiff > 220L -> 0.05f
-              else -> 0.025f
+              absDiff > 600L -> 0.06f
+              absDiff > 250L -> 0.035f
+              else -> 0.02f
             }
             val nextRate = if (diff > 0L) (1.0f + step) else (1.0f - step)
             if (kotlin.math.abs(lastSyncRate - nextRate) > 0.008f) {
               lastSyncRate = nextRate
-              exo.playbackParameters = PlaybackParameters(nextRate)
+              exo.playbackParameters = PlaybackParameters(nextRate, 1.0f)
             }
           } else if (kotlin.math.abs(lastSyncRate - 1.0f) > 0.005f) {
             lastSyncRate = 1.0f
-            exo.playbackParameters = PlaybackParameters(1.0f)
+            exo.playbackParameters = PlaybackParameters(1.0f, 1.0f)
           }
         }
         "reload" -> {
