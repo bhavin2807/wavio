@@ -675,6 +675,11 @@ export default function PlayerScreen() {
     router.replace(`/artists/${playingTrack.artistId}`);
   };
 
+  const handleAlbumPress = () => {
+    if (!playingTrack?.albumId) return;
+    router.replace(`/albums/${playingTrack.albumId}`);
+  };
+
   const titleLine = (
     <MovingText animate={isPlaying}>
       <Text className="text-white text-2xl font-bold font-heading">
@@ -694,6 +699,16 @@ export default function PlayerScreen() {
       </Text>
     </MovingText>
   );
+
+  const albumName =
+    !isRadio && !isSpokenWord ? playingTrack?.album?.trim() : "";
+  const albumLine = albumName ? (
+    <MovingText animate={isPlaying}>
+      <Text className="text-white/60 text-sm" numberOfLines={1}>
+        {albumName}
+      </Text>
+    </MovingText>
+  ) : null;
 
   return (
     <LinearGradient
@@ -887,6 +902,12 @@ export default function PlayerScreen() {
                   ) : (
                     artistLine
                   )}
+                  {albumLine &&
+                    (playingTrack?.albumId ? (
+                      <FadeOut onPress={handleAlbumPress}>{albumLine}</FadeOut>
+                    ) : (
+                      albumLine
+                    ))}
                 </VStack>
                 {!isRadio && isPodcast && podcastSeries && (
                   <AnimatedHeart
