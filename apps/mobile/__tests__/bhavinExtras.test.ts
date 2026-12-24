@@ -11,12 +11,16 @@ import {
   formatLrcText,
   formatLrcTimestamp,
   formatTraktStatsSummary,
+  formatWatchlistCsv,
+  formatWatchlistNames,
   parseRatingValue,
   prepareCinemaSearch,
+  reverseTracks,
   sortChannelList,
   sortCinemaCards,
   sortContinueItems,
   sortDvrItems,
+  sortUpcomingTracks,
   sortWatchlistItems,
   summarizeWatchlist,
 } from "@/services/bhavinExtras";
@@ -51,6 +55,48 @@ describe("bhavinExtras", () => {
       "c",
     ]);
     expect(filterWatchlistItems(wl, "series").map((i) => i.id)).toEqual(["b"]);
+  });
+
+  it("sorts the watchlist by year, exports CSV and names", () => {
+    const items = [
+      { id: "a", type: "movie" as const, name: "Old", year: "1999" },
+      { id: "b", type: "series" as const, name: "New", year: "2024" },
+      { id: "c", type: "movie" as const, name: "Mid", year: "2015" },
+    ];
+    expect(sortWatchlistItems(items, "year").map((i) => i.name)).toEqual([
+      "New",
+      "Mid",
+      "Old",
+    ]);
+    expect(formatWatchlistCsv(items)).toBe(
+      "title,year,type,imdbRating\nOld,1999,movie,\nNew,2024,series,\nMid,2015,movie,",
+    );
+    expect(formatWatchlistCsv([{ ...items[0], name: 'A, "B"' }])).toContain(
+      '"A, ""B"""',
+    );
+    expect(formatWatchlistNames(items)).toBe("Old\nNew\nMid");
+  });
+
+  it("sorts upcoming tracks and reverses", () => {
+    const tracks = [
+      { id: "a", title: "Zed", artist: "Beta", duration: 300 },
+      { id: "b", title: "Alpha", artist: "Gamma", duration: 100 },
+      { id: "c", title: "Mid", artist: "Alpha", duration: 200 },
+    ];
+    expect(sortUpcomingTracks(tracks, "title").map((t) => t.title)).toEqual([
+      "Alpha",
+      "Mid",
+      "Zed",
+    ]);
+    expect(sortUpcomingTracks(tracks, "artist").map((t) => t.title)).toEqual([
+      "Mid",
+      "Zed",
+      "Alpha",
+    ]);
+    expect(
+      sortUpcomingTracks(tracks, "duration").map((t) => t.duration),
+    ).toEqual([100, 200, 300]);
+    expect(reverseTracks(tracks).map((t) => t.id)).toEqual(["c", "b", "a"]);
   });
 
   it("summarizes the watchlist", () => {
@@ -129,6 +175,16 @@ describe("bhavinExtras", () => {
       sortChannelList(channels, "fav", ["3", "2"]).map((c) => c.id),
     ).toEqual(["3", "2", "1"]);
     expect(filterChannelsOnNow(channels).map((c) => c.id)).toEqual(["1", "3"]);
+    const numbered = [
+      { id: "a", name: "A", num: 120 },
+      { id: "b", name: "B", num: 5 },
+      { id: "c", name: "C", num: 42 },
+    ];
+    expect(sortChannelList(numbered, "num", []).map((c) => c.id)).toEqual([
+      "b",
+      "c",
+      "a",
+    ]);
   });
 
   it("dedupes queue tracks", () => {

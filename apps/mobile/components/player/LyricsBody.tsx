@@ -187,6 +187,18 @@ export default function LyricsBody({
             {synced ? (
               <>
                 <Pressable
+                  onPress={() => setLyricsOffsetMs(userOffsetMs - 1000)}
+                  hitSlop={6}
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.10)",
+                    borderRadius: 999,
+                    paddingHorizontal: 12,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <Text className="text-white text-xs font-bold">−1s</Text>
+                </Pressable>
+                <Pressable
                   onPress={() => setLyricsOffsetMs(userOffsetMs - 250)}
                   hitSlop={6}
                   style={{
@@ -225,6 +237,18 @@ export default function LyricsBody({
                   }}
                 >
                   <Text className="text-white text-xs font-bold">+0.25s</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setLyricsOffsetMs(userOffsetMs + 1000)}
+                  hitSlop={6}
+                  style={{
+                    backgroundColor: "rgba(255,255,255,0.10)",
+                    borderRadius: 999,
+                    paddingHorizontal: 12,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <Text className="text-white text-xs font-bold">+1s</Text>
                 </Pressable>
               </>
             ) : null}

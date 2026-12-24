@@ -49,6 +49,9 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import BhavinActionDeck, {
+  type BhavinDeckAction,
+} from "@/components/bhavin/BhavinActionDeck";
 import BhavinChannelEditorModal from "@/components/bhavin/BhavinChannelEditorModal";
 import BhavinNativePlayerModal, {
   type BhavinPlayableSource,
@@ -103,6 +106,8 @@ import {
   formatChannelLines,
   formatDvrLibraryText,
   formatTraktStatsSummary,
+  formatWatchlistCsv,
+  formatWatchlistNames,
   prepareCinemaSearch,
   sortChannelList,
   sortContinueItems,
@@ -548,6 +553,11 @@ export default function BhavinWatchTabScreen() {
   const dvrSortMode = useBhavinSettings((s) => s.dvrSortMode);
   const setDvrSortMode = useBhavinSettings((s) => s.setDvrSortMode);
   const clearIptvReminders = useBhavinSettings((s) => s.clearIptvReminders);
+  const setRecentCinemaSearches = useBhavinSettings(
+    (s) => s.setRecentCinemaSearches,
+  );
+  const iptvLowLatency = useBhavinSettings((s) => s.iptvLowLatency);
+  const iptvTimeshiftEnabled = useBhavinSettings((s) => s.iptvTimeshiftEnabled);
   const simklConnected = useBhavinSettings((s) => Boolean(s.simklAccessToken));
   const bhavinRecentCinemaSearches = useBhavinSettings(
     (s) => s.bhavinRecentCinemaSearches,
@@ -862,7 +872,7 @@ export default function BhavinWatchTabScreen() {
   const [detailCard, setDetailCard] = useState<BhavinCinemaCard | null>(null);
   const [simklSyncBusy, setSimklSyncBusy] = useState<string | null>(null);
   const [watchlistSort, setWatchlistSort] = useState<
-    "recent" | "az" | "rating"
+    "recent" | "az" | "rating" | "year"
   >("recent");
   const [watchlistTypeFilter, setWatchlistTypeFilter] = useState<
     "all" | "movie" | "series"
@@ -877,6 +887,8 @@ export default function BhavinWatchTabScreen() {
     "rating" | "year" | "name"
   >("rating");
   const [dvrQuery, setDvrQuery] = useState("");
+  const [dvrHideFailed, setDvrHideFailed] = useState(false);
+  const [epgFavouritesOnly, setEpgFavouritesOnly] = useState(false);
   const [detailMeta, setDetailMeta] = useState<BhavinCinemaMeta | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
@@ -1427,7 +1439,12 @@ export default function BhavinWatchTabScreen() {
   // EPG Typo-Tolerant Search-filtered channels (searches channel name, group, Live Now & Up Next EPG titles!)
   const epgFilteredChannels = useMemo(() => {
     const q = epgQuery.trim();
-    const withEpg = visibleChannels.filter((c) => c.now || c.next);
+    let withEpg = visibleChannels.filter((c) => c.now || c.next);
+    if (epgFavouritesOnly) {
+      withEpg = withEpg.filter((c) =>
+        iptvFavoriteIds.some((id) => channelMatchesId(c, id)),
+      );
+    }
     if (!q)
       return boostMultiProviderChannels(withEpg, iptvStreamHealth).slice(
         0,
@@ -1442,7 +1459,13 @@ export default function BhavinWatchTabScreen() {
       ),
       iptvStreamHealth,
     ).slice(0, 180);
-  }, [visibleChannels, epgQuery, iptvStreamHealth]);
+  }, [
+    visibleChannels,
+    epgQuery,
+    iptvStreamHealth,
+    epgFavouritesOnly,
+    iptvFavoriteIds,
+  ]);
 
   const recentChannelItems = useMemo(() => {
     const byId = new Map<string, BhavinIptvChannel>();
@@ -2318,6 +2341,1017 @@ export default function BhavinWatchTabScreen() {
         id: `FOLDER:${fname}`,
         label: `📁 ${fname} (${fids.length})`,
       })),
+  ];
+
+  const openSavedCard = (c: {
+    id: string;
+    imdbId?: string;
+    type: "movie" | "series";
+    name: string;
+    poster?: string;
+    year?: string;
+    imdbRating?: string;
+  }) => {
+    void openCinemaDetail({
+      id: c.id,
+      imdbId: c.imdbId || c.id,
+      type: c.type,
+      name: c.name,
+      poster: c.poster || "",
+      background: c.poster || "",
+      year: c.year || "",
+      imdbRating: c.imdbRating || "",
+      genres: [],
+      description: "",
+    });
+  };
+
+  const copyText = async (text: string, message: string) => {
+    if (!text.trim()) {
+      showDvrToast("Nothing to copy yet.");
+      return;
+    }
+    await Clipboard.setStringAsync(text);
+    showDvrToast(message);
+  };
+
+  const toggleSetting = (
+    label: string,
+    next: boolean,
+    apply: (value: boolean) => void,
+  ) => {
+    apply(next);
+    showDvrToast(`${label}: ${next ? "ON" : "OFF"}.`);
+  };
+
+  const favouriteChannels = visibleChannels.filter((c) =>
+    iptvFavoriteIds.some((id) => channelMatchesId(c, id)),
+  );
+  const recentChannels = iptvRecentIds
+    .map((id) => visibleChannels.find((c) => channelMatchesId(c, id)))
+    .filter((c): c is BhavinIptvChannel => Boolean(c));
+  const liveNowLines = (list: BhavinIptvChannel[]) =>
+    list
+      .filter((c) => c.now)
+      .map(
+        (c) =>
+          `${c.name}: ${c.now?.title ?? ""} (${formatClockTime(c.now?.start ?? 0, iptvEpgOffsetHours)}–${formatClockTime(c.now?.stop ?? 0, iptvEpgOffsetHours)})`,
+      );
+  const upNextLines = (list: BhavinIptvChannel[]) =>
+    list
+      .filter((c) => c.next)
+      .map(
+        (c) =>
+          `${c.name}: ${c.next?.title ?? ""} (${formatClockTime(c.next?.start ?? 0, iptvEpgOffsetHours)})`,
+      );
+
+  const continueNamesText = continueWatchingDisplayed
+    .map((cw) => cw.name)
+    .join("\n");
+  const recentViewNamesText = bhavinRecentCinemaViews
+    .map((rv) => rv.name)
+    .join("\n");
+  const searchResultsText = cinemaSearchDisplay
+    ? [
+        ...cinemaSearchDisplay.movies.map(
+          (c) => `${c.name}${c.year ? ` (${c.year})` : ""} · Movie`,
+        ),
+        ...cinemaSearchDisplay.series.map(
+          (c) => `${c.name}${c.year ? ` (${c.year})` : ""} · Series`,
+        ),
+      ].join("\n")
+    : "";
+  const cinemaSummaryText = [
+    "Bhavin Cinema summary",
+    `Rows: ${orderedCinemaRows.length}`,
+    `Watchlist: ${watchlist.length} (${watchlistSummary.text})`,
+    `Continue Watching: ${continueWatchingList.length}`,
+    `Recently viewed: ${bhavinRecentCinemaViews.length}`,
+    `Recent searches: ${bhavinRecentCinemaSearches.length}`,
+    `Active profile: ${NUVIO_PROFILES.find((p) => p.id === nuvioProfile)?.label ?? nuvioProfile}`,
+  ].join("\n");
+
+  const cinemaDeckActions: BhavinDeckAction[] = [
+    {
+      id: "watchlist-year",
+      label: "Watchlist: Year",
+      active: watchlistSort === "year",
+      onPress: () => {
+        setWatchlistSort("year");
+        showDvrToast("Watchlist sorted by year.");
+      },
+    },
+    {
+      id: "watchlist-csv",
+      label: "Copy watchlist CSV",
+      onPress: () =>
+        void copyText(
+          formatWatchlistCsv(displayedWatchlist),
+          "Watchlist CSV copied to clipboard.",
+        ),
+    },
+    {
+      id: "watchlist-names",
+      label: "Copy watchlist names",
+      onPress: () =>
+        void copyText(
+          formatWatchlistNames(displayedWatchlist),
+          "Watchlist names copied to clipboard.",
+        ),
+    },
+    {
+      id: "watchlist-share",
+      label: "Share watchlist",
+      onPress: () => {
+        const text = formatWatchlistNames(displayedWatchlist);
+        if (!text) {
+          showDvrToast("Watchlist is empty.");
+          return;
+        }
+        void Share.share({ message: text }).catch(() => {});
+      },
+    },
+    {
+      id: "watchlist-clear-movies",
+      label: "Clear Movies in watchlist",
+      onPress: () => {
+        const next = watchlist.filter((w) => w.type !== "movie");
+        if (next.length === watchlist.length) {
+          showDvrToast("No movies in watchlist.");
+          return;
+        }
+        replaceWatchlist(next);
+        showDvrToast("Movies removed from watchlist.");
+      },
+    },
+    {
+      id: "watchlist-clear-series",
+      label: "Clear Series in watchlist",
+      onPress: () => {
+        const next = watchlist.filter((w) => w.type !== "series");
+        if (next.length === watchlist.length) {
+          showDvrToast("No series in watchlist.");
+          return;
+        }
+        replaceWatchlist(next);
+        showDvrToast("Series removed from watchlist.");
+      },
+    },
+    {
+      id: "watchlist-oldest",
+      label: "Open oldest watchlist title",
+      onPress: () => {
+        const item = watchlist[watchlist.length - 1];
+        if (!item) {
+          showDvrToast("Watchlist is empty.");
+          return;
+        }
+        openSavedCard(item);
+      },
+    },
+    {
+      id: "watchlist-top",
+      label: "Open top-rated watchlist title",
+      onPress: () => {
+        const item = sortWatchlistItems(watchlist, "rating")[0];
+        if (!item) {
+          showDvrToast("Watchlist is empty.");
+          return;
+        }
+        openSavedCard(item);
+      },
+    },
+    {
+      id: "continue-names",
+      label: "Copy Continue Watching names",
+      onPress: () =>
+        void copyText(
+          continueNamesText,
+          "Continue Watching names copied to clipboard.",
+        ),
+    },
+    {
+      id: "continue-share",
+      label: "Share Continue Watching",
+      onPress: () => {
+        if (!continueNamesText) {
+          showDvrToast("Continue Watching is empty.");
+          return;
+        }
+        void Share.share({ message: continueNamesText }).catch(() => {});
+      },
+    },
+    {
+      id: "continue-clear-movies",
+      label: "Clear Movies in Continue",
+      onPress: () => {
+        const targets = continueWatchingList.filter(
+          (cw) => cw.type === "movie",
+        );
+        if (targets.length === 0) {
+          showDvrToast("No movies in Continue Watching.");
+          return;
+        }
+        for (const cw of targets) removeContinueWatching(cw.id);
+        showDvrToast(
+          `Removed ${targets.length} movie${targets.length === 1 ? "" : "s"} from Continue Watching.`,
+        );
+      },
+    },
+    {
+      id: "continue-clear-series",
+      label: "Clear Series in Continue",
+      onPress: () => {
+        const targets = continueWatchingList.filter(
+          (cw) => cw.type === "series",
+        );
+        if (targets.length === 0) {
+          showDvrToast("No series in Continue Watching.");
+          return;
+        }
+        for (const cw of targets) removeContinueWatching(cw.id);
+        showDvrToast(
+          `Removed ${targets.length} series from Continue Watching.`,
+        );
+      },
+    },
+    {
+      id: "continue-lowest",
+      label: "Open lowest progress title",
+      onPress: () => {
+        const sorted = [...continueWatchingDisplayed].sort(
+          (a, b) => continueProgressPct(a) - continueProgressPct(b),
+        );
+        const first = sorted[0];
+        if (!first) {
+          showDvrToast("Continue Watching is empty.");
+          return;
+        }
+        openSavedCard(first);
+      },
+    },
+    {
+      id: "continue-highest",
+      label: "Open highest progress title",
+      onPress: () => {
+        const sorted = [...continueWatchingDisplayed].sort(
+          (a, b) => continueProgressPct(b) - continueProgressPct(a),
+        );
+        const first = sorted[0];
+        if (!first) {
+          showDvrToast("Continue Watching is empty.");
+          return;
+        }
+        openSavedCard(first);
+      },
+    },
+    {
+      id: "recent-views-share",
+      label: "Share Recently Viewed",
+      onPress: () => {
+        if (!recentViewNamesText) {
+          showDvrToast("Recently Viewed is empty.");
+          return;
+        }
+        void Share.share({ message: recentViewNamesText }).catch(() => {});
+      },
+    },
+    {
+      id: "recent-searches-trim",
+      label: "Trim recent searches to 3",
+      onPress: () => {
+        if (bhavinRecentCinemaSearches.length <= 3) {
+          showDvrToast("Three or fewer recent searches, nothing to trim.");
+          return;
+        }
+        setRecentCinemaSearches(bhavinRecentCinemaSearches.slice(0, 3));
+        showDvrToast("Recent searches trimmed to 3.");
+      },
+    },
+    {
+      id: "recent-searches-run",
+      label: "Run first recent search",
+      onPress: () => {
+        const q = bhavinRecentCinemaSearches[0];
+        if (!q) {
+          showDvrToast("No recent searches yet.");
+          return;
+        }
+        setCinemaQuery(q);
+        void runCinemaSearch(q);
+      },
+    },
+    {
+      id: "search-imdb",
+      label: "Search IMDb",
+      onPress: () => {
+        const q = cinemaQuery.trim();
+        if (!q) {
+          showDvrToast("Type a movie or series name first.");
+          return;
+        }
+        void Linking.openURL(
+          `https://www.imdb.com/find/?q=${encodeURIComponent(q)}`,
+        ).catch(() => {});
+      },
+    },
+    {
+      id: "search-share",
+      label: "Share search results",
+      onPress: () => {
+        if (!searchResultsText) {
+          showDvrToast("No search results to share yet.");
+          return;
+        }
+        void Share.share({ message: searchResultsText }).catch(() => {});
+      },
+    },
+    {
+      id: "pick-movie",
+      label: "Pick a movie",
+      onPress: () => {
+        const card = pickRandomFromRows(
+          (orderedCinemaRows.length > 0 ? orderedCinemaRows : cinemaRows).map(
+            (row) => ({
+              items: row.items.filter((item) => item.type === "movie"),
+            }),
+          ),
+        );
+        if (!card) {
+          showDvrToast("No movies loaded yet.");
+          return;
+        }
+        void openCinemaDetail(card);
+      },
+    },
+    {
+      id: "pick-series",
+      label: "Pick a series",
+      onPress: () => {
+        const card = pickRandomFromRows(
+          (orderedCinemaRows.length > 0 ? orderedCinemaRows : cinemaRows).map(
+            (row) => ({
+              items: row.items.filter((item) => item.type === "series"),
+            }),
+          ),
+        );
+        if (!card) {
+          showDvrToast("No series loaded yet.");
+          return;
+        }
+        void openCinemaDetail(card);
+      },
+    },
+    {
+      id: "cinema-summary",
+      label: "Copy cinema summary",
+      onPress: () =>
+        void copyText(cinemaSummaryText, "Cinema summary copied to clipboard."),
+    },
+  ];
+
+  const detailTitle = detailMeta?.name || detailCard?.name || "";
+  const detailYear = detailMeta?.year || detailCard?.year || "";
+  const detailImdb = detailMeta?.imdbId || detailCard?.imdbId || "";
+  const detailDeckActions: BhavinDeckAction[] = [
+    {
+      id: "detail-trakt",
+      label: "Open Trakt",
+      disabled: !/^tt\d+$/i.test(detailImdb),
+      onPress: () => {
+        if (!/^tt\d+$/i.test(detailImdb)) return;
+        void Linking.openURL(
+          `https://trakt.tv/search/imdb/${detailImdb}`,
+        ).catch(() => {});
+      },
+    },
+    {
+      id: "detail-tmdb",
+      label: "Open TMDB",
+      disabled: !detailTitle,
+      onPress: () => {
+        if (!detailTitle) return;
+        void Linking.openURL(
+          `https://www.themoviedb.org/search?query=${encodeURIComponent(detailTitle)}`,
+        ).catch(() => {});
+      },
+    },
+    {
+      id: "detail-google",
+      label: "Search Google",
+      disabled: !detailTitle,
+      onPress: () => {
+        if (!detailTitle) return;
+        void Linking.openURL(
+          `https://www.google.com/search?q=${encodeURIComponent(`${detailTitle} ${detailYear}`.trim())}`,
+        ).catch(() => {});
+      },
+    },
+    {
+      id: "detail-simkl-hold",
+      label: "Simkl Hold (series)",
+      disabled: detailCard?.type !== "series" || !simklConnected,
+      onPress: async () => {
+        if (detailCard?.type !== "series") return;
+        if (!simklConnected) {
+          showDvrToast("Connect Simkl in Servers & Settings first.");
+          return;
+        }
+        if (simklSyncBusy) return;
+        const title = detailMeta?.name || detailCard.name;
+        setSimklSyncBusy("hold");
+        const res = await simklAddToList(
+          {
+            imdbId: detailMeta?.imdbId || detailCard.imdbId,
+            fallbackId: detailCard.id,
+            type: "series",
+            title,
+          },
+          "hold",
+        );
+        setSimklSyncBusy(null);
+        showDvrToast(
+          res.ok
+            ? `Simkl: "${title}" moved to hold.`
+            : (res.error ?? "Could not update Simkl."),
+        );
+      },
+    },
+    {
+      id: "detail-copy-cast",
+      label: "Copy cast",
+      onPress: () => {
+        const cast = (detailMeta?.cast ?? [])
+          .map((member) => (typeof member === "string" ? member : member.name))
+          .filter(Boolean);
+        void copyText(cast.join("\n"), "Cast copied to clipboard.");
+      },
+    },
+    {
+      id: "detail-copy-genres",
+      label: "Copy genres",
+      onPress: () => {
+        const genres = detailMeta?.genres ?? detailCard?.genres ?? [];
+        void copyText(genres.join("\n"), "Genres copied to clipboard.");
+      },
+    },
+    {
+      id: "detail-copy-directors",
+      label: "Copy directors",
+      onPress: () => {
+        const directors = Array.from(
+          new Set([
+            ...(detailMeta?.directors ?? []).map((d) => d.name),
+            ...(detailMeta?.director ?? []),
+          ]),
+        );
+        void copyText(directors.join("\n"), "Directors copied to clipboard.");
+      },
+    },
+    {
+      id: "detail-imdb-reviews",
+      label: "IMDb reviews",
+      disabled: !/^tt\d+$/i.test(detailImdb),
+      onPress: () => {
+        if (!/^tt\d+$/i.test(detailImdb)) return;
+        void Linking.openURL(
+          `https://www.imdb.com/title/${detailImdb}/reviews`,
+        ).catch(() => {});
+      },
+    },
+  ];
+
+  const liveDeckActions: BhavinDeckAction[] = [
+    {
+      id: "sort-number",
+      label: "Channels: Number",
+      active: iptvSortMode === "num",
+      onPress: () => {
+        setIptvSortMode("num");
+        showDvrToast("Channels sorted by number.");
+      },
+    },
+    {
+      id: "adult-lock",
+      label: `Adult lock: ${iptvLockAdult ? "ON" : "OFF"}`,
+      active: iptvLockAdult,
+      onPress: () => {
+        if (kidsProfileActive) {
+          showDvrToast("Kids profile keeps the adult lock on.");
+          return;
+        }
+        const next = !iptvLockAdult;
+        useBhavinSettings.getState().setIptvLockAdult(next);
+        showDvrToast(`Adult lock: ${next ? "ON" : "OFF"}.`);
+      },
+    },
+    {
+      id: "clear-search",
+      label: "Clear search",
+      onPress: () => {
+        setIptvQuery("");
+        showDvrToast("Channel search cleared.");
+      },
+    },
+    {
+      id: "clear-hidden",
+      label: "Clear hidden channels & groups",
+      onPress: () => {
+        resetHiddenIptvChannels();
+        useBhavinSettings.getState().setHiddenIptvGroups([]);
+        showDvrToast("Hidden channels and groups cleared.");
+      },
+    },
+    {
+      id: "copy-fav-names",
+      label: "Copy favourite names",
+      onPress: () =>
+        void copyText(
+          favouriteChannels.map((c) => c.name).join("\n"),
+          "Favourite channel names copied to clipboard.",
+        ),
+    },
+    {
+      id: "copy-recent-names",
+      label: "Copy recent names",
+      onPress: () =>
+        void copyText(
+          recentChannels.map((c) => c.name).join("\n"),
+          "Recent channel names copied to clipboard.",
+        ),
+    },
+    {
+      id: "copy-reminders",
+      label: "Copy reminders",
+      onPress: () =>
+        void copyText(
+          iptvReminders
+            .map(
+              (r) =>
+                `${r.channelName}: ${r.title} @ ${formatClockTime(r.startSec, iptvEpgOffsetHours)}`,
+            )
+            .join("\n"),
+          "Reminders copied to clipboard.",
+        ),
+    },
+    {
+      id: "open-first-fav",
+      label: "Open first favourite",
+      disabled: favouriteChannels.length === 0,
+      onPress: () => {
+        const ch = favouriteChannels[0];
+        if (ch) openChannelPlayer(ch);
+      },
+    },
+    {
+      id: "open-first-recent",
+      label: "Open first recent",
+      disabled: recentChannels.length === 0,
+      onPress: () => {
+        const ch = recentChannels[0];
+        if (ch) openChannelPlayer(ch);
+      },
+    },
+    {
+      id: "random-fav",
+      label: "Random favourite",
+      disabled: favouriteChannels.length === 0,
+      onPress: () => {
+        const ch = pickRandomFromRows([{ items: favouriteChannels }]);
+        if (ch) openChannelPlayer(ch);
+      },
+    },
+    {
+      id: "random-current",
+      label: "Random in current list",
+      disabled: filteredChannels.length === 0,
+      onPress: () => {
+        const ch = pickRandomFromRows([{ items: filteredChannels }]);
+        if (ch) openChannelPlayer(ch);
+      },
+    },
+    {
+      id: "copy-groups",
+      label: "Copy group names",
+      onPress: () =>
+        void copyText(
+          Array.from(
+            new Set(visibleChannels.map((c) => c.group).filter(Boolean)),
+          )
+            .sort()
+            .join("\n"),
+          "Channel group names copied to clipboard.",
+        ),
+    },
+    {
+      id: "copy-live-now",
+      label: "Copy live now list",
+      onPress: () =>
+        void copyText(
+          liveNowLines(filteredChannels).join("\n"),
+          "Live now list copied to clipboard.",
+        ),
+    },
+    {
+      id: "copy-up-next",
+      label: "Copy up next list",
+      onPress: () =>
+        void copyText(
+          upNextLines(filteredChannels).join("\n"),
+          "Up next list copied to clipboard.",
+        ),
+    },
+    {
+      id: "copy-summary",
+      label: "Copy Live TV summary",
+      onPress: () =>
+        void copyText(
+          [
+            "Bhavin Live TV summary",
+            `Channels: ${visibleChannels.length} total · ${filteredChannels.length} showing`,
+            `Groups: ${visibleGroups.length} · Favourites: ${iptvFavoriteIds.length} · Recent: ${iptvRecentIds.length}`,
+            `Reminders: ${iptvReminders.length} · Live EPG: ${visibleChannels.filter((c) => c.now).length} · Up next: ${visibleChannels.filter((c) => c.next).length}`,
+            `Hidden channels: ${iptvHiddenChannelNames.length} · Hidden groups: ${iptvHiddenGroups.length}`,
+          ].join("\n"),
+          "Live TV summary copied to clipboard.",
+        ),
+    },
+    {
+      id: "toggle-epg",
+      label: `EPG rows: ${iptvShowEpg ? "ON" : "OFF"}`,
+      active: iptvShowEpg,
+      onPress: () =>
+        toggleSetting(
+          "EPG rows",
+          !iptvShowEpg,
+          useBhavinSettings.getState().setIptvShowEpg,
+        ),
+    },
+    {
+      id: "toggle-clean-names",
+      label: `Clean names: ${iptvCleanChannelNames ? "ON" : "OFF"}`,
+      active: iptvCleanChannelNames,
+      onPress: () =>
+        toggleSetting(
+          "Clean channel names",
+          !iptvCleanChannelNames,
+          useBhavinSettings.getState().setIptvCleanChannelNames,
+        ),
+    },
+    {
+      id: "toggle-catchup",
+      label: `Catch-up: ${iptvCatchupEnabled ? "ON" : "OFF"}`,
+      active: iptvCatchupEnabled,
+      onPress: () =>
+        toggleSetting(
+          "Catch-up TV",
+          !iptvCatchupEnabled,
+          useBhavinSettings.getState().setIptvCatchupEnabled,
+        ),
+    },
+    {
+      id: "toggle-low-latency",
+      label: `Low latency: ${iptvLowLatency ? "ON" : "OFF"}`,
+      active: iptvLowLatency,
+      onPress: () =>
+        toggleSetting(
+          "Low latency",
+          !iptvLowLatency,
+          useBhavinSettings.getState().setIptvLowLatency,
+        ),
+    },
+    {
+      id: "toggle-timeshift",
+      label: `Timeshift: ${iptvTimeshiftEnabled ? "ON" : "OFF"}`,
+      active: iptvTimeshiftEnabled,
+      onPress: () =>
+        toggleSetting(
+          "Timeshift",
+          !iptvTimeshiftEnabled,
+          useBhavinSettings.getState().setIptvTimeshiftEnabled,
+        ),
+    },
+  ];
+
+  const epgDeckActions: BhavinDeckAction[] = [
+    {
+      id: "epg-refresh",
+      label: "Reload 24h guide",
+      onPress: () => {
+        setEpgGrid24h({});
+        setEpgGridLoaded(false);
+        showDvrToast("Reloading 24-hour EPG...");
+      },
+    },
+    {
+      id: "epg-csv",
+      label: "Copy guide CSV",
+      onPress: () => {
+        const esc = (value: string) => `"${value.replace(/"/g, '""')}"`;
+        const lines = ["channel,start,stop,title"];
+        for (const ch of epgFilteredChannels) {
+          for (const p of epgGrid24h[ch.id] ?? []) {
+            lines.push(
+              [
+                esc(ch.name),
+                esc(formatClockTime(p.start, iptvEpgOffsetHours)),
+                esc(formatClockTime(p.stop, iptvEpgOffsetHours)),
+                esc(p.title),
+              ].join(","),
+            );
+          }
+        }
+        if (lines.length === 1) {
+          showDvrToast("No guide entries to copy yet.");
+          return;
+        }
+        void copyText(lines.join("\n"), "EPG guide CSV copied to clipboard.");
+      },
+    },
+    {
+      id: "epg-share-now",
+      label: "Share live now list",
+      onPress: () => {
+        const text = liveNowLines(epgFilteredChannels).join("\n");
+        if (!text) {
+          showDvrToast("No live guide entries to share yet.");
+          return;
+        }
+        void Share.share({ message: text }).catch(() => {});
+      },
+    },
+    {
+      id: "epg-favourites-only",
+      label: "Favourites only",
+      active: epgFavouritesOnly,
+      onPress: () => {
+        setEpgFavouritesOnly((v) => !v);
+        showDvrToast(
+          !epgFavouritesOnly
+            ? "EPG shows favourite channels only."
+            : "EPG shows all channels.",
+        );
+      },
+    },
+    {
+      id: "epg-clear-search",
+      label: "Clear EPG search",
+      onPress: () => {
+        setEpgQuery("");
+        showDvrToast("EPG search cleared.");
+      },
+    },
+    {
+      id: "epg-summary",
+      label: "Copy EPG summary",
+      onPress: () =>
+        void copyText(
+          [
+            "Bhavin EPG summary",
+            `Channels in guide: ${epgFilteredChannels.length}`,
+            `Live now: ${epgFilteredChannels.filter((c) => c.now).length}`,
+            `Favourites: ${iptvFavoriteIds.length}${epgFavouritesOnly ? " (filter on)" : ""}`,
+            `Loaded schedules: ${Object.keys(epgGrid24h).length}`,
+          ].join("\n"),
+          "EPG summary copied to clipboard.",
+        ),
+    },
+  ];
+
+  const epgProgrammeLine = (p: BhavinEpgProgramme) =>
+    `${p.title} · ${formatClockTime(p.start, iptvEpgOffsetHours)}–${formatClockTime(p.stop, iptvEpgOffsetHours)}${epgModalChannel ? ` · ${epgModalChannel.name}` : ""}`;
+  const epgNowProg =
+    epgTimeline.find((p) => p.isLive) ??
+    [...epgTimeline]
+      .sort((a, b) => a.start - b.start)
+      .find((p) => p.stop > nowSec) ??
+    null;
+  const epgNextProg =
+    [...epgTimeline]
+      .sort((a, b) => a.start - b.start)
+      .find((p) => p.start > nowSec) ?? null;
+  const epgNowReminded = Boolean(
+    epgNowProg &&
+      epgModalChannel &&
+      iptvReminders.some(
+        (r) => r.id === `${epgModalChannel.id}:${epgNowProg.start}`,
+      ),
+  );
+  const epgModalDeckActions: BhavinDeckAction[] = [
+    {
+      id: "guide-copy-now",
+      label: "Copy now programme",
+      disabled: !epgNowProg,
+      onPress: () => {
+        if (!epgNowProg) return;
+        void copyText(
+          epgProgrammeLine(epgNowProg),
+          "Now programme copied to clipboard.",
+        );
+      },
+    },
+    {
+      id: "guide-copy-next",
+      label: "Copy next programme",
+      disabled: !epgNextProg,
+      onPress: () => {
+        if (!epgNextProg) return;
+        void copyText(
+          epgProgrammeLine(epgNextProg),
+          "Next programme copied to clipboard.",
+        );
+      },
+    },
+    {
+      id: "guide-share-now",
+      label: "Share now programme",
+      disabled: !epgNowProg,
+      onPress: () => {
+        if (!epgNowProg) return;
+        void Share.share({ message: epgProgrammeLine(epgNowProg) }).catch(
+          () => {},
+        );
+      },
+    },
+    {
+      id: "guide-remind-now",
+      label: epgNowReminded ? "Remove now reminder" : "Remind now programme",
+      active: epgNowReminded,
+      disabled: !epgNowProg || !epgModalChannel,
+      onPress: () => {
+        if (!epgNowProg || !epgModalChannel) return;
+        toggleIptvReminder({
+          id: `${epgModalChannel.id}:${epgNowProg.start}`,
+          channelId: epgModalChannel.id,
+          channelName: epgModalChannel.name,
+          title: epgNowProg.title,
+          startSec: epgNowProg.start,
+        });
+        showDvrToast(
+          epgNowReminded
+            ? "Reminder removed."
+            : `Reminder set for "${epgNowProg.title}".`,
+        );
+      },
+    },
+    {
+      id: "guide-copy-titles",
+      label: "Copy all programme titles",
+      onPress: () =>
+        void copyText(
+          epgTimeline.map((p) => p.title).join("\n"),
+          "Programme titles copied to clipboard.",
+        ),
+    },
+  ];
+
+  const dvrSummaryText = [
+    "Bhavin DVR summary",
+    `Server recordings: ${serverRecordings.length}`,
+    `Recording: ${serverRecordings.filter((r) => r.status === "recording").length} · Scheduled: ${serverRecordings.filter((r) => r.status === "scheduled").length} · Done: ${serverRecordings.filter((r) => r.status === "completed").length} · Failed: ${serverRecordings.filter((r) => r.status === "failed").length}`,
+    `Local PVR: ${localRecordings.length}`,
+    `Series auto-record rules: ${seriesRules.length}`,
+  ].join("\n");
+  const dvrDeckActions: BhavinDeckAction[] = [
+    {
+      id: "dvr-failed",
+      label: "Copy failed recordings",
+      onPress: () =>
+        void copyText(
+          formatDvrLibraryText(
+            serverRecordings.filter((r) => r.status === "failed"),
+          ),
+          "Failed recordings copied to clipboard.",
+        ),
+    },
+    {
+      id: "dvr-series-rules",
+      label: "Copy series rules",
+      onPress: () =>
+        void copyText(
+          seriesRules
+            .map(
+              (rule) =>
+                `${rule.keyword}${rule.channel_name ? ` — ${rule.channel_name}` : ""}`,
+            )
+            .join("\n"),
+          "Series auto-record rules copied to clipboard.",
+        ),
+    },
+    {
+      id: "dvr-local",
+      label: "Copy local PVR list",
+      onPress: () =>
+        void copyText(
+          localRecordings
+            .map(
+              (r) => `${r.name} (${(r.bytes / (1024 * 1024)).toFixed(1)} MB)`,
+            )
+            .join("\n"),
+          "Local PVR recordings copied to clipboard.",
+        ),
+    },
+    {
+      id: "dvr-hide-failed",
+      label: `Hide failed: ${dvrHideFailed ? "ON" : "OFF"}`,
+      active: dvrHideFailed,
+      onPress: () => {
+        setDvrHideFailed((v) => !v);
+        showDvrToast(
+          !dvrHideFailed
+            ? "Failed recordings hidden."
+            : "Failed recordings shown.",
+        );
+      },
+    },
+    {
+      id: "dvr-summary",
+      label: "Copy DVR summary",
+      onPress: () =>
+        void copyText(dvrSummaryText, "DVR summary copied to clipboard."),
+    },
+    {
+      id: "dvr-clear-search",
+      label: "Clear DVR search",
+      onPress: () => {
+        setDvrQuery("");
+        showDvrToast("DVR search cleared.");
+      },
+    },
+    {
+      id: "dvr-share-summary",
+      label: "Share DVR summary",
+      onPress: () => {
+        void Share.share({ message: dvrSummaryText }).catch(() => {});
+      },
+    },
+  ];
+
+  const librarySummaryText = `${visibleChannels.length} channels · ${iptvFavoriteIds.length} favourites · ${continueWatchingList.length} continue watching · ${watchlist.length} watchlist · ${localRecordings.length} device PVR · ${serverRecordings.length} cloud DVR`;
+  const dashboardDeckActions: BhavinDeckAction[] = [
+    {
+      id: "dash-copy-continue",
+      label: "Copy Continue Watching",
+      onPress: () =>
+        void copyText(
+          continueNamesText,
+          "Continue Watching copied to clipboard.",
+        ),
+    },
+    {
+      id: "dash-copy-watchlist",
+      label: "Copy Watchlist",
+      onPress: () =>
+        void copyText(
+          formatWatchlistNames(watchlist),
+          "Watchlist copied to clipboard.",
+        ),
+    },
+    {
+      id: "dash-share-library",
+      label: "Share library summary",
+      onPress: () => {
+        void Share.share({ message: librarySummaryText }).catch(() => {});
+      },
+    },
+    {
+      id: "dash-random-continue",
+      label: "Open random Continue title",
+      disabled: continueWatchingDisplayed.length === 0,
+      onPress: () => {
+        const item = pickRandomFromRows([{ items: continueWatchingDisplayed }]);
+        if (!item) {
+          showDvrToast("Continue Watching is empty.");
+          return;
+        }
+        openSavedCard(item);
+      },
+    },
+    {
+      id: "dash-random-watchlist",
+      label: "Open random Watchlist title",
+      disabled: watchlist.length === 0,
+      onPress: () => {
+        const item = pickRandomFromRows([{ items: watchlist }]);
+        if (!item) {
+          showDvrToast("Watchlist is empty.");
+          return;
+        }
+        openSavedCard(item);
+      },
+    },
+    {
+      id: "dash-top-history",
+      label: "Copy top 5 history titles",
+      onPress: () =>
+        void copyText(
+          dashHistory
+            .slice(0, 5)
+            .map((item) => item.movie?.title ?? item.show?.title ?? "Untitled")
+            .join("\n"),
+          "Top 5 history titles copied to clipboard.",
+        ),
+    },
   ];
 
   return (
@@ -3409,7 +4443,9 @@ export default function BhavinWatchTabScreen() {
                         ? "az"
                         : iptvSortMode === "az"
                           ? "fav"
-                          : "default",
+                          : iptvSortMode === "fav"
+                            ? "num"
+                            : "default",
                     )
                   }
                   style={{
@@ -3432,7 +4468,9 @@ export default function BhavinWatchTabScreen() {
                       ? "Sort: A–Z"
                       : iptvSortMode === "fav"
                         ? "Sort: ★ First"
-                        : "Sort: Default"}
+                        : iptvSortMode === "num"
+                          ? "Sort: Number"
+                          : "Sort: Default"}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -3519,6 +4557,10 @@ export default function BhavinWatchTabScreen() {
                 channels
                 {iptvOnNowOnly ? " · Live now only" : ""}
               </Text>
+              <BhavinActionDeck
+                title="Live TV tools"
+                actions={liveDeckActions}
+              />
 
               {!isTabletLayout && (
                 <ScrollView
@@ -4021,6 +5063,7 @@ export default function BhavinWatchTabScreen() {
                 Copy now playing
               </Text>
             </Pressable>
+            <BhavinActionDeck title="EPG tools" actions={epgDeckActions} />
           </View>
           <ScrollView
             style={{ flex: 1 }}
@@ -4748,6 +5791,10 @@ export default function BhavinWatchTabScreen() {
                 );
               })}
             </ScrollView>
+            <BhavinActionDeck
+              title="Cinema tools"
+              actions={cinemaDeckActions}
+            />
           </View>
 
           <ScrollView
@@ -5322,7 +6369,9 @@ export default function BhavinWatchTabScreen() {
                             ? "az"
                             : v === "az"
                               ? "rating"
-                              : "recent",
+                              : v === "rating"
+                                ? "year"
+                                : "recent",
                         )
                       }
                       hitSlop={6}
@@ -5338,7 +6387,9 @@ export default function BhavinWatchTabScreen() {
                           ? "Sort: A–Z"
                           : watchlistSort === "rating"
                             ? "Sort: Top rated"
-                            : "Sort: Newest"}
+                            : watchlistSort === "year"
+                              ? "Sort: Year"
+                              : "Sort: Newest"}
                       </Text>
                     </Pressable>
                     <Pressable
@@ -6084,6 +7135,8 @@ export default function BhavinWatchTabScreen() {
             </Pressable>
           </View>
 
+          <BhavinActionDeck title="DVR tools" actions={dvrDeckActions} />
+
           {/* Active & Scheduled Server Recordings */}
           {(() => {
             const activeRecs = filterDvrItems(
@@ -6350,7 +7403,9 @@ export default function BhavinWatchTabScreen() {
             const doneRecs = sortDvrItems(
               filterDvrItems(
                 serverRecordings.filter(
-                  (r) => r.status === "completed" || r.status === "failed",
+                  (r) =>
+                    r.status === "completed" ||
+                    (r.status === "failed" && !dvrHideFailed),
                 ),
                 dvrQuery,
               ),
@@ -6774,6 +7829,11 @@ export default function BhavinWatchTabScreen() {
             </View>
           </View>
 
+          <BhavinActionDeck
+            title="Dashboard tools"
+            actions={dashboardDeckActions}
+          />
+
           {traktAccessToken ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {[
@@ -7131,6 +8191,10 @@ export default function BhavinWatchTabScreen() {
                 <X size={20} color="#fff" />
               </Pressable>
             </View>
+            <BhavinActionDeck
+              title="Guide tools"
+              actions={epgModalDeckActions}
+            />
             {epgLoading ? (
               <ActivityIndicator size="large" color={WATCH_ACCENT} />
             ) : epgTimeline.length === 0 ? (
@@ -8179,6 +9243,8 @@ export default function BhavinWatchTabScreen() {
                 </View>
               </View>
             </View>
+
+            <BhavinActionDeck title="Title tools" actions={detailDeckActions} />
 
             {detailLoading && (
               <ActivityIndicator size="small" color={WATCH_ACCENT} />

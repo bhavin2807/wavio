@@ -1,7 +1,8 @@
-export type WatchlistSortMode = "recent" | "az" | "rating";
+export type WatchlistSortMode = "recent" | "az" | "rating" | "year";
 export type WatchlistTypeFilter = "all" | "movie" | "series";
 export type ContinueSortMode = "recent" | "progress";
-export type ChannelSortMode = "default" | "az" | "fav";
+export type ChannelSortMode = "default" | "az" | "fav" | "num";
+export type QueueSortMode = "title" | "artist" | "duration";
 export type CinemaSearchSort = "rating" | "year" | "name";
 
 export interface WatchlistItemLike {
@@ -29,6 +30,7 @@ export interface ChannelLike {
   id: string;
   name: string;
   now?: unknown;
+  num?: number;
 }
 
 export interface DvrLike {
@@ -61,6 +63,14 @@ export function sortWatchlistItems<T extends WatchlistItemLike>(
     return copy.sort(
       (a, b) =>
         parseRatingValue(b.imdbRating) - parseRatingValue(a.imdbRating) ||
+        a.name.localeCompare(b.name),
+    );
+  }
+  if (mode === "year") {
+    return copy.sort(
+      (a, b) =>
+        (Number.parseInt(b.year || "0", 10) || 0) -
+          (Number.parseInt(a.year || "0", 10) || 0) ||
         a.name.localeCompare(b.name),
     );
   }
@@ -169,6 +179,17 @@ export function sortChannelList<T extends ChannelLike>(
   if (mode === "az") {
     return [...channels].sort((a, b) => a.name.localeCompare(b.name));
   }
+  if (mode === "num") {
+    return [...channels].sort((a, b) => {
+      const an = Number.isFinite(a.num)
+        ? (a.num as number)
+        : Number.MAX_SAFE_INTEGER;
+      const bn = Number.isFinite(b.num)
+        ? (b.num as number)
+        : Number.MAX_SAFE_INTEGER;
+      return an - bn;
+    });
+  }
   const fav = new Set(favoriteIds);
   const byId = new Map(channels.map((c) => [c.id, c]));
   const favorites = favoriteIds
@@ -180,6 +201,45 @@ export function sortChannelList<T extends ChannelLike>(
 
 export function filterChannelsOnNow<T extends ChannelLike>(channels: T[]): T[] {
   return channels.filter((channel) => Boolean(channel.now));
+}
+
+export function sortUpcomingTracks<
+  T extends { title?: string; artist?: string; duration?: number },
+>(tracks: T[], mode: QueueSortMode): T[] {
+  const copy = [...tracks];
+  if (mode === "title") {
+    return copy.sort((a, b) => (a.title ?? "").localeCompare(b.title ?? ""));
+  }
+  if (mode === "artist") {
+    return copy.sort(
+      (a, b) =>
+        (a.artist ?? "").localeCompare(b.artist ?? "") ||
+        (a.title ?? "").localeCompare(b.title ?? ""),
+    );
+  }
+  return copy.sort((a, b) => (a.duration ?? 0) - (b.duration ?? 0));
+}
+
+export function reverseTracks<T>(tracks: T[]): T[] {
+  return [...tracks].reverse();
+}
+
+export function formatWatchlistCsv(items: WatchlistItemLike[]): string {
+  const csvCell = (value: string) =>
+    /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const rows = items.map((item) =>
+    [
+      csvCell(item.name ?? ""),
+      csvCell(item.year ?? ""),
+      item.type,
+      csvCell(item.imdbRating ?? ""),
+    ].join(","),
+  );
+  return ["title,year,type,imdbRating", ...rows].join("\n");
+}
+
+export function formatWatchlistNames(items: WatchlistItemLike[]): string {
+  return items.map((item) => item.name).join("\n");
 }
 
 export function dedupeTracks<T extends { id: string }>(tracks: T[]): T[] {

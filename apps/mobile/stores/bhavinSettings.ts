@@ -262,7 +262,7 @@ interface BhavinSettingsStore {
   cinemaExtraAddons: string[];
   continueWatching: Record<string, BhavinContinueWatchItem>;
   watchlist: BhavinWatchlistItem[];
-  iptvSortMode: "default" | "az" | "fav";
+  iptvSortMode: "default" | "az" | "fav" | "num";
   iptvOnNowOnly: boolean;
   iptvLastGroup: string;
   dvrSortMode: "newest" | "name";
@@ -354,6 +354,7 @@ interface BhavinSettingsStore {
   setStalkerConfig: (portalUrl: string, mac: string) => void;
   setIptvChannelOverride: (id: string, patch: BhavinChannelOverride) => void;
   clearIptvChannelOverride: (id: string) => void;
+  clearIptvChannelOverrides: () => void;
   setSimklClientId: (clientId: string) => void;
   setSimklSession: (accessToken: string) => void;
   clearSimklAuth: () => void;
@@ -361,6 +362,7 @@ interface BhavinSettingsStore {
   setLyricsOffsetMs: (ms: number) => void;
   addRecentCinemaSearch: (query: string) => void;
   clearRecentCinemaSearches: () => void;
+  setRecentCinemaSearches: (queries: string[]) => void;
   removeRecentCinemaSearch: (query: string) => void;
   addRecentCinemaView: (item: BhavinRecentCinemaView) => void;
   clearRecentCinemaViews: () => void;
@@ -428,7 +430,7 @@ interface BhavinSettingsStore {
   removeCinemaExtraAddon: (url: string) => void;
   saveContinueWatching: (item: BhavinContinueWatchItem) => void;
   toggleWatchlist: (item: BhavinWatchlistItem) => void;
-  setIptvSortMode: (mode: "default" | "az" | "fav") => void;
+  setIptvSortMode: (mode: "default" | "az" | "fav" | "num") => void;
   setIptvOnNowOnly: (v: boolean) => void;
   setIptvLastGroup: (group: string) => void;
   setDvrSortMode: (mode: "newest" | "name") => void;
@@ -789,6 +791,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             {},
           ),
         })),
+      clearIptvChannelOverrides: () => set({ iptvChannelOverrides: {} }),
       setSimklClientId: (simklClientId) => set({ simklClientId }),
       setSimklSession: (simklAccessToken) => set({ simklAccessToken }),
       clearSimklAuth: () => set({ simklAccessToken: "" }),
@@ -811,6 +814,16 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
         });
       },
       clearRecentCinemaSearches: () => set({ bhavinRecentCinemaSearches: [] }),
+      setRecentCinemaSearches: (queries) =>
+        set({
+          bhavinRecentCinemaSearches: Array.from(
+            new Set(
+              (queries ?? [])
+                .map((q) => q.trim().replace(/\s+/g, " "))
+                .filter(Boolean),
+            ),
+          ).slice(0, 8),
+        }),
       removeRecentCinemaSearch: (query) =>
         set((s) => {
           const lower = query.trim().toLowerCase();

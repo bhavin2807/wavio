@@ -26,7 +26,7 @@ import useApp from "@/stores/app";
 import useJukebox from "@/stores/jukebox";
 import type { PlaybackEnd } from "@/utils/playbackEnd";
 
-const PRESET_MINUTES = [5, 10, 15, 30, 45, 60, 90, 120];
+const PRESET_MINUTES = [5, 10, 15, 30, 45, 60, 90, 120, 180];
 
 let mountedSheetRef: RefObject<BottomSheetModal | null> | null = null;
 

@@ -37,6 +37,13 @@ export default function TrackInfoModal({
   const insets = useSafeAreaInsets();
   const [white] = Uniwind.getCSSVariable(["--color-white"]) as string[];
   const [copied, setCopied] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const copyField = async (label: string, value?: string | null) => {
+    if (!value) return;
+    await Clipboard.setStringAsync(value);
+    setCopiedField(label);
+    setTimeout(() => setCopiedField(null), 1500);
+  };
   const trackYear = (track as { year?: number } | null)?.year;
   const infoText = track
     ? [
@@ -309,6 +316,32 @@ export default function TrackInfoModal({
                   {track.replayGain?.trackPeak}
                 </Text>
               </VStack>
+              <Pressable
+                onPress={() => void copyField("title", track.title)}
+                style={{
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  alignItems: "center",
+                }}
+              >
+                <Text className="text-white font-bold">
+                  {copiedField === "title" ? "Copied!" : "Copy title"}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void copyField("artist", track.artist)}
+                style={{
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  alignItems: "center",
+                }}
+              >
+                <Text className="text-white font-bold">
+                  {copiedField === "artist" ? "Copied!" : "Copy artist"}
+                </Text>
+              </Pressable>
               <Pressable
                 onPress={async () => {
                   if (!infoText) return;

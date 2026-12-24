@@ -15,6 +15,9 @@ import { useTranslation } from "react-i18next";
 import { Share } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
+import BhavinActionDeck, {
+  type BhavinDeckAction,
+} from "@/components/bhavin/BhavinActionDeck";
 import DraggableList from "@/components/DraggableList";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
 import FastScroller, { useFastScroll } from "@/components/FastScroller";
@@ -47,7 +50,12 @@ import {
 import { VStack } from "@/components/ui/vstack";
 import { useQueueRemovalToast } from "@/hooks/useQueueRemovalToast";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
-import { countDuplicates, dedupeTracks } from "@/services/bhavinExtras";
+import {
+  countDuplicates,
+  dedupeTracks,
+  reverseTracks,
+  sortUpcomingTracks,
+} from "@/services/bhavinExtras";
 import type { Child } from "@/services/openSubsonic/types";
 import { play as playLocal, startTrackRadio } from "@/services/player";
 import { reconcilePlayHistory } from "@/services/playHistory/reconcile";
@@ -454,6 +462,90 @@ export default function QueueDetail() {
 
   const handleCreatePlaylistPress = () => setShowCreatePlaylist(true);
 
+  const upcomingTracks = queue.slice(upcomingStart);
+  const applyUpcoming = (nextUpcoming: QueueTrack[]) => {
+    const prefix = queue.slice(0, upcomingStart);
+    setQueue([...prefix, ...nextUpcoming], hasCurrent ? currentIndex : 0);
+  };
+  const queueToolActions: BhavinDeckAction[] = [
+    {
+      id: "sort-title",
+      label: "Sort A–Z",
+      disabled: upcomingTracks.length < 2,
+      onPress: () => {
+        applyUpcoming(sortUpcomingTracks(upcomingTracks, "title"));
+        showQueueToast("Upcoming sorted by title");
+      },
+    },
+    {
+      id: "sort-artist",
+      label: "Sort Artist",
+      disabled: upcomingTracks.length < 2,
+      onPress: () => {
+        applyUpcoming(sortUpcomingTracks(upcomingTracks, "artist"));
+        showQueueToast("Upcoming sorted by artist");
+      },
+    },
+    {
+      id: "sort-duration",
+      label: "Sort Duration",
+      disabled: upcomingTracks.length < 2,
+      onPress: () => {
+        applyUpcoming(sortUpcomingTracks(upcomingTracks, "duration"));
+        showQueueToast("Upcoming sorted by duration");
+      },
+    },
+    {
+      id: "reverse",
+      label: "Reverse",
+      disabled: upcomingTracks.length < 2,
+      onPress: () => {
+        applyUpcoming(reverseTracks(upcomingTracks));
+        showQueueToast("Upcoming reversed");
+      },
+    },
+    {
+      id: "remove-podcasts",
+      label: "Remove podcasts",
+      disabled: !upcomingTracks.some(isSpokenWordTrack),
+      onPress: () => {
+        const kept = upcomingTracks.filter(
+          (track) => !isSpokenWordTrack(track),
+        );
+        applyUpcoming(kept);
+        showQueueToast(
+          `Removed ${upcomingTracks.length - kept.length} podcast episode${upcomingTracks.length - kept.length === 1 ? "" : "s"}`,
+        );
+      },
+    },
+    {
+      id: "copy-upcoming",
+      label: "Copy upcoming",
+      disabled: upcomingTracks.length === 0,
+      onPress: async () => {
+        const lines = upcomingTracks.map(
+          (q, i) =>
+            `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""}`,
+        );
+        await Clipboard.setStringAsync(lines.join("\n"));
+        showQueueToast("Upcoming tracks copied as text");
+      },
+    },
+    {
+      id: "copy-durations",
+      label: "Copy with durations",
+      disabled: queue.length === 0,
+      onPress: async () => {
+        const lines = queue.map(
+          (q, i) =>
+            `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""} (${formatSeconds(Math.round(q.duration ?? 0))})`,
+        );
+        await Clipboard.setStringAsync(lines.join("\n"));
+        showQueueToast("Queue copied with durations");
+      },
+    },
+  ];
+
   const isEmpty = queue.length === 0;
   const clearDisabled = isHistoryTab ? history.length === 0 : !hasUpcoming;
   const iconActiveColor = white;
@@ -664,6 +756,11 @@ export default function QueueDetail() {
           <Text className="text-primary-100 text-xs px-6 mt-2">
             {history.length} recently played tracks
           </Text>
+        ) : null}
+        {activeTab === "queue" && !isEmpty ? (
+          <Box className="px-6 mt-3">
+            <BhavinActionDeck title="Queue tools" actions={queueToolActions} />
+          </Box>
         ) : null}
         {/* The queue list runs edge to edge so the swipe panels behind its rows
             aren't clipped by the screen padding; its rows pad themselves. */}
