@@ -44,8 +44,9 @@ export const BACKUP_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> =
     audioMuseStore: ["apiToken", "isConnected", "fingerprintSecret"],
     audiobookshelfStore: ["accessToken", "refreshToken", "isConnected"],
     gpodderSyncStore: ["password", "isConnected"],
-    // Xtream password and Nuvio session tokens; host/user/email stay so a
-    // restore can prompt for the password / fresh sign-in.
+    // Xtream password, Nuvio session tokens and the PrivadoVPN VPS login
+    // profiles; host/user/email stay so a restore can prompt for the password /
+    // fresh sign-in.
     bhavinSettingsStore: [
       "xtreamPass",
       "parentalPinHash",
@@ -59,6 +60,7 @@ export const BACKUP_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> =
       "traktClientSecret",
       "traktAccessToken",
       "traktRefreshToken",
+      "privadoVpnProfiles",
     ],
   };
 

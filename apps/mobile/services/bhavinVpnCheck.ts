@@ -2,8 +2,11 @@ import axios from "axios";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 import { wrapBhavinVpnStreamUrl } from "@/services/bhavinMediaHub";
 import { extractIpFromBody } from "@/services/bhavinNetworkDiagnostics";
+import { autoRefreshBhavinPrivadoVpnIfDue } from "@/services/bhavinPrivadoVpn";
+import { shouldAutoRefreshAfterFailure } from "@/services/bhavinPrivadoVpnCore";
 import { parseBhavinVpnProbe } from "@/services/bhavinVpnProbe";
 import { useAuthBase } from "@/stores/auth";
+import { useBhavinSettingsBase } from "@/stores/bhavinSettings";
 
 export type BhavinVpnTestStatus =
   | "connected"
@@ -23,7 +26,7 @@ export interface BhavinVpnTestResult {
 
 const IP_TEST_URL = "https://api.ipify.org?format=json";
 
-export async function testBhavinVpnTunnel(): Promise<BhavinVpnTestResult> {
+async function probeBhavinVpnTunnel(): Promise<BhavinVpnTestResult> {
   const auth = useAuthBase.getState();
   let token = "";
   try {
@@ -150,4 +153,42 @@ export async function testBhavinVpnTunnel(): Promise<BhavinVpnTestResult> {
           : "Could not reach the VPN server. Check your internet connection.",
     };
   }
+}
+
+/**
+ * Tests the PrivadoVPN tunnel. When the tunnel is down and the active VPS has
+ * a saved PrivadoVPN login with auto-relogin on, it logs in again on the
+ * server (POST /bhavin/vpn/login), waits, and probes the tunnel once more.
+ */
+export async function testBhavinVpnTunnel(opts?: {
+  autoRefresh?: boolean;
+}): Promise<BhavinVpnTestResult> {
+  const first = await probeBhavinVpnTunnel();
+  if (first.ok || opts?.autoRefresh === false) return first;
+  if (!shouldAutoRefreshAfterFailure(first.status)) return first;
+  const vps = useBhavinSettingsBase.getState().activePrivadoVpnVps ?? "vps1";
+  let refreshed: Awaited<ReturnType<typeof autoRefreshBhavinPrivadoVpnIfDue>>;
+  try {
+    refreshed = await autoRefreshBhavinPrivadoVpnIfDue(vps, { force: true });
+  } catch {
+    return first;
+  }
+  if (!refreshed.attempted) return first;
+  if (!refreshed.ok) {
+    return {
+      ...first,
+      message: `${first.message} PrivadoVPN auto-login: ${refreshed.message}`,
+    };
+  }
+  const second = await probeBhavinVpnTunnel();
+  if (second.ok) {
+    return {
+      ...second,
+      message: `PrivadoVPN login refreshed the tunnel. ${second.message}`,
+    };
+  }
+  return {
+    ...second,
+    message: `${second.message} PrivadoVPN login ran, but the tunnel is still down.`,
+  };
 }

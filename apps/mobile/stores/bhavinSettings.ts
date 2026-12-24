@@ -14,6 +14,14 @@ import {
 } from "@/services/bhavinChannelTools";
 import { hashParentalPin } from "@/services/bhavinParentalPin";
 import {
+  type BhavinPrivadoVpnProfile,
+  type BhavinPrivadoVpnVpsId,
+  buildPrivadoVpnProfile,
+  recordPrivadoVpnLoginResult,
+  removePrivadoVpnProfile as removeVpnProfileFromList,
+  setPrivadoVpnAutoRefresh as setVpnAutoRefreshInList,
+} from "@/services/bhavinPrivadoVpnCore";
+import {
   type BhavinProfile,
   createBhavinProfile,
   defaultBhavinProfiles,
@@ -184,6 +192,10 @@ interface BhavinSettingsStore {
   vpnAllowLan: boolean;
   vpnPermanent: boolean;
 
+  // ---- PrivadoVPN VPS Profile Login (auto re-login keeps the tunnel alive) ----
+  privadoVpnProfiles: BhavinPrivadoVpnProfile[];
+  activePrivadoVpnVps: BhavinPrivadoVpnVpsId;
+
   // ---- Catch-up TV, Custom XMLTV EPG & Ad-free DVR ----
   iptvEpgUrls: string[];
   iptvCatchupEnabled: boolean;
@@ -311,6 +323,23 @@ interface BhavinSettingsStore {
   setVpnMode: (m: BhavinVpnMode) => void;
   setVpnAllowLan: (v: boolean) => void;
   setVpnPermanent: (v: boolean) => void;
+  savePrivadoVpnProfile: (input: {
+    vps: BhavinPrivadoVpnVpsId;
+    email: string;
+    password: string;
+    autoRefresh: boolean;
+  }) => { ok: boolean; message: string };
+  removePrivadoVpnProfile: (vps: BhavinPrivadoVpnVpsId) => void;
+  setActivePrivadoVpnVps: (vps: BhavinPrivadoVpnVpsId) => void;
+  setPrivadoVpnAutoRefresh: (
+    vps: BhavinPrivadoVpnVpsId,
+    enabled: boolean,
+  ) => void;
+  recordPrivadoVpnLogin: (
+    vps: BhavinPrivadoVpnVpsId,
+    ok: boolean,
+    message: string,
+  ) => void;
   addIptvEpgUrl: (url: string) => void;
   removeIptvEpgUrl: (url: string) => void;
   setIptvCatchupEnabled: (v: boolean) => void;
@@ -510,6 +539,8 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       vpnMode: "all_streams",
       vpnAllowLan: true,
       vpnPermanent: true,
+      privadoVpnProfiles: [],
+      activePrivadoVpnVps: "vps1",
       iptvEpgUrls: [],
       iptvCatchupEnabled: true,
       iptvCatchupDays: 7,
@@ -1278,6 +1309,46 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           vpnPermanent,
           vpnMode:
             vpnPermanent && s.vpnMode === "off" ? "all_streams" : s.vpnMode,
+        })),
+      savePrivadoVpnProfile: (input) => {
+        const res = buildPrivadoVpnProfile(get().privadoVpnProfiles, input);
+        if (!res.profiles || !res.profile) {
+          return {
+            ok: false,
+            message: res.error ?? "Could not save the PrivadoVPN login.",
+          };
+        }
+        set({ privadoVpnProfiles: res.profiles });
+        return {
+          ok: true,
+          message: `PrivadoVPN login saved for ${res.profile.vps}.`,
+        };
+      },
+      removePrivadoVpnProfile: (vps) =>
+        set((s) => ({
+          privadoVpnProfiles: removeVpnProfileFromList(
+            s.privadoVpnProfiles,
+            vps,
+          ),
+        })),
+      setActivePrivadoVpnVps: (activePrivadoVpnVps) =>
+        set({ activePrivadoVpnVps }),
+      setPrivadoVpnAutoRefresh: (vps, enabled) =>
+        set((s) => ({
+          privadoVpnProfiles: setVpnAutoRefreshInList(
+            s.privadoVpnProfiles,
+            vps,
+            enabled,
+          ),
+        })),
+      recordPrivadoVpnLogin: (vps, ok, message) =>
+        set((s) => ({
+          privadoVpnProfiles: recordPrivadoVpnLoginResult(
+            s.privadoVpnProfiles,
+            vps,
+            ok,
+            message,
+          ),
         })),
       exportBackupJson: () => {
         const s = get();
