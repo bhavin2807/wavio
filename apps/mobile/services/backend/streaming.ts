@@ -135,6 +135,14 @@ export const streamUrl = (
     const { maxBitRate, cellularMaxBitRate } = useAppBase.getState();
     const cap = getEffectiveMaxBitRate(maxBitRate, cellularMaxBitRate) || 320;
     params = `&format=mp3&maxBitRate=${cap}`;
+  } else if (maHub && !params) {
+    // Ask MA Hub for the original file, the same request the desktop app sends.
+    // The 32-bit/192 kHz float PCM stream (`hires=32_192`) is about 12 Mbit/s,
+    // so songs took seconds to start and froze mid-play. Keep it opt-in only.
+    params =
+      useBhavinSettingsBase.getState().audioOutputMode === "pcm_32_192"
+        ? "&hires=32_192"
+        : "&format=raw&maxBitRate=0";
   }
   // Subsonic `timeOffset` (integer seconds) makes the server start transcoding
   // from that point (Navidrome's `ffmpeg -ss %t`), the only way to seek within a
@@ -143,15 +151,8 @@ export const streamUrl = (
     opts?.timeOffset && opts.timeOffset > 0
       ? `&timeOffset=${Math.floor(opts.timeOffset)}`
       : "";
-  const hiresParam =
-    Platform.OS !== "ios" &&
-    maHub &&
-    !params &&
-    useBhavinSettingsBase.getState().audioOutputMode === "pcm_32_192"
-      ? "&hires=32_192"
-      : "";
   return resolveServerBase(
-    `${url}/rest/stream?id=${encodeURIComponent(id)}&${subsonicAuthQuery()}&v=${navidromeSubsonicApiVersion}&c=${navidromeClient}&f=json${params}${timeOffset}${hiresParam}`,
+    `${url}/rest/stream?id=${encodeURIComponent(id)}&${subsonicAuthQuery()}&v=${navidromeSubsonicApiVersion}&c=${navidromeClient}&f=json${params}${timeOffset}`,
   );
 };
 

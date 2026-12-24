@@ -2874,7 +2874,7 @@ export default function BhavinSuperHubScreen() {
                     {
                       id: "pcm_32_192",
                       title: "32-bit / 192 kHz",
-                      sub: "Float PCM · Max Hi-Res",
+                      sub: "Float PCM · large stream, can lag",
                     },
                     {
                       id: "hires_flac",

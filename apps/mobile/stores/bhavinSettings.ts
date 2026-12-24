@@ -506,7 +506,7 @@ const DEFAULT_AUDIO_PRESET = BHAVIN_DSP_PRESETS[1] ?? BHAVIN_DSP_PRESETS[0];
 const useBhavinSettingsBase = create<BhavinSettingsStore>()(
   persist(
     (set, get) => ({
-      audioOutputMode: "pcm_32_192",
+      audioOutputMode: "hires_flac",
       videoMaxQuality: true,
       videoStretchDefault: true,
       videoAspectMode: "stretch",
@@ -1491,7 +1491,9 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       // made the VPN switch look broken. v3: VPN is permanent by default, so
       // upgrade an old "off" mode to the full tunnel. v4: PrivadoVPN VPS
       // profiles seeded from build-time secrets for the personal edition.
-      version: 4,
+      // v5: the old default asked every song for a 32-bit/192 kHz PCM stream,
+      // which was slow to start and froze on normal connections.
+      version: 5,
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<BhavinSettingsStore>;
         if (version < 2 && state.vpnMode === "http_only") {
@@ -1509,6 +1511,14 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           }
           if (!state.activePrivadoVpnVps) {
             state.activePrivadoVpnVps = "vps1";
+          }
+        }
+        if (version < 5) {
+          if (
+            !state.audioOutputMode ||
+            state.audioOutputMode === "pcm_32_192"
+          ) {
+            state.audioOutputMode = "hires_flac";
           }
         }
         return state as BhavinSettingsStore;

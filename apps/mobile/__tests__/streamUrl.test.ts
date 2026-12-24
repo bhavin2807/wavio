@@ -25,12 +25,12 @@ jest.mock("@/services/network", () => ({
     netState.isCellular && cellularFormat !== "same" ? cellularFormat : format,
 }));
 
-const authState = { serverType: "navidrome" };
+const authState = { serverType: "navidrome", url: "http://server" };
 jest.mock("@/stores/auth", () => ({
   useAuthBase: {
     getState: () => ({
       serverType: authState.serverType,
-      url: "http://server",
+      url: authState.url,
       username: "u",
       subsonicSalt: "salt",
       subsonicToken: "tok",
@@ -48,21 +48,30 @@ jest.mock("@/stores/app", () => ({
   useAppBase: { getState: () => appState },
 }));
 
+const settingsState = { audioOutputMode: "hires_flac" };
 jest.mock("@/stores/bhavinSettings", () => ({
   useBhavinSettingsBase: {
-    getState: () => ({ audioOutputMode: "hires_flac" }),
+    getState: () => settingsState,
   },
 }));
 
+import { Platform } from "react-native";
 import { streamUrl } from "@/services/backend/streaming";
+
+function setPlatform(os: string) {
+  (Platform as unknown as { OS: string }).OS = os;
+}
 
 function resetState() {
   authState.serverType = "navidrome";
+  authState.url = "http://server";
   netState.isCellular = false;
   appState.maxBitRate = null;
   appState.cellularMaxBitRate = null;
   appState.streamingFormat = "raw";
   appState.cellularStreamingFormat = "same";
+  settingsState.audioOutputMode = "hires_flac";
+  setPlatform("android");
 }
 
 describe("streamUrl timeOffset", () => {
@@ -117,5 +126,40 @@ describe("streamUrl transcoding params", () => {
     appState.cellularStreamingFormat = "mp3";
     netState.isCellular = true;
     expect(streamUrl("1", { forceTranscode: true })).toContain("&format=opus");
+  });
+});
+
+describe("streamUrl MA Hub fast start", () => {
+  beforeEach(() => {
+    resetState();
+    authState.serverType = "opensubsonic";
+    authState.url = "https://ma.bhavin.lat/subsonic";
+  });
+
+  it("asks for the original file on Android, not the 32/192 PCM stream", () => {
+    const url = streamUrl("ma_1");
+    expect(url).toContain("&format=raw&maxBitRate=0");
+    expect(url).not.toContain("hires=");
+  });
+
+  it("keeps the raw request and timeOffset when resuming on Android", () => {
+    const url = streamUrl("ma_1", { timeOffset: 42.9 });
+    expect(url).toContain("&format=raw&maxBitRate=0");
+    expect(url).toContain("&timeOffset=42");
+    expect(url).not.toContain("hires=");
+  });
+
+  it("sends hires=32_192 only when the user picks that mode", () => {
+    settingsState.audioOutputMode = "pcm_32_192";
+    const url = streamUrl("ma_1");
+    expect(url).toContain("&hires=32_192");
+    expect(url).not.toContain("format=raw");
+  });
+
+  it("keeps the MP3 transcode on iOS and never asks for hires", () => {
+    setPlatform("ios");
+    const url = streamUrl("ma_1");
+    expect(url).toContain("&format=mp3&maxBitRate=320");
+    expect(url).not.toContain("hires=");
   });
 });
