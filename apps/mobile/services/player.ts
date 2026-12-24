@@ -819,6 +819,75 @@ function isTranscodedStream(track: QueueTrack): boolean {
 // normal (offset-free) load; set when a transcoded seek/resume reloads the URL.
 let streamStartOffset = 0;
 
+// Where the loaded track really was when the engine last reported cleanly. A
+// mid-track failure arrives with the engine clock reset to 0, so recovery reads
+// this instead of starting the song over from the beginning.
+let lastPlaybackPosition: { trackId: string; seconds: number } | null = null;
+
+function rememberPlaybackPosition(trackId: string, seconds: number): void {
+  if (!Number.isFinite(seconds) || seconds < 0) return;
+  if (loadedTrackId !== trackId) return;
+  lastPlaybackPosition = { trackId, seconds };
+}
+
+function playbackPositionForRecovery(track: QueueTrack): number {
+  if (
+    lastPlaybackPosition?.trackId === track.id &&
+    lastPlaybackPosition.seconds > 0
+  ) {
+    return lastPlaybackPosition.seconds;
+  }
+  return Math.max(0, effectivePosition(player.currentTime ?? 0));
+}
+
+// Mid-track stream recovery is bounded, and gets a fresh budget once playback
+// has moved on, so a long track whose relay drops every few minutes keeps
+// going instead of being restarted from the beginning.
+const MAX_STREAM_RESUMES_PER_TRACK = 2;
+let streamResumeRetry: {
+  trackId: string;
+  position: number;
+  count: number;
+} | null = null;
+
+function claimStreamResume(trackId: string, position: number): boolean {
+  if (streamResumeRetry?.trackId !== trackId) {
+    streamResumeRetry = { trackId, position, count: 0 };
+  }
+  if (position > streamResumeRetry.position + 10) {
+    streamResumeRetry.position = position;
+    streamResumeRetry.count = 0;
+  }
+  if (streamResumeRetry.count >= MAX_STREAM_RESUMES_PER_TRACK) return false;
+  streamResumeRetry.count += 1;
+  streamResumeRetry.position = position;
+  return true;
+}
+
+// A stream the server cuts off ends cleanly, so the engine reports it as the
+// end of the track — often after just a few minutes. Reload it at the position
+// reached instead of advancing, or (under repeat-one) replaying from the top.
+function resumeTruncatedStream(track: QueueTrack): boolean {
+  if (track.isRadio || isSpokenWordTrack(track)) return false;
+  if (!canTranscodeFallback()) return false;
+  const loaded = loadedSourceOf(track);
+  if (loaded && loaded.kind !== "stream") return false;
+  const duration = track.duration ?? 0;
+  if (duration <= 0) return false;
+  const played = playbackPositionForRecovery(track);
+  if (played < 5 || duration - played < 20) return false;
+  if (!claimStreamResume(track.id, played)) return false;
+  lastReportedPlaybackError = null;
+  reportBreadcrumb("player", "stream-early-end", {
+    trackId: track.id,
+    position: played,
+    duration,
+  });
+  reloadAt(track, played);
+  player.play();
+  return true;
+}
+
 export function getStreamStartOffset(): number {
   return streamStartOffset;
 }
@@ -1364,6 +1433,8 @@ function loadTrack(track: QueueTrack | null, autoplay: boolean) {
     clearLockScreen(player);
     loadedTrackId = null;
     loadedTranscode = null;
+    lastPlaybackPosition = null;
+    streamResumeRetry = null;
     setLoadedSource(null);
     syncSessionStreamOffset(null);
     return;
@@ -1389,6 +1460,8 @@ function loadTrack(track: QueueTrack | null, autoplay: boolean) {
   const transcodeResume =
     resumeAt != null && resumeAt > 0 && isTranscodedStream(track);
   streamStartOffset = transcodeResume ? resumeAt : 0;
+  lastPlaybackPosition = { trackId: track.id, seconds: resumeAt ?? 0 };
+  if (streamResumeRetry?.trackId !== track.id) streamResumeRetry = null;
   const { url, isOffline, transcoded, streamedOverDownload } = resolveTrackUrl(
     track,
     transcodeResume ? resumeAt : undefined,
@@ -1679,6 +1752,12 @@ function handlePlaybackStatus(status: AudioStatus) {
   if (!status.error && status.playbackState !== "idle") {
     playingBeforeError = status.playing;
   }
+  if (!status.error && status.currentTime > 0) {
+    const cur = useQueue.getState().getCurrent();
+    if (cur && loadedTrackId === cur.id && pendingResumeId !== cur.id) {
+      rememberPlaybackPosition(cur.id, effectivePosition(status.currentTime));
+    }
+  }
   // A genuine engine-level playback failure (decode error, dead stream URL,
   // unreadable offline file). expo-audio clears `error` on a fresh load /
   // successful resume, so dedupe on the message to report each failure once.
@@ -1702,7 +1781,7 @@ function handlePlaybackStatus(status: AudioStatus) {
       loadedSourceRoute !== useAuthBase.getState().url
     ) {
       reportBreadcrumb("player", "stale-route-reload", { trackId: current.id });
-      reloadAt(current, effectivePosition(player.currentTime ?? 0));
+      reloadAt(current, playbackPositionForRecovery(current));
       if (playingBeforeError) player.play();
       return;
     }
@@ -1733,7 +1812,7 @@ function handlePlaybackStatus(status: AudioStatus) {
       void retryAfterTokenRefresh(
         current,
         resolved.url,
-        effectivePosition(player.currentTime ?? 0),
+        playbackPositionForRecovery(current),
         status,
       );
       return;
@@ -1746,7 +1825,7 @@ function handlePlaybackStatus(status: AudioStatus) {
         trackId: current.id,
         error: status.error,
       });
-      reloadAt(current, getCurrentTime());
+      reloadAt(current, playbackPositionForRecovery(current));
       if (playingBeforeError) player.play();
       return;
     }
@@ -1791,13 +1870,41 @@ function handlePlaybackStatus(status: AudioStatus) {
       // signal, and `hasTranscodeRetried` already guarantees the next one falls
       // through to the report path rather than looping.
       lastReportedPlaybackError = null;
+      const at = playbackPositionForRecovery(current);
       reportBreadcrumb("player", "transcode-fallback", {
         trackId: current.id,
+        position: at,
         error: status.error,
         wasOffline: resolved.isOffline,
       });
-      loadTrack(current, true);
+      reloadAt(current, at);
+      player.play();
       return;
+    }
+    // A stream that dies mid-track (the relay or the source behind it closed
+    // after a few minutes) resumes from where it was instead of restarting the
+    // song from 0. Bounded per track; the reconnected stream gets a fresh URL.
+    if (
+      current &&
+      resolved &&
+      !resolved.isOffline &&
+      !current.isRadio &&
+      !isSpokenWordTrack(current) &&
+      playingBeforeError &&
+      canTranscodeFallback()
+    ) {
+      const at = playbackPositionForRecovery(current);
+      if (at >= 3 && claimStreamResume(current.id, at)) {
+        lastReportedPlaybackError = null;
+        reportBreadcrumb("player", "stream-error-resume", {
+          trackId: current.id,
+          position: at,
+          error: status.error,
+        });
+        reloadAt(current, at);
+        player.play();
+        return;
+      }
     }
     // Past the transcode fallback above, this track is not going to play.
     //
@@ -2038,6 +2145,8 @@ function handlePlaybackStatus(status: AudioStatus) {
   // The local engine is parked while a remote target plays; whatever it says
   // about finishing is about a track it was paused on, not the queue.
   if (status.didJustFinish && !isLoading && !activeRemoteTarget()) {
+    const ended = useQueue.getState().getCurrent();
+    if (ended && resumeTruncatedStream(ended)) return;
     const previousId = useQueue.getState().getCurrent()?.id ?? null;
     const previous = useQueue.getState().getCurrent();
     // Fully played — drop any resume bookmark so it doesn't reopen at the end.
@@ -3124,6 +3233,7 @@ function reloadAt(track: QueueTrack, seconds: number) {
     ? resolveTrackUrl(track, at)
     : plain;
   streamStartOffset = transcoded ? at : 0;
+  lastPlaybackPosition = { trackId: track.id, seconds: at };
   loadedTranscode = { trackId: track.id, active: transcoded };
   setLoadedSource({
     trackId: track.id,
@@ -3160,6 +3270,7 @@ export function seekTo(seconds: number) {
     reloadAt(current, seconds);
     return;
   }
+  if (current) rememberPlaybackPosition(current.id, Math.max(0, seconds));
   player.seekTo(seconds);
 }
 
