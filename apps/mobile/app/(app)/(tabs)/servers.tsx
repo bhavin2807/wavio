@@ -6,6 +6,7 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import Link2 from "lucide-react-native/icons/link-2";
 import Mic from "lucide-react-native/icons/mic";
 import Minus from "lucide-react-native/icons/minus";
 import Play from "lucide-react-native/icons/play";
@@ -44,6 +45,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import BhavinActionDeck from "@/components/bhavin/BhavinActionDeck";
 import BhavinBrowserModal from "@/components/bhavin/BhavinBrowserModal";
+import BhavinConnectModal from "@/components/bhavin/BhavinConnectModal";
 import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
 import ProviderBadge from "@/components/bhavin/ProviderBadge";
 import { TAB_BAR_CONTENT_HEIGHT } from "@/components/FloatingPlayer";
@@ -224,6 +226,7 @@ export default function BhavinSuperHubScreen() {
     null,
   );
   const [showIrModal, setShowIrModal] = useState(false);
+  const [showConnectModal, setShowConnectModal] = useState(false);
   const [checking, setChecking] = useState(false);
   const [statusMap, setStatusMap] = useState<Record<string, "up" | "down">>({});
 
@@ -863,9 +866,17 @@ export default function BhavinSuperHubScreen() {
             justifyContent: "space-between",
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View
+            style={{
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              marginRight: 8,
+            }}
+          >
             <Sparkles size={22} color="#10b981" />
-            <View>
+            <View style={{ flex: 1 }}>
               <Text style={{ color: "#fff", fontSize: 20, fontWeight: "800" }}>
                 Bhavin Hub
               </Text>
@@ -876,14 +887,14 @@ export default function BhavinSuperHubScreen() {
               </Text>
             </View>
           </View>
-          {isAdmin && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Pressable
-              onPress={() => setShowIrModal(true)}
+              onPress={() => setShowConnectModal(true)}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 5,
-                paddingHorizontal: 11,
+                paddingHorizontal: 10,
                 paddingVertical: 7,
                 borderRadius: 999,
                 backgroundColor: "#12352c",
@@ -891,14 +902,41 @@ export default function BhavinSuperHubScreen() {
                 borderColor: "#10b981",
               }}
             >
-              <RadioIcon size={14} color="#10b981" />
+              <Link2 size={14} color="#10b981" />
               <Text
                 style={{ color: "#10b981", fontSize: 12, fontWeight: "700" }}
               >
-                Amp IR
+                Connect
               </Text>
             </Pressable>
-          )}
+            {isAdmin && (
+              <Pressable
+                onPress={() => setShowIrModal(true)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  backgroundColor: "#12352c",
+                  borderWidth: 1,
+                  borderColor: "#10b981",
+                }}
+              >
+                <RadioIcon size={14} color="#10b981" />
+                <Text
+                  style={{
+                    color: "#10b981",
+                    fontSize: 12,
+                    fontWeight: "700",
+                  }}
+                >
+                  Amp IR
+                </Text>
+              </Pressable>
+            )}
+          </View>
         </View>
 
         {/* Segmented Super-Hub Tabs */}
@@ -6196,6 +6234,11 @@ export default function BhavinSuperHubScreen() {
           </View>
         </View>
       </Modal>
+
+      <BhavinConnectModal
+        visible={showConnectModal}
+        onClose={() => setShowConnectModal(false)}
+      />
 
       {isAdmin && (
         <BhavinBrowserModal
