@@ -35,6 +35,7 @@ import BhavinCarModeModal from "@/components/bhavin/BhavinCarModeModal";
 import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
 import BhavinSignalPathModal from "@/components/bhavin/BhavinSignalPathModal";
 import BhavinSongDnaModal from "@/components/bhavin/BhavinSongDnaModal";
+import BhavinSourceSwitchModal from "@/components/bhavin/BhavinSourceSwitchModal";
 import BhavinVideoModal from "@/components/bhavin/BhavinVideoModal";
 import FadeOut from "@/components/FadeOut";
 import FadeOutScaleDown from "@/components/FadeOutScaleDown";
@@ -273,6 +274,7 @@ export default function PlayerScreen() {
   const [coverArea, setCoverArea] = useState({ width: 0, height: 0 });
   const [showBhavinVideo, setShowBhavinVideo] = useState(false);
   const [showBhavinHub, setShowBhavinHub] = useState(false);
+  const [showSourceSwitch, setShowSourceSwitch] = useState(false);
   const [showSignalPath, setShowSignalPath] = useState(false);
   const [showSongDna, setShowSongDna] = useState(false);
   const [showCarMode, setShowCarMode] = useState(false);
@@ -924,7 +926,14 @@ export default function PlayerScreen() {
                 <HStack className="items-center justify-between gap-x-3 mb-4">
                   <Box className="flex-1">
                     {hasQualityLine && (
-                      <AudioQualityLine track={playingTrack ?? null} />
+                      <AudioQualityLine
+                        track={playingTrack ?? null}
+                        onPressProvider={
+                          playingTrack && isOnline
+                            ? () => setShowSourceSwitch(true)
+                            : undefined
+                        }
+                      />
                     )}
                   </Box>
                   {showRating && (
@@ -1169,6 +1178,11 @@ export default function PlayerScreen() {
         track={playingTrack ?? null}
         isPlaying={isPlaying}
         onClose={() => setShowBhavinVideo(false)}
+      />
+      <BhavinSourceSwitchModal
+        visible={showSourceSwitch}
+        track={playingTrack ?? null}
+        onClose={() => setShowSourceSwitch(false)}
       />
       <BhavinHubModal
         visible={showBhavinHub}

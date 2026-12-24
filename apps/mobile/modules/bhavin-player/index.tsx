@@ -30,6 +30,7 @@ export type BhavinPlayerViewProps = ViewProps & {
   ultraLite?: boolean;
   afrEnabled?: boolean;
   muted?: boolean;
+  manageAudioFocus?: boolean;
   startPositionMs?: number;
   subtitleUrl?: string;
   subtitleSize?: "small" | "medium" | "large" | "xlarge";

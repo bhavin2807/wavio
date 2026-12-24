@@ -549,6 +549,8 @@ final class BhavinIosMediaPlayerView: ExpoView {
           let t = CMTime(seconds: max(0, targetMs / 1000.0), preferredTimescale: 600)
           av.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
           av.rate = 1.0
+          av.play()
+          self.audioPlayer?.play()
         } else if abs(drift) > 35 {
           let nudge = Float(max(-0.08, min(0.08, drift / 2200.0)))
           av.rate = 1.0 + nudge
@@ -739,6 +741,7 @@ public class BhavinPlayerModule: Module {
       Prop("muted") { (view: BhavinIosMediaPlayerView, muted: Bool) in
         view.setMuted(muted)
       }
+      Prop("manageAudioFocus") { (_ view: BhavinIosMediaPlayerView, _ enabled: Bool) in }
       Prop("startPositionMs") { (view: BhavinIosMediaPlayerView, ms: Double) in
         view.setStartPositionMs(ms)
       }

@@ -86,6 +86,7 @@ class BhavinNativeMediaPlayerView(
   private var isUltraLiteMode: Boolean = false
   private var afrEnabled: Boolean = true
   private var isMuted: Boolean = false
+  private var manageAudioFocus: Boolean = true
   private var subtitleSize: String = "medium"
   private var subtitleColor: String = "white"
   private var subtitleBgOpacity: Int = 55
@@ -382,11 +383,12 @@ class BhavinNativeMediaPlayerView(
       .setLoadErrorHandlingPolicy(loadErrorPolicy)
     lastMediaSourceFactory = mediaSourceFactory
 
+    val useAudioFocus = manageAudioFocus && !isMuted && !isLiteMode && !isUltraLiteMode
     val exo = ExoPlayer.Builder(context, renderersFactory)
       .setMediaSourceFactory(mediaSourceFactory)
       .setLoadControl(loadControl)
-      .setAudioAttributes(audioAttrs, !isMuted && !isLiteMode && !isUltraLiteMode)
-      .setHandleAudioBecomingNoisy(!isMuted && !isLiteMode && !isUltraLiteMode)
+      .setAudioAttributes(audioAttrs, useAudioFocus)
+      .setHandleAudioBecomingNoisy(useAudioFocus)
       .build()
 
     if (!isLiveMode) {
@@ -750,6 +752,14 @@ class BhavinNativeMediaPlayerView(
   fun setMuted(muted: Boolean) {
     isMuted = muted
     player?.volume = if (muted) 0f else 1f
+  }
+
+  fun setManageAudioFocus(enabled: Boolean) {
+    if (enabled == manageAudioFocus) return
+    manageAudioFocus = enabled
+    if (!currentUrl.isNullOrBlank()) {
+      scheduleLoad(rebuild = true)
+    }
   }
 
   fun setStartPositionMs(ms: Double) {
@@ -1437,6 +1447,10 @@ class BhavinPlayerModule : Module() {
 
       Prop("muted") { view: BhavinNativeMediaPlayerView, muted: Boolean ->
         view.setMuted(muted)
+      }
+
+      Prop("manageAudioFocus") { view: BhavinNativeMediaPlayerView, enabled: Boolean ->
+        view.setManageAudioFocus(enabled)
       }
 
       Prop("startPositionMs") { view: BhavinNativeMediaPlayerView, ms: Double ->

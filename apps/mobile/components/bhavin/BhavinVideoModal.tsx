@@ -9,6 +9,7 @@ import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Modal,
   Pressable,
   ScrollView,
@@ -83,7 +84,7 @@ export default function BhavinVideoModal({
   );
   const [resolvingDirect, setResolvingDirect] = useState(false);
   const [nativeBuffering, setNativeBuffering] = useState(true);
-  const [audioMode, setAudioMode] = useState<"flac" | "yt">("flac");
+  const [audioMode, setAudioMode] = useState<"flac" | "yt">("yt");
   const [ytFreePlaying, setYtFreePlaying] = useState(true);
   const [stretchMode, setStretchMode] = useState(videoStretchDefault);
   const [acousticOffset, setAcousticOffset] = useState<number | null>(null);
@@ -118,6 +119,8 @@ export default function BhavinVideoModal({
   const nativeEndedRef = useRef(false);
   const nativeLastFrameAtRef = useRef(0);
   const nativeWatchPausedRef = useRef(false);
+  const musicPausedByVideoRef = useRef(false);
+  const resumeOnActiveRef = useRef<() => void>(() => {});
   const audioModeRef = useRef(audioMode);
   audioModeRef.current = audioMode;
   const engineRef = useRef(engine);
@@ -130,6 +133,34 @@ export default function BhavinVideoModal({
       setStretchMode(videoStretchDefault);
     }
   }, [visible, videoStretchDefault]);
+
+  useEffect(() => {
+    if (!visible) {
+      setAudioMode("yt");
+      setYtFreePlaying(true);
+      return;
+    }
+    if (isPlayingRef.current) {
+      musicPausedByVideoRef.current = true;
+      try {
+        pauseAudioPlayer();
+      } catch {
+        // ignore
+      }
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") {
+        resumeOnActiveRef.current();
+      } else {
+        nativeWatchPausedRef.current = true;
+      }
+    });
+    return () => sub.remove();
+  }, [visible]);
 
   const selectedVideo = videos[selectedIdx] ?? null;
   const activeVideoId = selectedVideo?.id ?? "";
@@ -171,6 +202,7 @@ export default function BhavinVideoModal({
     const next = audioModeRef.current === "flac" ? "yt" : "flac";
     setAudioMode(next);
     if (next === "yt") {
+      musicPausedByVideoRef.current = true;
       try {
         pauseAudioPlayer();
       } catch {
@@ -178,16 +210,15 @@ export default function BhavinVideoModal({
       }
       setYtFreePlaying(true);
       if (isNativeEngine(engineRef.current)) {
-        setTimeout(() => {
-          sendNativeCmd("speed:1.0");
-          sendNativeCmd("play");
-        }, 60);
+        setTimeout(() => sendNativeCmd("speed:1.0"), 40);
+        setTimeout(() => sendNativeCmd("play"), 90);
       } else {
         setTimeout(() => {
           sendJs("window.__bhavinYtFree && window.__bhavinYtFree(true);");
         }, 80);
       }
     } else {
+      musicPausedByVideoRef.current = false;
       const resumeFlacSec = Math.max(0, ytCurRef.current - effectiveAutoOffset);
       try {
         getActivePlayer().muted = false;
@@ -230,16 +261,21 @@ export default function BhavinVideoModal({
   const cleanupAndClose = useCallback(() => {
     sendNativeCmd("pause");
     sendJs("window.__bhavinStop && window.__bhavinStop();");
-    try {
-      getActivePlayer().muted = false;
-    } catch {
-      // ignore
+    if (musicPausedByVideoRef.current) {
+      musicPausedByVideoRef.current = false;
+      try {
+        getActivePlayer().muted = false;
+        const resumeSec = Math.max(0, ytCurRef.current - effectiveAutoOffset);
+        if (resumeSec > 0.5) seekAudioPlayer(resumeSec);
+        playAudioPlayer();
+      } catch {
+        // ignore
+      }
     }
     setImmersiveFullscreen(false);
     void ScreenOrientation.unlockAsync().catch(() => {});
-    setAudioMode("flac");
     onClose();
-  }, [onClose, sendNativeCmd, sendJs]);
+  }, [onClose, sendNativeCmd, sendJs, effectiveAutoOffset]);
 
   // Always ignore camera punch-hole/notch in landscape & stretch mode
   useEffect(() => {
@@ -458,6 +494,18 @@ export default function BhavinVideoModal({
     isNativeEngine,
   ]);
 
+  resumeOnActiveRef.current = () => {
+    nativeWatchPausedRef.current = true;
+    nativeStartedAtRef.current = Date.now() - 2000;
+    nativeLastFrameAtRef.current = Date.now();
+    if (isNativeEngine(engineRef.current)) {
+      sendNativeCmd("resumeFromPip");
+      setTimeout(() => forceResyncNow(), 140);
+    } else {
+      forceResyncNow();
+    }
+  };
+
   // Continuous 160ms interpolated PLL sync loop (ONLY active in Hi-Res FLAC mode!)
   useEffect(() => {
     if (!visible || !selectedVideo || audioMode === "yt") return;
@@ -619,6 +667,10 @@ export default function BhavinVideoModal({
     nativeWatchPausedRef.current = false;
     const id = setInterval(() => {
       if (loading || resolvingDirect) return;
+      if (AppState.currentState !== "active") {
+        nativeWatchPausedRef.current = true;
+        return;
+      }
       const wantPlay =
         audioModeRef.current === "yt"
           ? ytFreePlayingRef.current
@@ -664,8 +716,12 @@ export default function BhavinVideoModal({
     const wantPlay =
       audioModeRef.current === "yt" ? ytFreePlaying : isPlayingRef.current;
     const kick = () => {
+      const freePart =
+        audioModeRef.current === "yt"
+          ? `window.__bhavinYtFree && window.__bhavinYtFree(${wantPlay ? "true" : "false"}); `
+          : "";
       sendJs(
-        `window.__bhavinResumeAfterRotate && window.__bhavinResumeAfterRotate(${wantPlay ? "true" : "false"});`,
+        `${freePart}window.__bhavinResumeAfterRotate && window.__bhavinResumeAfterRotate(${wantPlay ? "true" : "false"});`,
       );
       if (audioModeRef.current === "flac" && wantPlay) {
         const { pos } = computeInterpolatedAudioPos();
@@ -715,7 +771,9 @@ export default function BhavinVideoModal({
           }
         } else if (msg.type === "ready") {
           if (audioModeRef.current === "yt") {
-            sendJs("window.__bhavinYtFree && window.__bhavinYtFree(true);");
+            sendJs(
+              `window.__bhavinYtFree && window.__bhavinYtFree(${ytFreePlayingRef.current ? "true" : "false"});`,
+            );
           } else {
             forceResyncNow();
           }
@@ -742,7 +800,7 @@ export default function BhavinVideoModal({
     if (isLandscape) {
       void ScreenOrientation.lockAsync(
         ScreenOrientation.OrientationLock.PORTRAIT_UP,
-      ).then(() => ScreenOrientation.unlockAsync());
+      );
     } else {
       void ScreenOrientation.lockAsync(
         ScreenOrientation.OrientationLock.LANDSCAPE,
@@ -840,11 +898,10 @@ export default function BhavinVideoModal({
               <BhavinPlayerView
                 style={{ flex: 1, width: "100%", height: "100%" }}
                 url={nativeUrl}
-                audioTrackUrl={
-                  audioMode === "yt" ? nativeAudioUrl || undefined : undefined
-                }
+                audioTrackUrl={nativeAudioUrl || undefined}
                 headersJson={nativeHeadersJson}
                 muted={audioMode === "flac"}
+                manageAudioFocus={false}
                 startPositionMs={initialStartPosMs}
                 aspectMode={stretchMode ? "stretch" : "fit"}
                 pinchZoomEnabled

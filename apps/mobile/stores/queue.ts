@@ -111,6 +111,7 @@ interface QueueStore {
   ) => void;
 
   updateTrack: (id: string, patch: Partial<QueueTrack>) => void;
+  replaceCurrent: (track: QueueTrack) => void;
   removeByIds: (ids: string[]) => void;
   removeAtIndices: (indices: number[]) => void;
   restoreAt: (track: QueueTrack, index: number) => void;
@@ -721,6 +722,21 @@ const useQueueBase = create<QueueStore>()((set, get) => ({
         id: nextQueue[idx].id,
       };
       return { queue: nextQueue };
+    });
+  },
+
+  replaceCurrent: (track) => {
+    set((state) => {
+      const idx = state.currentIndex;
+      if (idx == null || idx < 0 || idx >= state.queue.length) return state;
+      const nextQueue = state.queue.slice();
+      nextQueue[idx] = track;
+      return {
+        queue: nextQueue,
+        originalOrderIds: state.shuffle
+          ? reconcileOriginalOrder(state.originalOrderIds, nextQueue, idx)
+          : null,
+      } as Partial<QueueStore>;
     });
   },
 

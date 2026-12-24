@@ -1,9 +1,11 @@
 import { LinearGradient } from "expo-linear-gradient";
+import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
 import MoveRight from "lucide-react-native/icons/move-right";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   type LayoutChangeEvent,
+  Pressable,
   Text as RNText,
   type StyleProp,
   View,
@@ -170,8 +172,10 @@ function GradientSweepText({
 
 export default function AudioQualityLine({
   track,
+  onPressProvider,
 }: {
   track: QueueTrack | null;
+  onPressProvider?: () => void;
 }) {
   const { t } = useTranslation();
   const [emerald500] = Uniwind.getCSSVariable([
@@ -217,19 +221,34 @@ export default function AudioQualityLine({
   });
   if (!label) return null;
 
+  const withSourceSwitch = (content: ReactNode) =>
+    onPressProvider ? (
+      <Pressable
+        testID="player-source-switch"
+        accessibilityRole="button"
+        accessibilityLabel="Switch song source"
+        hitSlop={10}
+        onPress={onPressProvider}
+      >
+        {content}
+      </Pressable>
+    ) : (
+      content
+    );
+
   if (transcode.active && transcode.fromLabel && transcode.toLabel) {
-    return (
+    return withSourceSwitch(
       <View>
         <GradientSweepText
           from={transcode.fromLabel}
           to={transcode.toLabel}
           emerald={emerald500}
         />
-      </View>
+      </View>,
     );
   }
 
-  return (
+  return withSourceSwitch(
     <HStack className="items-center gap-x-1.5 flex-wrap">
       {track && <ProviderBadge item={track} />}
       <Text className={LINE_CLASS} numberOfLines={1}>
@@ -242,6 +261,9 @@ export default function AudioQualityLine({
           {t("app.player.original")}
         </Text>
       )}
-    </HStack>
+      {onPressProvider && (
+        <ArrowLeftRight size={12} color="rgba(255,255,255,0.55)" />
+      )}
+    </HStack>,
   );
 }
