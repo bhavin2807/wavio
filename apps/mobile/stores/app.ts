@@ -556,7 +556,7 @@ export const useAppBase = create<AppStore>()(
       setLyricsLead: (lyricsLead: LyricLeadLayer) => {
         set({ lyricsLead });
       },
-      lyricsKeepScreenOn: false,
+      lyricsKeepScreenOn: true,
       setLyricsKeepScreenOn: (lyricsKeepScreenOn: boolean) => {
         set({ lyricsKeepScreenOn });
       },
@@ -874,7 +874,7 @@ export const useAppBase = create<AppStore>()(
     }),
     {
       name: "app",
-      version: 5,
+      version: 6,
       storage: createJSONStorage(() => zustandStorage),
       // v0 persisted libraryFilter as a single string (or null); it is now a
       // multi-select array. Wrap an existing selection into a one-element array.
@@ -920,6 +920,10 @@ export const useAppBase = create<AppStore>()(
           const resolved = resolveCloudStorageProvider(state);
           state.cloudStorageProvider = resolved.provider;
           state.cloudStorageProviderChosen = resolved.chosen;
+        }
+        // v6: keep the screen awake while lyrics play.
+        if (version < 6) {
+          state.lyricsKeepScreenOn = true;
         }
         return state as AppStore;
       },

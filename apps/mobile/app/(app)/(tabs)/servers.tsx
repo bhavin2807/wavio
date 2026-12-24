@@ -43,7 +43,6 @@ import {
   type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import BhavinActionDeck from "@/components/bhavin/BhavinActionDeck";
 import BhavinBrowserModal from "@/components/bhavin/BhavinBrowserModal";
 import BhavinConnectModal from "@/components/bhavin/BhavinConnectModal";
 import BhavinHubModal from "@/components/bhavin/BhavinHubModal";
@@ -408,7 +407,6 @@ export default function BhavinSuperHubScreen() {
   const [profilePinError, setProfilePinError] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [utilMsg, setUtilMsg] = useState<string | null>(null);
-  const [powerMsg, setPowerMsg] = useState<string | null>(null);
   const [stalkerUrlDraft, setStalkerUrlDraft] = useState("");
   const [stalkerMacDraft, setStalkerMacDraft] = useState("");
   const [stalkerMsg, setStalkerMsg] = useState<string | null>(null);
@@ -5608,122 +5606,6 @@ export default function BhavinSuperHubScreen() {
                   style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
                 >
                   {utilMsg}
-                </Text>
-              ) : null}
-            </View>
-          )}
-
-          {/* Bhavin Power Tools */}
-          {ctrlMatches("power tools extras utilities shortcuts leaf") && (
-            <View
-              style={{
-                backgroundColor: "#161922",
-                borderRadius: 16,
-                padding: 15,
-                borderWidth: 1,
-                borderColor: "#242938",
-                gap: 10,
-              }}
-            >
-              <View>
-                <Text
-                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
-                >
-                  BHAVIN · POWER TOOLS
-                </Text>
-                <Text
-                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
-                >
-                  Quick Settings Tools
-                </Text>
-                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  One-tap open and reset actions for music, portals and
-                  protection settings.
-                </Text>
-              </View>
-              <BhavinActionDeck
-                actions={[
-                  {
-                    id: "offset-minus-1",
-                    label: "Lyrics −1s",
-                    onPress: () => {
-                      setLyricsOffsetMs(lyricsOffsetMs - 1000);
-                      setPowerMsg("Lyrics offset moved 1 second earlier.");
-                    },
-                  },
-                  {
-                    id: "offset-plus-1",
-                    label: "Lyrics +1s",
-                    onPress: () => {
-                      setLyricsOffsetMs(lyricsOffsetMs + 1000);
-                      setPowerMsg("Lyrics offset moved 1 second later.");
-                    },
-                  },
-                  {
-                    id: "clear-simkl-client",
-                    label: "Clear Simkl Client ID",
-                    onPress: () => {
-                      if (!simklClientId) {
-                        setPowerMsg("No custom Simkl Client ID is saved.");
-                        return;
-                      }
-                      setSimklClientId("");
-                      setSimklMsg("Custom Simkl Client ID cleared.");
-                      setPowerMsg("Custom Simkl Client ID cleared.");
-                    },
-                  },
-                  {
-                    id: "open-mdblist",
-                    label: "Open MDBList",
-                    onPress: () => {
-                      void Linking.openURL("https://mdblist.com/").catch(
-                        () => {},
-                      );
-                    },
-                  },
-                  {
-                    id: "open-simkl",
-                    label: "Open Simkl",
-                    onPress: () => {
-                      void Linking.openURL("https://simkl.com/").catch(
-                        () => {},
-                      );
-                    },
-                  },
-                  {
-                    id: "open-trakt",
-                    label: "Open Trakt",
-                    onPress: () => {
-                      void Linking.openURL("https://trakt.tv/").catch(() => {});
-                    },
-                  },
-                  {
-                    id: "reset-hidden-groups",
-                    label: "Reset hidden groups",
-                    onPress: () => {
-                      useBhavinSettings.getState().setHiddenIptvGroups([]);
-                      setUtilMsg("Hidden groups cleared.");
-                      setPowerMsg(
-                        "Hidden groups cleared. Hidden channels stay hidden.",
-                      );
-                    },
-                  },
-                  {
-                    id: "clear-channel-edits",
-                    label: "Clear channel edits",
-                    onPress: () => {
-                      useBhavinSettings.getState().clearIptvChannelOverrides();
-                      setUtilMsg("Channel edits cleared.");
-                      setPowerMsg("All channel edits cleared.");
-                    },
-                  },
-                ]}
-              />
-              {powerMsg ? (
-                <Text
-                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
-                >
-                  {powerMsg}
                 </Text>
               ) : null}
             </View>
