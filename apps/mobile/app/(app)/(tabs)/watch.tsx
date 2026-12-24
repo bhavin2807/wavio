@@ -5102,603 +5102,639 @@ export default function BhavinWatchTabScreen() {
               </View>
             )}
 
-            <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 8 }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 8,
-                  backgroundColor: "#121722",
-                  borderRadius: 14,
-                  padding: 11,
-                  borderWidth: 1,
-                  borderColor: "#232b3d",
-                }}
-              >
-                <View
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 12,
-                    backgroundColor: WATCH_ACCENT_SOFT,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Tv size={19} color={WATCH_ACCENT} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{ color: "#fff", fontWeight: "900", fontSize: 13 }}
-                  >
-                    Bhavin profile
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={{ color: "#9ca3af", fontSize: 11 }}
-                  >
-                    {visibleChannels.length} channels · {iptvFavoriteIds.length}{" "}
-                    favourites · {iptvRecentIds.length} recent
-                    {iptvCustomM3uUrl ? " · Custom M3U" : ""}
-                    {xtreamHost ? " · Xtream" : ""}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => setSelectedGroup("FAVORITES")}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor: "#1b2130",
-                  }}
-                >
-                  <Text
+            <FlatList
+              ListHeaderComponent={
+                <View style={{ paddingBottom: 8, gap: 8 }}>
+                  <View
                     style={{
-                      color: "#f59e0b",
-                      fontWeight: "900",
-                      fontSize: 11,
+                      gap: 8,
+                      backgroundColor: "#121722",
+                      borderRadius: 14,
+                      padding: 11,
+                      borderWidth: 1,
+                      borderColor: "#232b3d",
                     }}
                   >
-                    ★ Favourites
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setSelectedGroup("RECENT")}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor: "#1b2130",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: WATCH_ACCENT_TEXT,
-                      fontWeight: "900",
-                      fontSize: 11,
-                    }}
-                  >
-                    Recent
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    if (vpnPermanent) {
-                      showDvrToast(
-                        "Permanent VPN is ON. Turn it off in Servers & Settings → VPN.",
-                      );
-                      return;
-                    }
-                    setVpnMode(vpnMode === "off" ? "all_streams" : "off");
-                  }}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 7,
-                    borderRadius: 999,
-                    backgroundColor:
-                      vpnMode === "off" ? "#3a1d1d" : WATCH_ACCENT_SOFT,
-                    borderWidth: 1,
-                    borderColor: vpnMode === "off" ? "#7f1d1d" : WATCH_ACCENT,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: vpnMode === "off" ? "#fca5a5" : WATCH_ACCENT_TEXT,
-                      fontWeight: "900",
-                      fontSize: 11,
-                    }}
-                  >
-                    {vpnPermanent
-                      ? "🛡 VPN: LOCKED ON"
-                      : vpnMode === "off"
-                        ? "🛡 VPN: OFF"
-                        : "🛡 VPN: ON"}
-                  </Text>
-                </Pressable>
-              </View>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  backgroundColor: "#161922",
-                  borderRadius: 12,
-                  paddingHorizontal: 12,
-                  borderWidth: 1,
-                  borderColor: "#242938",
-                }}
-              >
-                <Search size={15} color="#9ca3af" />
-                <TextInput
-                  value={iptvQuery}
-                  onChangeText={setIptvQuery}
-                  placeholder="Search 576+ channels, Hindi, Gujarati, Sky Sports, shows..."
-                  placeholderTextColor="#6b7280"
-                  style={{
-                    flex: 1,
-                    color: "#fff",
-                    fontSize: 13.5,
-                    paddingVertical: 9,
-                    paddingHorizontal: 8,
-                  }}
-                />
-                <Pressable
-                  onPress={async () => {
-                    const spoken = await startBhavinVoiceSearch(
-                      "Speak TV channel, sport or show name...",
-                    );
-                    if (spoken) setIptvQuery(spoken);
-                  }}
-                  style={{ paddingHorizontal: 6, paddingVertical: 4 }}
-                >
-                  <Mic size={16} color={WATCH_ACCENT} />
-                </Pressable>
-                {iptvQuery ? (
-                  <Pressable onPress={() => setIptvQuery("")}>
-                    <X size={15} color="#9ca3af" />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {/* TiviMate Quick Action Bar: Last Ch · +Category · Multi-Hide */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6 }}
-              >
-                {iptvRecentIds.length >= 1 &&
-                  (() => {
-                    const lastId = iptvRecentIds[1] ?? iptvRecentIds[0];
-                    const lastCh = visibleChannels.find((c) => c.id === lastId);
-                    if (!lastCh) return null;
-                    return (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: 12,
+                          backgroundColor: WATCH_ACCENT_SOFT,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Tv size={19} color={WATCH_ACCENT} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: "#fff",
+                            fontWeight: "900",
+                            fontSize: 13,
+                          }}
+                        >
+                          Bhavin profile
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: "#9ca3af", fontSize: 11 }}
+                        >
+                          {visibleChannels.length} channels ·{" "}
+                          {iptvFavoriteIds.length} favourites ·{" "}
+                          {iptvRecentIds.length} recent
+                          {iptvCustomM3uUrl ? " · Custom M3U" : ""}
+                          {xtreamHost ? " · Xtream" : ""}
+                        </Text>
+                      </View>
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                        gap: 6,
+                      }}
+                    >
                       <Pressable
-                        onPress={() => openChannelPlayer(lastCh)}
+                        onPress={() => setSelectedGroup("FAVORITES")}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          backgroundColor: "#1b2130",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#f59e0b",
+                            fontWeight: "900",
+                            fontSize: 11,
+                          }}
+                        >
+                          ★ Favourites
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setSelectedGroup("RECENT")}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          backgroundColor: "#1b2130",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: WATCH_ACCENT_TEXT,
+                            fontWeight: "900",
+                            fontSize: 11,
+                          }}
+                        >
+                          Recent
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          if (vpnPermanent) {
+                            showDvrToast(
+                              "Permanent VPN is ON. Turn it off in Servers & Settings → VPN.",
+                            );
+                            return;
+                          }
+                          setVpnMode(vpnMode === "off" ? "all_streams" : "off");
+                        }}
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 999,
+                          backgroundColor:
+                            vpnMode === "off" ? "#3a1d1d" : WATCH_ACCENT_SOFT,
+                          borderWidth: 1,
+                          borderColor:
+                            vpnMode === "off" ? "#7f1d1d" : WATCH_ACCENT,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color:
+                              vpnMode === "off" ? "#fca5a5" : WATCH_ACCENT_TEXT,
+                            fontWeight: "900",
+                            fontSize: 11,
+                          }}
+                        >
+                          {vpnPermanent
+                            ? "🛡 VPN: LOCKED ON"
+                            : vpnMode === "off"
+                              ? "🛡 VPN: OFF"
+                              : "🛡 VPN: ON"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      backgroundColor: "#161922",
+                      borderRadius: 12,
+                      paddingHorizontal: 12,
+                      borderWidth: 1,
+                      borderColor: "#242938",
+                    }}
+                  >
+                    <Search size={15} color="#9ca3af" />
+                    <TextInput
+                      value={iptvQuery}
+                      onChangeText={setIptvQuery}
+                      placeholder="Search 576+ channels, Hindi, Gujarati, Sky Sports, shows..."
+                      placeholderTextColor="#6b7280"
+                      style={{
+                        flex: 1,
+                        color: "#fff",
+                        fontSize: 13.5,
+                        paddingVertical: 9,
+                        paddingHorizontal: 8,
+                      }}
+                    />
+                    <Pressable
+                      onPress={async () => {
+                        const spoken = await startBhavinVoiceSearch(
+                          "Speak TV channel, sport or show name...",
+                        );
+                        if (spoken) setIptvQuery(spoken);
+                      }}
+                      style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+                    >
+                      <Mic size={16} color={WATCH_ACCENT} />
+                    </Pressable>
+                    {iptvQuery ? (
+                      <Pressable onPress={() => setIptvQuery("")}>
+                        <X size={15} color="#9ca3af" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {/* TiviMate Quick Action Bar: Last Ch · +Category · Multi-Hide */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {iptvRecentIds.length >= 1 &&
+                      (() => {
+                        const lastId = iptvRecentIds[1] ?? iptvRecentIds[0];
+                        const lastCh = visibleChannels.find(
+                          (c) => c.id === lastId,
+                        );
+                        if (!lastCh) return null;
+                        return (
+                          <Pressable
+                            onPress={() => openChannelPlayer(lastCh)}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 4,
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 999,
+                              backgroundColor: WATCH_ACCENT_SOFT,
+                              borderWidth: 1,
+                              borderColor: WATCH_ACCENT,
+                            }}
+                          >
+                            <RotateCcw size={11} color={WATCH_ACCENT} />
+                            <Text
+                              numberOfLines={1}
+                              style={{
+                                color: WATCH_ACCENT_TEXT,
+                                fontSize: 10.5,
+                                fontWeight: "900",
+                                maxWidth: 130,
+                              }}
+                            >
+                              Last: {lastCh.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })()}
+                    {lastWatchedChannel ? (
+                      <Pressable
+                        onPress={() =>
+                          void openChannelPlayer(lastWatchedChannel)
+                        }
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: "#1b1f2e",
+                          borderWidth: 1,
+                          borderColor: "#38bdf8",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#bae6fd",
+                            fontSize: 10.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          Last · {lastWatchedChannel.name}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      onPress={() => {
+                        const ch = pickRandomFromRows([
+                          { items: visibleChannels },
+                        ]);
+                        if (!ch) {
+                          showDvrToast("No channels to pick from yet.");
+                          return;
+                        }
+                        void openChannelPlayer(ch);
+                      }}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: "#1b1f2e",
+                        borderWidth: 1,
+                        borderColor: "#f59e0b",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#fde68a",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Random
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setChannelJumpDraft("");
+                        setChannelJumpOpen(true);
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: "#1b1f2e",
+                        borderWidth: 1,
+                        borderColor: "#38bdf8",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#bae6fd",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Go to #
+                      </Text>
+                    </Pressable>
+                    {selectedGroup === "RECENT" ? (
+                      <Pressable
+                        onPress={clearIptvRecent}
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: "#1b1f2e",
+                          borderWidth: 1,
+                          borderColor: "#f59e0b",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#fde68a",
+                            fontSize: 10.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          Clear Recent
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {selectedGroup === "FAVORITES" ? (
+                      <Pressable
+                        onPress={() => {
+                          Alert.alert(
+                            "Clear favourites?",
+                            "Remove all favourite channels on this device?",
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Clear",
+                                style: "destructive",
+                                onPress: () => {
+                                  clearIptvFavorites();
+                                  showDvrToast("Favourites cleared.");
+                                },
+                              },
+                            ],
+                          );
+                        }}
+                        style={{
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 999,
+                          backgroundColor: "#1b1f2e",
+                          borderWidth: 1,
+                          borderColor: "#f59e0b",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: "#fde68a",
+                            fontSize: 10.5,
+                            fontWeight: "800",
+                          }}
+                        >
+                          Clear Favourites
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {!kidsProfileActive &&
+                    (adultUnlocked ||
+                      (iptvLockAdult && hasLockedAdultChannels)) ? (
+                      <Pressable
+                        onPress={() => {
+                          if (adultUnlocked) {
+                            setAdultUnlocked(false);
+                            return;
+                          }
+                          if (!parentalPinHash) {
+                            setAdultUnlocked(true);
+                            return;
+                          }
+                          setAdultPinDraft("");
+                          setAdultPinError(null);
+                          setAdultPinOpen(true);
+                        }}
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 4,
-                          paddingHorizontal: 10,
-                          paddingVertical: 5,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
                           borderRadius: 999,
-                          backgroundColor: WATCH_ACCENT_SOFT,
+                          backgroundColor: adultUnlocked
+                            ? "#2b2109"
+                            : "#1b1f2e",
                           borderWidth: 1,
-                          borderColor: WATCH_ACCENT,
+                          borderColor: adultUnlocked ? "#f59e0b" : "#f472b6",
                         }}
                       >
-                        <RotateCcw size={11} color={WATCH_ACCENT} />
                         <Text
-                          numberOfLines={1}
                           style={{
-                            color: WATCH_ACCENT_TEXT,
+                            color: adultUnlocked ? "#fde68a" : "#f9a8d4",
                             fontSize: 10.5,
-                            fontWeight: "900",
-                            maxWidth: 130,
+                            fontWeight: "800",
                           }}
                         >
-                          Last: {lastCh.name}
+                          {adultUnlocked
+                            ? "Lock Adult Channels"
+                            : parentalPinHash
+                              ? "Unlock Adult (PIN)"
+                              : "Show Adult Channels"}
                         </Text>
                       </Pressable>
-                    );
-                  })()}
-                {lastWatchedChannel ? (
-                  <Pressable
-                    onPress={() => void openChannelPlayer(lastWatchedChannel)}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: "#1b1f2e",
-                      borderWidth: 1,
-                      borderColor: "#38bdf8",
-                    }}
-                  >
-                    <Text
+                    ) : null}
+                    <Pressable
+                      onPress={() => setChannelEditorOpen(true)}
                       style={{
-                        color: "#bae6fd",
-                        fontSize: 10.5,
-                        fontWeight: "800",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: "#1b1f2e",
+                        borderWidth: 1,
+                        borderColor: "#a78bfa",
                       }}
                     >
-                      Last · {lastWatchedChannel.name}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  onPress={() => {
-                    const ch = pickRandomFromRows([{ items: visibleChannels }]);
-                    if (!ch) {
-                      showDvrToast("No channels to pick from yet.");
-                      return;
-                    }
-                    void openChannelPlayer(ch);
-                  }}
-                  style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: "#1b1f2e",
-                    borderWidth: 1,
-                    borderColor: "#f59e0b",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#fde68a",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Random
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setChannelJumpDraft("");
-                    setChannelJumpOpen(true);
-                  }}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: "#1b1f2e",
-                    borderWidth: 1,
-                    borderColor: "#38bdf8",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#bae6fd",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Go to #
-                  </Text>
-                </Pressable>
-                {selectedGroup === "RECENT" ? (
-                  <Pressable
-                    onPress={clearIptvRecent}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: "#1b1f2e",
-                      borderWidth: 1,
-                      borderColor: "#f59e0b",
-                    }}
-                  >
-                    <Text
+                      <Text
+                        style={{
+                          color: "#ddd6fe",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        ✎ Edit Channels
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setCategoryBuilderOpen(true)}
                       style={{
-                        color: "#fde68a",
-                        fontSize: 10.5,
-                        fontWeight: "800",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: "#1a2232",
+                        borderWidth: 1,
+                        borderColor: "#38bdf8",
                       }}
                     >
-                      Clear Recent
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {selectedGroup === "FAVORITES" ? (
-                  <Pressable
-                    onPress={() => {
-                      Alert.alert(
-                        "Clear favourites?",
-                        "Remove all favourite channels on this device?",
-                        [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Clear",
-                            style: "destructive",
-                            onPress: () => {
-                              clearIptvFavorites();
-                              showDvrToast("Favourites cleared.");
-                            },
-                          },
-                        ],
-                      );
-                    }}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: "#1b1f2e",
-                      borderWidth: 1,
-                      borderColor: "#f59e0b",
-                    }}
-                  >
-                    <Text
+                      <FolderPlus size={11} color="#38bdf8" />
+                      <Text
+                        style={{
+                          color: "#bae6fd",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        + Category
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setMultiHideOpen(true)}
                       style={{
-                        color: "#fde68a",
-                        fontSize: 10.5,
-                        fontWeight: "800",
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: "#241d15",
+                        borderWidth: 1,
+                        borderColor: "#f59e0b",
                       }}
                     >
-                      Clear Favourites
-                    </Text>
-                  </Pressable>
-                ) : null}
-                {!kidsProfileActive &&
-                (adultUnlocked || (iptvLockAdult && hasLockedAdultChannels)) ? (
-                  <Pressable
-                    onPress={() => {
-                      if (adultUnlocked) {
-                        setAdultUnlocked(false);
-                        return;
+                      <EyeOff size={11} color="#f59e0b" />
+                      <Text
+                        style={{
+                          color: "#fde68a",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Multi-Hide (
+                        {iptvHiddenGroups.length +
+                          iptvHiddenChannelNames.length}
+                        )
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() =>
+                        setIptvSortMode(
+                          iptvSortMode === "default"
+                            ? "az"
+                            : iptvSortMode === "az"
+                              ? "fav"
+                              : iptvSortMode === "fav"
+                                ? "num"
+                                : "default",
+                        )
                       }
-                      if (!parentalPinHash) {
-                        setAdultUnlocked(true);
-                        return;
-                      }
-                      setAdultPinDraft("");
-                      setAdultPinError(null);
-                      setAdultPinOpen(true);
-                    }}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: adultUnlocked ? "#2b2109" : "#1b1f2e",
-                      borderWidth: 1,
-                      borderColor: adultUnlocked ? "#f59e0b" : "#f472b6",
-                    }}
-                  >
-                    <Text
                       style={{
-                        color: adultUnlocked ? "#fde68a" : "#f9a8d4",
-                        fontSize: 10.5,
-                        fontWeight: "800",
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: "#1b1f2e",
+                        borderWidth: 1,
+                        borderColor: "#38bdf8",
                       }}
                     >
-                      {adultUnlocked
-                        ? "Lock Adult Channels"
-                        : parentalPinHash
-                          ? "Unlock Adult (PIN)"
-                          : "Show Adult Channels"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  onPress={() => setChannelEditorOpen(true)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
-                    borderRadius: 999,
-                    backgroundColor: "#1b1f2e",
-                    borderWidth: 1,
-                    borderColor: "#a78bfa",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#ddd6fe",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    ✎ Edit Channels
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setCategoryBuilderOpen(true)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
-                    borderRadius: 999,
-                    backgroundColor: "#1a2232",
-                    borderWidth: 1,
-                    borderColor: "#38bdf8",
-                  }}
-                >
-                  <FolderPlus size={11} color="#38bdf8" />
-                  <Text
-                    style={{
-                      color: "#bae6fd",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    + Category
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setMultiHideOpen(true)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
-                    borderRadius: 999,
-                    backgroundColor: "#241d15",
-                    borderWidth: 1,
-                    borderColor: "#f59e0b",
-                  }}
-                >
-                  <EyeOff size={11} color="#f59e0b" />
-                  <Text
-                    style={{
-                      color: "#fde68a",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Multi-Hide (
-                    {iptvHiddenGroups.length + iptvHiddenChannelNames.length})
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() =>
-                    setIptvSortMode(
-                      iptvSortMode === "default"
-                        ? "az"
-                        : iptvSortMode === "az"
-                          ? "fav"
+                      <Text
+                        style={{
+                          color: "#bae6fd",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {iptvSortMode === "az"
+                          ? "Sort: A–Z"
                           : iptvSortMode === "fav"
-                            ? "num"
-                            : "default",
-                    )
-                  }
-                  style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: "#1b1f2e",
-                    borderWidth: 1,
-                    borderColor: "#38bdf8",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#bae6fd",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    {iptvSortMode === "az"
-                      ? "Sort: A–Z"
-                      : iptvSortMode === "fav"
-                        ? "Sort: ★ First"
-                        : iptvSortMode === "num"
-                          ? "Sort: Number"
-                          : "Sort: Default"}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setIptvOnNowOnly(!iptvOnNowOnly)}
-                  style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: iptvOnNowOnly
-                      ? WATCH_ACCENT_SOFT
-                      : "#1b1f2e",
-                    borderWidth: 1,
-                    borderColor: iptvOnNowOnly ? WATCH_ACCENT : "#38bdf8",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: iptvOnNowOnly ? WATCH_ACCENT_TEXT : "#bae6fd",
-                      fontSize: 10.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    {iptvOnNowOnly ? "● On now only" : "On now only"}
-                  </Text>
-                </Pressable>
-                {iptvReminders.length > 0 ? (
-                  <Pressable
-                    onPress={() => {
-                      clearIptvReminders();
-                      showDvrToast("All reminders cleared.");
-                    }}
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 4,
-                      borderRadius: 999,
-                      backgroundColor: "#1b1f2e",
-                      borderWidth: 1,
-                      borderColor: "#f59e0b",
-                    }}
-                  >
-                    <Text
+                            ? "Sort: ★ First"
+                            : iptvSortMode === "num"
+                              ? "Sort: Number"
+                              : "Sort: Default"}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setIptvOnNowOnly(!iptvOnNowOnly)}
                       style={{
-                        color: "#fde68a",
-                        fontSize: 10.5,
-                        fontWeight: "800",
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 999,
+                        backgroundColor: iptvOnNowOnly
+                          ? WATCH_ACCENT_SOFT
+                          : "#1b1f2e",
+                        borderWidth: 1,
+                        borderColor: iptvOnNowOnly ? WATCH_ACCENT : "#38bdf8",
                       }}
                     >
-                      Clear reminders ({iptvReminders.length})
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </ScrollView>
-              <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                Showing {filteredChannels.length} of {visibleChannels.length}{" "}
-                channels
-                {iptvOnNowOnly ? " · Live now only" : ""}
-              </Text>
-              <BhavinActionDeck
-                title="Live TV tools"
-                actions={liveDeckActions}
-              />
-
-              {!isTabletLayout && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 7 }}
-                >
-                  {liveGroupChips.map((chip) => {
-                    const active = selectedGroup === chip.id;
-                    const isGroupChip =
-                      chip.id !== "ALL" &&
-                      chip.id !== "FAVORITES" &&
-                      chip.id !== "RECENT" &&
-                      !chip.id.startsWith("FOLDER:");
-                    return (
+                      <Text
+                        style={{
+                          color: iptvOnNowOnly ? WATCH_ACCENT_TEXT : "#bae6fd",
+                          fontSize: 10.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {iptvOnNowOnly ? "● On now only" : "On now only"}
+                      </Text>
+                    </Pressable>
+                    {iptvReminders.length > 0 ? (
                       <Pressable
-                        key={chip.id}
-                        onPress={() => setSelectedGroup(chip.id)}
-                        onLongPress={() => {
-                          if (isGroupChip) togglePinnedIptvGroup(chip.id);
+                        onPress={() => {
+                          clearIptvReminders();
+                          showDvrToast("All reminders cleared.");
                         }}
                         style={{
-                          paddingHorizontal: 11,
-                          paddingVertical: 6,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
                           borderRadius: 999,
-                          backgroundColor: active ? WATCH_ACCENT : "#181c26",
+                          backgroundColor: "#1b1f2e",
+                          borderWidth: 1,
+                          borderColor: "#f59e0b",
                         }}
                       >
                         <Text
                           style={{
-                            color: active ? "#000" : "#d1d5db",
-                            fontSize: 11.5,
-                            fontWeight: "700",
+                            color: "#fde68a",
+                            fontSize: 10.5,
+                            fontWeight: "800",
                           }}
                         >
-                          {chip.label}
+                          Clear reminders ({iptvReminders.length})
                         </Text>
                       </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              )}
-            </View>
+                    ) : null}
+                  </ScrollView>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    Showing {filteredChannels.length} of{" "}
+                    {visibleChannels.length} channels
+                    {iptvOnNowOnly ? " · Live now only" : ""}
+                  </Text>
+                  <BhavinActionDeck
+                    title="Live TV tools"
+                    actions={liveDeckActions}
+                  />
 
-            <FlatList
+                  {!isTabletLayout && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 7 }}
+                    >
+                      {liveGroupChips.map((chip) => {
+                        const active = selectedGroup === chip.id;
+                        const isGroupChip =
+                          chip.id !== "ALL" &&
+                          chip.id !== "FAVORITES" &&
+                          chip.id !== "RECENT" &&
+                          !chip.id.startsWith("FOLDER:");
+                        return (
+                          <Pressable
+                            key={chip.id}
+                            onPress={() => setSelectedGroup(chip.id)}
+                            onLongPress={() => {
+                              if (isGroupChip) togglePinnedIptvGroup(chip.id);
+                            }}
+                            style={{
+                              paddingHorizontal: 11,
+                              paddingVertical: 6,
+                              borderRadius: 999,
+                              backgroundColor: active
+                                ? WATCH_ACCENT
+                                : "#181c26",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? "#000" : "#d1d5db",
+                                fontSize: 11.5,
+                                fontWeight: "700",
+                              }}
+                            >
+                              {chip.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </View>
+              }
               style={{ flex: 1 }}
               data={
                 iptvLoading && channels.length === 0 ? [] : filteredChannels
