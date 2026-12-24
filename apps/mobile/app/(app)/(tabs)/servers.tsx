@@ -34,6 +34,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Share,
   Switch,
   Text,
   TextInput,
@@ -71,7 +72,11 @@ import {
   type BhavinBootstrapSummary,
   runBhavinAutoBootstrap,
 } from "@/services/bhavinBootstrap";
-import { sendBhavinHaWebhook } from "@/services/bhavinHomeAssistant";
+import { formatBhavinDiagnostics } from "@/services/bhavinExtras";
+import {
+  buildBhavinHaPayload,
+  sendBhavinHaWebhook,
+} from "@/services/bhavinHomeAssistant";
 import {
   isValidParentalPin,
   verifyParentalPin,
@@ -170,6 +175,31 @@ function FocusCard({
       {children}
     </Pressable>
   );
+}
+
+function bhavinDiagnosticsText(): string {
+  const s = useBhavinSettings.getState();
+  return formatBhavinDiagnostics({
+    profiles: s.bhavinProfiles.length,
+    activeProfileName:
+      s.bhavinProfiles.find((p) => p.id === s.activeBhavinProfileId)?.name ??
+      "?",
+    kidsActive: s.bhavinProfiles.some(
+      (p) => p.id === s.activeBhavinProfileId && p.kids,
+    ),
+    adultLock: s.iptvLockAdult,
+    parentalPinSet: s.parentalPinEnabled && Boolean(s.parentalPinHash),
+    stalkerConfigured: Boolean(s.stalkerPortalUrl),
+    simklConnected: Boolean(s.simklAccessToken),
+    mdblistSet: Boolean(s.mdblistApiKey),
+    haOn: s.haWebhookEnabled && Boolean(s.haWebhookUrl),
+    lyricsOffsetMs: s.lyricsOffsetMs,
+    channelEdits: Object.keys(s.iptvChannelOverrides).length,
+    watchlistCount: s.watchlist.length,
+    continueCount: Object.keys(s.continueWatching).length,
+    recentSearches: s.bhavinRecentCinemaSearches.length,
+    recentlyViewed: s.bhavinRecentCinemaViews.length,
+  });
 }
 
 export default function BhavinSuperHubScreen() {
@@ -357,6 +387,7 @@ export default function BhavinSuperHubScreen() {
   const [profilePinError, setProfilePinError] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [utilMsg, setUtilMsg] = useState<string | null>(null);
+  const [musicMsg, setMusicMsg] = useState<string | null>(null);
   const [stalkerUrlDraft, setStalkerUrlDraft] = useState("");
   const [stalkerMacDraft, setStalkerMacDraft] = useState("");
   const [stalkerMsg, setStalkerMsg] = useState<string | null>(null);
@@ -4137,6 +4168,70 @@ export default function BhavinSuperHubScreen() {
                   );
                 })}
               </View>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable
+                  onPress={async () => {
+                    const lines = bhavinProfiles.map(
+                      (p) =>
+                        `${p.name}${p.kids ? " (Kids)" : ""}${p.id === activeBhavinProfileId ? " · active" : ""}`,
+                    );
+                    await Clipboard.setStringAsync(lines.join("\n"));
+                    setProfileMsg("Profile list copied to clipboard.");
+                  }}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#1f2937",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#cbd5e1",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Copy profiles
+                  </Text>
+                </Pressable>
+                {activeBhavinProfileId !== "main" ? (
+                  <Pressable
+                    onPress={() => {
+                      if (
+                        activeProfileIsKids &&
+                        parentalPinEnabled &&
+                        parentalPinHash
+                      ) {
+                        setProfilePinDraft("");
+                        setProfilePinError(null);
+                        setProfilePinPrompt("main");
+                        return;
+                      }
+                      selectBhavinProfile("main");
+                      setProfileMsg("Switched to Main profile.");
+                    }}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: "#1f2937",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#a7f3d0",
+                        fontSize: 12,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Switch to Main
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
               {activeBhavinProfileId !== "main" ? (
                 <View
                   style={{ flexDirection: "row", gap: 8, alignItems: "center" }}
@@ -4504,28 +4599,56 @@ export default function BhavinSuperHubScreen() {
                   <Text style={{ color: "#a7f3d0", fontSize: 12.5 }}>
                     Connected to Simkl
                   </Text>
-                  <Pressable
-                    onPress={() => {
-                      clearSimklAuth();
-                      setSimklMsg("Disconnected from Simkl.");
-                    }}
-                    style={{
-                      paddingVertical: 9,
-                      borderRadius: 10,
-                      backgroundColor: "#1f2937",
-                      alignItems: "center",
-                    }}
-                  >
-                    <Text
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      onPress={async () => {
+                        await Clipboard.setStringAsync(
+                          `Simkl: connected${simklClientId ? " · custom Client ID" : " · built-in app"}`,
+                        );
+                        setSimklMsg("Simkl status copied to clipboard.");
+                      }}
                       style={{
-                        color: "#f87171",
-                        fontSize: 12,
-                        fontWeight: "800",
+                        flex: 1,
+                        paddingVertical: 9,
+                        borderRadius: 10,
+                        backgroundColor: "#1f2937",
+                        alignItems: "center",
                       }}
                     >
-                      Disconnect Simkl
-                    </Text>
-                  </Pressable>
+                      <Text
+                        style={{
+                          color: "#a7f3d0",
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Copy status
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        clearSimklAuth();
+                        setSimklMsg("Disconnected from Simkl.");
+                      }}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 9,
+                        borderRadius: 10,
+                        backgroundColor: "#1f2937",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: "#f87171",
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        Disconnect Simkl
+                      </Text>
+                    </Pressable>
+                  </View>
                 </>
               ) : (
                 <>
@@ -4774,7 +4897,28 @@ export default function BhavinSuperHubScreen() {
                     {(lyricsOffsetMs / 1000).toFixed(2)}s
                   </Text>
                 </View>
-                <View style={{ flexDirection: "row", gap: 6 }}>
+                <View
+                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
+                >
+                  <Pressable
+                    onPress={() => setLyricsOffsetMs(lyricsOffsetMs - 100)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: 9,
+                      backgroundColor: "#1f2937",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      -0.1s
+                    </Text>
+                  </Pressable>
                   <Pressable
                     onPress={() => setLyricsOffsetMs(lyricsOffsetMs - 500)}
                     style={{
@@ -4832,6 +4976,25 @@ export default function BhavinSuperHubScreen() {
                       +0.5s
                     </Text>
                   </Pressable>
+                  <Pressable
+                    onPress={() => setLyricsOffsetMs(lyricsOffsetMs + 100)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: 9,
+                      backgroundColor: "#1f2937",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      +0.1s
+                    </Text>
+                  </Pressable>
                 </View>
               </View>
               <View style={{ gap: 6 }}>
@@ -4872,6 +5035,33 @@ export default function BhavinSuperHubScreen() {
                   })}
                 </View>
               </View>
+              <Pressable
+                onPress={async () => {
+                  await Clipboard.setStringAsync(
+                    `Bhavin music tools\nLyrics offset: ${(lyricsOffsetMs / 1000).toFixed(2)}s\nPre-cache next tracks: ${trackCacheCount}`,
+                  );
+                  setMusicMsg("Music tools summary copied to clipboard.");
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#a7f3d0", fontSize: 12, fontWeight: "800" }}
+                >
+                  Copy music settings
+                </Text>
+              </Pressable>
+              {musicMsg ? (
+                <Text
+                  style={{ color: "#6ee7b7", fontSize: 11, fontWeight: "700" }}
+                >
+                  {musicMsg}
+                </Text>
+              ) : null}
             </View>
           )}
 
@@ -4907,24 +5097,7 @@ export default function BhavinSuperHubScreen() {
               </View>
               <Pressable
                 onPress={async () => {
-                  const s = useBhavinSettings.getState();
-                  const kidsActive = s.bhavinProfiles.some(
-                    (p) => p.id === s.activeBhavinProfileId && p.kids,
-                  );
-                  const summary = [
-                    "Bhavin diagnostics",
-                    `Profiles: ${s.bhavinProfiles.length} · active: ${s.bhavinProfiles.find((p) => p.id === s.activeBhavinProfileId)?.name ?? "?"}${kidsActive ? " (Kids)" : ""}`,
-                    `Adult lock: ${s.iptvLockAdult ? "on" : "off"} · Parental PIN: ${s.parentalPinEnabled && s.parentalPinHash ? "set" : "not set"}`,
-                    `Stalker portal: ${s.stalkerPortalUrl ? "configured" : "not set"}`,
-                    `Simkl: ${s.simklAccessToken ? "connected" : "not connected"}`,
-                    `MDBList key: ${s.mdblistApiKey ? "set" : "not set"}`,
-                    `Home Assistant webhook: ${s.haWebhookEnabled && s.haWebhookUrl ? "on" : "off"}`,
-                    `Lyrics offset: ${s.lyricsOffsetMs} ms`,
-                    `Channel edits: ${Object.keys(s.iptvChannelOverrides).length}`,
-                    `Watchlist: ${s.watchlist.length} · Continue watching: ${Object.keys(s.continueWatching).length}`,
-                    `Recent cinema searches: ${s.bhavinRecentCinemaSearches.length} · Recently viewed: ${s.bhavinRecentCinemaViews.length}`,
-                  ].join("\n");
-                  await Clipboard.setStringAsync(summary);
+                  await Clipboard.setStringAsync(bhavinDiagnosticsText());
                   setUtilMsg("Diagnostics copied to clipboard.");
                 }}
                 style={{
@@ -4938,6 +5111,25 @@ export default function BhavinSuperHubScreen() {
                   style={{ color: "#a7f3d0", fontSize: 12, fontWeight: "800" }}
                 >
                   Copy Diagnostics
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  void Share.share({ message: bhavinDiagnosticsText() }).catch(
+                    () => {},
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#bae6fd", fontSize: 12, fontWeight: "800" }}
+                >
+                  Share Diagnostics
                 </Text>
               </Pressable>
               <Pressable
@@ -5032,6 +5224,86 @@ export default function BhavinSuperHubScreen() {
                   style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "800" }}
                 >
                   Clear Hidden Channels
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  Alert.alert(
+                    "Clear watchlist?",
+                    "Remove all titles from My Watchlist on this device?",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Clear",
+                        style: "destructive",
+                        onPress: () => {
+                          useBhavinSettings.getState().replaceWatchlist([]);
+                          setUtilMsg("Watchlist cleared.");
+                        },
+                      },
+                    ],
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "800" }}
+                >
+                  Clear Watchlist
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  Alert.alert(
+                    "Clear Continue Watching?",
+                    "Remove all continue watching progress on this device?",
+                    [
+                      { text: "Cancel", style: "cancel" },
+                      {
+                        text: "Clear",
+                        style: "destructive",
+                        onPress: () => {
+                          useBhavinSettings.getState().clearContinueWatching();
+                          setUtilMsg("Continue Watching cleared.");
+                        },
+                      },
+                    ],
+                  );
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "800" }}
+                >
+                  Clear Continue Watching
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  useBhavinSettings.getState().clearIptvReminders();
+                  setUtilMsg("All channel reminders cleared.");
+                }}
+                style={{
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#e5e7eb", fontSize: 12, fontWeight: "800" }}
+                >
+                  Clear All Reminders
                 </Text>
               </Pressable>
               <Pressable
@@ -5170,6 +5442,26 @@ export default function BhavinSuperHubScreen() {
                   {haBusy ? "Sending..." : "Send Test Event"}
                 </Text>
               </Pressable>
+              <Pressable
+                onPress={async () => {
+                  await Clipboard.setStringAsync(
+                    JSON.stringify(buildBhavinHaPayload("test"), null, 2),
+                  );
+                  setHaStatus("✓ Test payload copied to clipboard.");
+                }}
+                style={{
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  backgroundColor: "#1f2937",
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{ color: "#bae6fd", fontSize: 12, fontWeight: "800" }}
+                >
+                  Copy payload example
+                </Text>
+              </Pressable>
               {haStatus ? (
                 <Text
                   style={{
@@ -5297,6 +5589,37 @@ export default function BhavinSuperHubScreen() {
               {parentalPinHash ? (
                 <Pressable
                   onPress={() => {
+                    if (!pinDraft.trim()) {
+                      setPinStatus("Enter the PIN above to check it.");
+                      return;
+                    }
+                    setPinStatus(
+                      verifyParentalPin(pinDraft, parentalPinHash)
+                        ? "✓ PIN matches the saved PIN."
+                        : "✕ PIN does not match the saved PIN.",
+                    );
+                  }}
+                  style={{
+                    paddingVertical: 8,
+                    borderRadius: 10,
+                    backgroundColor: "#1f2937",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: "#bae6fd",
+                      fontSize: 12,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Check PIN
+                  </Text>
+                </Pressable>
+              ) : null}
+              {parentalPinHash ? (
+                <Pressable
+                  onPress={() => {
                     setParentalPin("");
                     setPinDraft("");
                     setPinStatus("PIN removed. PIN lock is OFF.");
@@ -5366,6 +5689,30 @@ export default function BhavinSuperHubScreen() {
                       ? ` · last sync ${new Date(traktLastSyncAt).toLocaleString()}`
                       : ""}
                   </Text>
+                  <Pressable
+                    onPress={async () => {
+                      await Clipboard.setStringAsync(
+                        `Trakt: connected${traktUsername ? ` as ${traktUsername}` : ""}${traktLastSyncAt ? `\nLast sync: ${new Date(traktLastSyncAt).toLocaleString()}` : ""}`,
+                      );
+                      setTraktMsg("Trakt status copied to clipboard.");
+                    }}
+                    style={{
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: "#1f2937",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#bae6fd",
+                        fontSize: 12,
+                        fontWeight: "800",
+                      }}
+                    >
+                      Copy Trakt status
+                    </Text>
+                  </Pressable>
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <Pressable
                       onPress={() => void syncTraktNow()}

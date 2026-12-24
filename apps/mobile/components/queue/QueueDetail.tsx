@@ -12,6 +12,7 @@ import Timer from "lucide-react-native/icons/timer";
 import Trash from "lucide-react-native/icons/trash";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Share } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 import DraggableList from "@/components/DraggableList";
@@ -46,6 +47,7 @@ import {
 import { VStack } from "@/components/ui/vstack";
 import { useQueueRemovalToast } from "@/hooks/useQueueRemovalToast";
 import { useScreenBottomPadding } from "@/hooks/useScreenBottomPadding";
+import { countDuplicates, dedupeTracks } from "@/services/bhavinExtras";
 import type { Child } from "@/services/openSubsonic/types";
 import { play as playLocal, startTrackRadio } from "@/services/player";
 import { reconcilePlayHistory } from "@/services/playHistory/reconcile";
@@ -398,6 +400,58 @@ export default function QueueDetail() {
     });
   };
 
+  const duplicateCount = useMemo(() => countDuplicates(queue), [queue]);
+
+  const showQueueToast = (message: string) => {
+    toast.show({
+      placement: "top",
+      duration: TOAST_DURATION.short,
+      render: () => (
+        <Toast action="success">
+          <ToastTitle>{t("app.shared.toastSuccessTitle")}</ToastTitle>
+          <ToastDescription>
+            <Text className="text-primary-100 text-sm">{message}</Text>
+          </ToastDescription>
+        </Toast>
+      ),
+    });
+  };
+
+  const handleDedupePress = () => {
+    if (duplicateCount === 0) {
+      showQueueToast("No duplicate tracks in the queue");
+      return;
+    }
+    const prefix = queue.slice(0, upcomingStart);
+    const unique = dedupeTracks(queue.slice(upcomingStart));
+    setQueue(
+      [...prefix, ...unique],
+      hasCurrent ? currentIndex : (currentIndex ?? 0),
+    );
+    showQueueToast(
+      `Removed ${duplicateCount} duplicate${duplicateCount === 1 ? "" : "s"}`,
+    );
+  };
+
+  const handleCopyHistoryPress = async () => {
+    if (history.length === 0) return;
+    const lines = history.map(
+      (h, i) =>
+        `${i + 1}. ${h.title ?? "Unknown"}${h.artist ? ` — ${h.artist}` : ""}`,
+    );
+    await Clipboard.setStringAsync(lines.join("\n"));
+    showQueueToast("Recently played copied as text");
+  };
+
+  const handleShareQueuePress = () => {
+    if (queue.length === 0) return;
+    const lines = queue.map(
+      (q, i) =>
+        `${i + 1}. ${q.title ?? "Unknown"}${q.artist ? ` — ${q.artist}` : ""}`,
+    );
+    void Share.share({ message: lines.join("\n") }).catch(() => {});
+  };
+
   const handleCreatePlaylistPress = () => setShowCreatePlaylist(true);
 
   const isEmpty = queue.length === 0;
@@ -497,18 +551,73 @@ export default function QueueDetail() {
                 </HStack>
               </FadeOutScaleDown>
               {activeTab === "queue" ? (
+                <>
+                  <FadeOutScaleDown
+                    onPress={isEmpty ? undefined : handleCopyQueuePress}
+                  >
+                    <HStack className="items-center gap-x-2">
+                      <Copy
+                        size={16}
+                        color={isEmpty ? iconDisabledColor : iconActiveColor}
+                      />
+                      <Text className="text-white font-bold">Copy</Text>
+                    </HStack>
+                  </FadeOutScaleDown>
+                  <FadeOutScaleDown
+                    onPress={
+                      duplicateCount === 0 ? undefined : handleDedupePress
+                    }
+                  >
+                    <HStack className="items-center gap-x-2">
+                      <Text
+                        style={{
+                          color:
+                            duplicateCount === 0
+                              ? iconDisabledColor
+                              : iconActiveColor,
+                          fontWeight: "700",
+                        }}
+                      >
+                        Dedupe{duplicateCount > 0 ? ` (${duplicateCount})` : ""}
+                      </Text>
+                    </HStack>
+                  </FadeOutScaleDown>
+                  <FadeOutScaleDown
+                    onPress={isEmpty ? undefined : handleShareQueuePress}
+                  >
+                    <HStack className="items-center gap-x-2">
+                      <Text
+                        style={{
+                          color: isEmpty ? iconDisabledColor : iconActiveColor,
+                          fontWeight: "700",
+                        }}
+                      >
+                        Share
+                      </Text>
+                    </HStack>
+                  </FadeOutScaleDown>
+                </>
+              ) : (
                 <FadeOutScaleDown
-                  onPress={isEmpty ? undefined : handleCopyQueuePress}
+                  onPress={
+                    history.length === 0
+                      ? undefined
+                      : () => void handleCopyHistoryPress()
+                  }
                 >
                   <HStack className="items-center gap-x-2">
                     <Copy
                       size={16}
-                      color={isEmpty ? iconDisabledColor : iconActiveColor}
+                      color={
+                        history.length === 0
+                          ? iconDisabledColor
+                          : iconActiveColor
+                      }
                     />
                     <Text className="text-white font-bold">Copy</Text>
                   </HStack>
                 </FadeOutScaleDown>
-              ) : null}
+              )}
             </HStack>
           </ScrollView>
           <LinearGradient
@@ -550,6 +659,10 @@ export default function QueueDetail() {
           <Text className="text-primary-100 text-xs px-6 mt-2">
             {queue.length} tracks ·{" "}
             {formatSeconds(Math.round(totalQueueSeconds))}
+          </Text>
+        ) : activeTab === "recentlyPlayed" && history.length > 0 ? (
+          <Text className="text-primary-100 text-xs px-6 mt-2">
+            {history.length} recently played tracks
           </Text>
         ) : null}
         {/* The queue list runs edge to edge so the swipe panels behind its rows

@@ -262,6 +262,10 @@ interface BhavinSettingsStore {
   cinemaExtraAddons: string[];
   continueWatching: Record<string, BhavinContinueWatchItem>;
   watchlist: BhavinWatchlistItem[];
+  iptvSortMode: "default" | "az" | "fav";
+  iptvOnNowOnly: boolean;
+  iptvLastGroup: string;
+  dvrSortMode: "newest" | "name";
 
   setAudioOutputMode: (mode: BhavinAudioOutputMode) => void;
   setVideoMaxQuality: (enabled: boolean) => void;
@@ -424,6 +428,10 @@ interface BhavinSettingsStore {
   removeCinemaExtraAddon: (url: string) => void;
   saveContinueWatching: (item: BhavinContinueWatchItem) => void;
   toggleWatchlist: (item: BhavinWatchlistItem) => void;
+  setIptvSortMode: (mode: "default" | "az" | "fav") => void;
+  setIptvOnNowOnly: (v: boolean) => void;
+  setIptvLastGroup: (group: string) => void;
+  setDvrSortMode: (mode: "newest" | "name") => void;
 }
 
 function syncHardwareDsp(s: {
@@ -576,6 +584,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       cinemaExtraAddons: [],
       continueWatching: {},
       watchlist: [],
+      iptvSortMode: "default",
+      iptvOnNowOnly: false,
+      iptvLastGroup: "ALL",
+      dvrSortMode: "newest",
 
       setAudioOutputMode: (audioOutputMode) => set({ audioOutputMode }),
       setVideoMaxQuality: (videoMaxQuality) => set({ videoMaxQuality }),
@@ -844,6 +856,9 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           iptvHiddenChannelNames: [],
           iptvHiddenGroups: [],
           iptvChannelOverrides: {},
+          iptvSortMode: "default",
+          iptvOnNowOnly: false,
+          iptvLastGroup: "ALL",
         }),
       setXtreamConfig: (xtreamHost, xtreamUser, xtreamPass) =>
         set({ xtreamHost, xtreamUser, xtreamPass }),
@@ -1176,6 +1191,10 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
               : [item, ...s.watchlist],
           };
         }),
+      setIptvSortMode: (iptvSortMode) => set({ iptvSortMode }),
+      setIptvOnNowOnly: (iptvOnNowOnly) => set({ iptvOnNowOnly }),
+      setIptvLastGroup: (iptvLastGroup) => set({ iptvLastGroup }),
+      setDvrSortMode: (dvrSortMode) => set({ dvrSortMode }),
 
       setPlaylistMixMode: (playlistMixMode) => set({ playlistMixMode }),
       setLoudnessNormalization: (loudnessNormalization) =>

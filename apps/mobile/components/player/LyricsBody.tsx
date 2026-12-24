@@ -2,7 +2,12 @@ import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, ScrollView, type ScrollViewInstance } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  Share,
+} from "react-native";
 import LyricGroup, {
   LYRIC_GROUP_MIN_HEIGHT,
 } from "@/components/player/LyricGroup";
@@ -15,6 +20,7 @@ import {
   useLyricLayerSizes,
 } from "@/hooks/player/useLyricGroups";
 import { useLyricsLineIndex } from "@/hooks/player/useLyricsLineIndex";
+import { formatLrcText } from "@/services/bhavinExtras";
 import type { StructuredLyrics } from "@/services/openSubsonic/types";
 import { seekTo } from "@/services/player";
 import useApp from "@/stores/app";
@@ -55,6 +61,7 @@ export default function LyricsBody({
   const scrollRef = useRef<ScrollViewInstance>(null);
   const [containerHeight, setContainerHeight] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [timedCopied, setTimedCopied] = useState(false);
   const userScrollingUntilRef = useRef(0);
   const lineLayoutsRef = useRef<{ y: number; height: number }[]>([]);
   const userOffsetMs = useBhavinSettings((s) => s.lyricsOffsetMs);
@@ -83,6 +90,25 @@ export default function LyricsBody({
     await Clipboard.setStringAsync(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
+  };
+  const copyTimedLyrics = async () => {
+    if (!lyrics) return;
+    const text = formatLrcText(
+      lyrics.line.map((l) => ({ value: l.value, start: l.start ?? null })),
+    );
+    if (!text) return;
+    await Clipboard.setStringAsync(text);
+    setTimedCopied(true);
+    setTimeout(() => setTimedCopied(false), 1500);
+  };
+  const shareLyrics = async () => {
+    if (!lyrics) return;
+    const text = lyrics.line
+      .map((l) => l.value)
+      .join("\n")
+      .trim();
+    if (!text) return;
+    await Share.share({ message: text }).catch(() => {});
   };
   const { currentIndex, scrollIndex, position, virtualStarts } =
     useLyricsLineIndex(lyrics, {
@@ -115,7 +141,7 @@ export default function LyricsBody({
     >
       {lyrics ? (
         <Box className="gap-1 pt-2">
-          <Box className="flex-row items-center justify-center gap-2">
+          <Box className="flex-row flex-wrap items-center justify-center gap-2">
             <Pressable
               onPress={() => void copyLyrics()}
               hitSlop={6}
@@ -129,6 +155,34 @@ export default function LyricsBody({
               <Text className="text-white text-xs font-bold">
                 {copied ? "Copied!" : "Copy lyrics"}
               </Text>
+            </Pressable>
+            {synced ? (
+              <Pressable
+                onPress={() => void copyTimedLyrics()}
+                hitSlop={6}
+                style={{
+                  backgroundColor: "rgba(255,255,255,0.10)",
+                  borderRadius: 999,
+                  paddingHorizontal: 12,
+                  paddingVertical: 4,
+                }}
+              >
+                <Text className="text-white text-xs font-bold">
+                  {timedCopied ? "Timestamps copied!" : "Copy timestamps"}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => void shareLyrics()}
+              hitSlop={6}
+              style={{
+                backgroundColor: "rgba(255,255,255,0.10)",
+                borderRadius: 999,
+                paddingHorizontal: 12,
+                paddingVertical: 4,
+              }}
+            >
+              <Text className="text-white text-xs font-bold">Share</Text>
             </Pressable>
             {synced ? (
               <>
