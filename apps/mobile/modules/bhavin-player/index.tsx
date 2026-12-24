@@ -45,8 +45,21 @@ export type BhavinPlayerViewProps = ViewProps & {
   onPlayerEvent?: (event: BhavinPlayerEvent) => void;
 };
 
+export type BhavinVideoCodecFamily = "avc" | "hevc" | "vp9" | "av1";
+
+export interface BhavinVideoCodecCapability {
+  hardware: boolean;
+  maxHeight: number;
+  maxHeight60: number;
+}
+
+export type BhavinVideoCapabilities = Partial<
+  Record<BhavinVideoCodecFamily, BhavinVideoCodecCapability>
+>;
+
 type BhavinPlayerNativeMod = {
   enterPipMode?(aspectW: number, aspectH: number): boolean;
+  getVideoCapabilities?(): string;
   startVoiceSearchAsync?(prompt?: string): Promise<string>;
   startRecording?(
     url: string,
@@ -88,6 +101,21 @@ export function enterBhavinPipMode(aspectW = 16, aspectH = 9): boolean {
   } catch {
     return false;
   }
+}
+
+let cachedVideoCapabilities: BhavinVideoCapabilities | null | undefined;
+
+export function getBhavinVideoCapabilities(): BhavinVideoCapabilities | null {
+  if (cachedVideoCapabilities !== undefined) return cachedVideoCapabilities;
+  try {
+    const raw = NativePlayerModule?.getVideoCapabilities?.();
+    cachedVideoCapabilities = raw
+      ? (JSON.parse(raw) as BhavinVideoCapabilities)
+      : null;
+  } catch {
+    cachedVideoCapabilities = null;
+  }
+  return cachedVideoCapabilities;
 }
 
 export async function startBhavinVoiceSearch(

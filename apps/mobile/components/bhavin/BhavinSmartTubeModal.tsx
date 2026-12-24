@@ -14,7 +14,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -26,6 +25,7 @@ import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
 import {
   type BhavinPlayerEvent,
   BhavinPlayerView,
+  getBhavinVideoCapabilities,
 } from "@/modules/bhavin-player";
 import {
   BhavinWebView,
@@ -121,10 +121,7 @@ export default function BhavinSmartTubeModal({
   const [curSec, setCurSec] = useState(0);
   const [durSec, setDurSec] = useState(0);
   const [speed, setSpeed] = useState(1.0);
-  // Phones start at 1080p (fast hardware decode); TV keeps 4K Max.
-  const [quality, setQuality] = useState(() =>
-    Platform.isTV ? "highres" : "hd1080",
-  );
+  const [quality, setQuality] = useState("highres");
   const [aspect, setAspect] = useState<"stretch" | "zoom" | "fit">(
     defaultStretch ? "stretch" : "fit",
   );
@@ -239,7 +236,11 @@ export default function BhavinSmartTubeModal({
     setEngine("direct");
     setNativeBuffering(true);
 
-    resolveDirectYouTubeStream(activeVideoId, maxH)
+    resolveDirectYouTubeStream(
+      activeVideoId,
+      maxH,
+      getBhavinVideoCapabilities(),
+    )
       .then((stream) => {
         if (cancelled) return;
         if (stream?.videoUrl) {

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
@@ -1226,8 +1227,81 @@ class BhavinPlayerModule : Module() {
     )
   }
 
+  private fun videoCodecCapabilitiesJson(): String {
+    val mimes = linkedMapOf(
+      "avc" to "video/avc",
+      "hevc" to "video/hevc",
+      "vp9" to "video/x-vnd.on2.vp9",
+      "av1" to "video/av01"
+    )
+    val heights = intArrayOf(2160, 1440, 1080, 720, 480)
+    val root = JSONObject()
+    try {
+      val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+      for ((family, mime) in mimes) {
+        var bestHardware: JSONObject? = null
+        var bestSoftware: JSONObject? = null
+        for (info in codecs) {
+          if (info.isEncoder) continue
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isAlias) continue
+          val capsInfo = try {
+            info.getCapabilitiesForType(mime).videoCapabilities
+          } catch (_: Throwable) {
+            null
+          }
+          if (capsInfo == null) continue
+          val videoCaps = capsInfo
+          val isHardware = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            info.isHardwareAccelerated
+          } else {
+            !info.name.startsWith("OMX.google.") && !info.name.startsWith("c2.android.")
+          }
+          var max30 = 0
+          var max60 = 0
+          for (h in heights) {
+            var w = (h * 16) / 9
+            if ((w and 1) == 1) w += 1
+            val ok30 = try {
+              videoCaps.areSizeAndRateSupported(w, h, 30.0)
+            } catch (_: Throwable) {
+              false
+            }
+            if (ok30 && max30 == 0) max30 = h
+            val ok60 = try {
+              videoCaps.areSizeAndRateSupported(w, h, 60.0)
+            } catch (_: Throwable) {
+              false
+            }
+            if (ok60 && max60 == 0) max60 = h
+            if (max30 == heights[0] && max60 == heights[0]) break
+          }
+          if (max30 <= 0) continue
+          val entry = JSONObject()
+            .put("hardware", isHardware)
+            .put("maxHeight", max30)
+            .put("maxHeight60", max60)
+          if (isHardware) {
+            if (bestHardware == null || max30 > (bestHardware?.optInt("maxHeight") ?: 0)) {
+              bestHardware = entry
+            }
+          } else if (bestSoftware == null || max30 > (bestSoftware?.optInt("maxHeight") ?: 0)) {
+            bestSoftware = entry
+          }
+        }
+        val chosen = bestHardware ?: bestSoftware
+        if (chosen != null) root.put(family, chosen)
+      }
+    } catch (_: Throwable) {
+    }
+    return root.toString()
+  }
+
   override fun definition() = ModuleDefinition {
     Name("BhavinPlayer")
+
+    Function("getVideoCapabilities") {
+      videoCodecCapabilitiesJson()
+    }
 
     Function("enterPipMode") { aspectW: Int, aspectH: Int ->
       val act = appContext.currentActivity ?: return@Function false

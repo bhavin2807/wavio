@@ -1,11 +1,10 @@
 import { Platform } from "react-native";
 
 /**
- * Ultra-fast Client-Side Direct YouTube 4K/1080p Stream Resolver (~210ms!)
- * Calls YouTube InnerTube directly from the user's own residential IP (never
- * datacenter/VPN bot-blocked!) and returns native Apple HLS on iOS (4K/1080p
- * H.264/HEVC + AAC with AirPlay & PiP) or adaptive 2160p/1440p/1080p/720p
- * video + 128k AAC audio URLs for Android Media3 ExoPlayer MergingMediaSource.
+ * Ultra-fast Client-Side Direct YouTube 4K/1080p Stream Resolver (~210ms!).
+ * Calls YouTube InnerTube directly from the user's own residential IP.
+ * Android picks the best H.264 / VP9 / AV1 / HEVC stream the device hardware
+ * decoder can play. iOS uses Apple HLS (H.264/HEVC + AAC, AirPlay & PiP).
  */
 
 export interface DirectYouTubeStream {
@@ -18,6 +17,18 @@ export interface DirectYouTubeStream {
   qualityLabel: string;
   durationSec: number;
 }
+
+export type YouTubeCodecFamily = "avc" | "hevc" | "vp9" | "av1" | "other";
+
+export interface YouTubeCodecCapability {
+  hardware: boolean;
+  maxHeight: number;
+  maxHeight60?: number;
+}
+
+export type YouTubeVideoCapabilities = Partial<
+  Record<Exclude<YouTubeCodecFamily, "other">, YouTubeCodecCapability>
+>;
 
 interface InnerTubeFormat {
   itag?: number;
@@ -134,13 +145,52 @@ async function fetchInnerTubeFormats(
   }
 }
 
+function codecFamily(f: InnerTubeFormat): YouTubeCodecFamily {
+  const mime = String(f.mimeType ?? "").toLowerCase();
+  if (mime.includes("avc1") || mime.includes("avc3")) return "avc";
+  if (mime.includes("vp09") || mime.includes("vp9")) return "vp9";
+  if (mime.includes("av01") || mime.includes("av1")) return "av1";
+  if (mime.includes("hvc1") || mime.includes("hev1") || mime.includes("hevc")) {
+    return "hevc";
+  }
+  return "other";
+}
+
+function qualityLabelFor(height: number): string {
+  if (height >= 2160) return "4K 2160P";
+  if (height >= 1440) return "1440P QHD";
+  if (height >= 1080) return "FHD 1080P";
+  if (height >= 720) return "HD 720P";
+  return `${height}P`;
+}
+
+const CODEC_BONUS: Record<Exclude<YouTubeCodecFamily, "other">, number> = {
+  avc: 400,
+  vp9: 350,
+  av1: 300,
+  hevc: 250,
+};
+
+function hardwareMaxHeight(
+  f: InnerTubeFormat,
+  cap: YouTubeCodecCapability,
+): number {
+  const fps = f.fps ?? 30;
+  const heightCap =
+    fps > 45
+      ? Math.min(cap.maxHeight, cap.maxHeight60 ?? cap.maxHeight)
+      : cap.maxHeight;
+  return cap.hardware ? heightCap : Math.min(heightCap, 720);
+}
+
 /**
- * Picks the cleanest hardware-accelerated video + AAC audio pair for ExoPlayer.
+ * Picks the best hardware-decodable video + AAC audio pair for ExoPlayer.
  * @param maxHeight 2160 for 4K Max, 1440, 1080, or 720.
  */
 export async function resolveDirectYouTubeStream(
   videoId: string,
   maxHeight = 2160,
+  videoCapabilities: YouTubeVideoCapabilities | null = null,
 ): Promise<DirectYouTubeStream | null> {
   const cached = await fetchInnerTubeFormats(videoId);
   if (!cached) return null;
@@ -157,7 +207,7 @@ export async function resolveDirectYouTubeStream(
       hlsUrl: cached.hlsUrl,
       headersJson,
       height: maxHeight >= 2160 ? 2160 : 1080,
-      qualityLabel: maxHeight >= 2160 ? "4K HLS" : "HD HLS",
+      qualityLabel: maxHeight >= 2160 ? "4K HLS" : "FHD HLS",
       durationSec: cached.durationSec,
     };
   }
@@ -171,21 +221,62 @@ export async function resolveDirectYouTubeStream(
       : cached.videos;
   const baseVideos = platformVideos.length > 0 ? platformVideos : cached.videos;
 
-  // Prefer H.264/MP4 at <=1080p for guaranteed hardware decode & instant seek,
-  // and VP9/AV1/MP4 for 1440p/2160p 4K on Android!
+  const caps = Platform.OS === "android" ? videoCapabilities : null;
+  const supported = caps
+    ? baseVideos.filter((f) => {
+        const h = f.height ?? 0;
+        if (h <= 0 || h > maxHeight) return false;
+        const fam = codecFamily(f);
+        if (fam === "other") return false;
+        const cap = caps[fam];
+        if (!cap || cap.maxHeight <= 0) return false;
+        return h <= hardwareMaxHeight(f, cap);
+      })
+    : [];
+  if (caps) {
+    // Keep a universally safe H.264 FHD fallback when the probe found other codecs.
+    for (const f of baseVideos) {
+      const h = f.height ?? 0;
+      const mime = String(f.mimeType ?? "").toLowerCase();
+      if (
+        codecFamily(f) === "avc" &&
+        mime.includes("video/mp4") &&
+        h > 0 &&
+        h <= Math.min(maxHeight, 1080)
+      ) {
+        supported.push(f);
+      }
+    }
+  }
+  const useHardwareRanking = caps ? supported.length > 0 : false;
+
   const capped = baseVideos.filter(
     (v) => (v.height ?? 0) > 0 && (v.height ?? 0) <= maxHeight,
   );
-  const pool = capped.length > 0 ? capped : baseVideos;
+  const uniqueSupported = new Map<string, InnerTubeFormat>();
+  for (const f of supported) {
+    uniqueSupported.set(f.url ?? String(f.itag ?? ""), f);
+  }
+  const pool = useHardwareRanking
+    ? [...uniqueSupported.values()]
+    : capped.length > 0
+      ? capped
+      : baseVideos;
 
   const rankVideo = (f: InnerTubeFormat): number => {
     const h = f.height ?? 0;
+    const fam = codecFamily(f);
     const mime = String(f.mimeType ?? "").toLowerCase();
-    const isAvc = mime.includes("avc1");
-    const isVp9 = mime.includes("vp09") || mime.includes("vp9");
+    if (useHardwareRanking && fam !== "other") {
+      const cap = caps?.[fam];
+      let score = h * 10000 + (cap?.hardware ? 5000 : 0) + CODEC_BONUS[fam];
+      score += Math.min(200, Math.floor((f.bitrate ?? 0) / 100000));
+      score += Math.min(200, Math.round((f.fps ?? 30) * 2));
+      return score;
+    }
+    const isAvc = fam === "avc";
+    const isVp9 = fam === "vp9";
     const isMp4 = mime.includes("video/mp4");
-    // H.264 MP4 plays on every Android decoder. VP9/AV1 1440p+ picked first
-    // here gave a black screen on phones without a 4K VP9/AV1 decoder.
     let score = isAvc && isMp4 ? 4000 : isVp9 ? 2000 : 1000;
     score += Math.min(h, 1080) * 10;
     if (h > 1080 && !(isAvc && isMp4)) score -= 500;
@@ -217,8 +308,7 @@ export async function resolveDirectYouTubeStream(
       hlsUrl: cached.hlsUrl,
       headersJson,
       height: h,
-      qualityLabel:
-        h >= 2160 ? "4K 2160P" : h >= 1440 ? "1440P QHD" : `${h}P HD`,
+      qualityLabel: qualityLabelFor(h),
       durationSec: cached.durationSec,
     };
   }
@@ -230,8 +320,8 @@ export async function resolveDirectYouTubeStream(
       audioUrl: "",
       hlsUrl: cached.hlsUrl,
       headersJson,
-      height: 1080,
-      qualityLabel: "HD HLS",
+      height: maxHeight >= 2160 ? 2160 : 1080,
+      qualityLabel: maxHeight >= 2160 ? "4K HLS" : "FHD HLS",
       durationSec: cached.durationSec,
     };
   }
@@ -247,7 +337,7 @@ export async function resolveDirectYouTubeStream(
       audioUrl: "",
       headersJson,
       height: h,
-      qualityLabel: `${h}P`,
+      qualityLabel: qualityLabelFor(h),
       durationSec: cached.durationSec,
     };
   }

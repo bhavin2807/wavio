@@ -22,6 +22,7 @@ import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
 import {
   type BhavinPlayerEvent,
   BhavinPlayerView,
+  getBhavinVideoCapabilities,
 } from "@/modules/bhavin-player";
 import {
   BhavinWebView,
@@ -353,7 +354,11 @@ export default function BhavinVideoModal({
     setEngine("direct");
     setNativeBuffering(true);
 
-    resolveDirectYouTubeStream(activeVideoId, videoMaxQuality ? 2160 : 1080)
+    resolveDirectYouTubeStream(
+      activeVideoId,
+      videoMaxQuality ? 2160 : 1080,
+      getBhavinVideoCapabilities(),
+    )
       .then((stream) => {
         if (cancelled) return;
         if (stream?.videoUrl) {
@@ -607,7 +612,11 @@ export default function BhavinVideoModal({
                 ? "4K 2160P"
                 : msg.height >= 1440
                   ? "1440P QHD"
-                  : `${msg.height}P HD`;
+                  : msg.height >= 1080
+                    ? "FHD 1080P"
+                    : msg.height >= 720
+                      ? "HD 720P"
+                      : `${msg.height}P`;
             setActiveQuality(label);
           }
           if (typeof msg.driftMs === "number") {
