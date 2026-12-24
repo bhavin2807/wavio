@@ -53,6 +53,7 @@ import BhavinActionDeck, {
   type BhavinDeckAction,
 } from "@/components/bhavin/BhavinActionDeck";
 import BhavinChannelEditorModal from "@/components/bhavin/BhavinChannelEditorModal";
+import BhavinFeatureHub from "@/components/bhavin/BhavinFeatureHub";
 import BhavinNativePlayerModal, {
   type BhavinPlayableSource,
 } from "@/components/bhavin/BhavinNativePlayerModal";
@@ -115,6 +116,14 @@ import {
   sortWatchlistItems,
   summarizeWatchlist,
 } from "@/services/bhavinExtras";
+import {
+  buildBhavinHubActions,
+  type HubCategory,
+  type HubDataset,
+  type HubPickAction,
+  type HubPresetAction,
+  type HubToggleAction,
+} from "@/services/bhavinHub";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 import {
   BHAVIN_IPTV_USER_AGENT,
@@ -184,6 +193,7 @@ import {
   traktScrobbleStop,
   traktSyncDashboard,
 } from "@/services/trakt";
+import useApp, { TRACK_CACHE_COUNTS } from "@/stores/app";
 import useAuth from "@/stores/auth";
 import useBhavinSettings, {
   BHAVIN_LANGUAGE_OPTIONS,
@@ -191,6 +201,8 @@ import useBhavinSettings, {
   type BhavinMultiviewPreset,
   type BhavinNuvioProfileId,
 } from "@/stores/bhavinSettings";
+import usePlayHistory from "@/stores/playHistory";
+import useQueue from "@/stores/queue";
 
 type WatchMode =
   | "tonight"
@@ -340,6 +352,7 @@ export default function BhavinWatchTabScreen() {
       ? (routeParams.mode as WatchMode)
       : "livetv",
   );
+  const [hubOpen, setHubOpen] = useState(false);
   // Android TV home tiles deep-link into a Watch section via ?mode=cinema etc.
   useEffect(() => {
     if (WATCH_MODES.includes(routeParams.mode as WatchMode)) {
@@ -3354,6 +3367,1424 @@ export default function BhavinWatchTabScreen() {
     },
   ];
 
+  // Bhavin Power Hub: 550+ tools built from live data, toggles and presets.
+  const buildHubActions = () => {
+    const st = useBhavinSettings.getState();
+    const qs = useQueue.getState();
+    const appSt = useApp.getState();
+    const historyItems = usePlayHistory.getState().history;
+    const pickOne = <T,>(list: T[]): T | null =>
+      list.length === 0
+        ? null
+        : (list[Math.floor(Math.random() * list.length)] ?? null);
+    const fmtDate = (ms: number) =>
+      ms > 0 ? new Date(ms).toISOString().slice(0, 16).replace("T", " ") : "";
+    const fmtEpoch = (ts: number) => fmtDate(ts > 1e12 ? ts : ts * 1000);
+    const fmtDur = (sec: number) =>
+      sec > 0
+        ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`
+        : "";
+    const mb = (bytes: number) => ((bytes || 0) / 1048576).toFixed(1);
+
+    const ds = (
+      id: string,
+      title: string,
+      category: HubCategory,
+      columns: string[],
+      rows: (string | number)[][],
+    ): HubDataset => ({ id, title, category, columns, rows });
+
+    const watchMovies = watchlist.filter((w) => w.type === "movie");
+    const watchSeries = watchlist.filter((w) => w.type === "series");
+    const contMovies = continueWatchingDisplayed.filter(
+      (c) => c.type === "movie",
+    );
+    const contSeries = continueWatchingDisplayed.filter(
+      (c) => c.type === "series",
+    );
+    const searchMovies = cinemaSearchDisplay?.movies ?? [];
+    const searchSeries = cinemaSearchDisplay?.series ?? [];
+    const cinemaMovieCards = orderedCinemaRows
+      .flatMap((row) => row.items)
+      .filter((c) => c.type === "movie");
+    const cinemaSeriesCards = orderedCinemaRows
+      .flatMap((row) => row.items)
+      .filter((c) => c.type === "series");
+    const liveNowChannels = visibleChannels.filter((c) => c.now);
+    const sportChannels = filteredChannels.filter((c) =>
+      /sport|espn|cricket|football|soccer|tennis|nba|wwe|f1|motogp/i.test(
+        `${c.group} ${c.name}`,
+      ),
+    );
+    const channelRow = (id: string): (string | number)[] => {
+      const ch = visibleChannels.find((c) => channelMatchesId(c, id));
+      return ch ? [ch.name, ch.num, ch.group] : [id, "", ""];
+    };
+    const queued = qs.queue;
+    const startIdx = qs.currentIndex ?? -1;
+    const upcomingQueue = queued.slice(startIdx + 1);
+    const queueRow = (t: (typeof queued)[number], index: number) => [
+      startIdx + index + 2,
+      t.title ?? "",
+      t.artist ?? "",
+      t.album ?? "",
+      fmtDur(Math.round(t.duration ?? 0)),
+    ];
+
+    const datasets: HubDataset[] = [
+      ds(
+        "watchlist",
+        "Watchlist",
+        "Cinema",
+        ["Name", "Type", "Year", "IMDb"],
+        watchlist.map((w) => [
+          w.name,
+          w.type,
+          w.year ?? "",
+          w.imdbRating ?? "",
+        ]),
+      ),
+      ds(
+        "watchlist-movies",
+        "Watchlist Movies",
+        "Cinema",
+        ["Name", "Year", "IMDb"],
+        watchMovies.map((w) => [w.name, w.year ?? "", w.imdbRating ?? ""]),
+      ),
+      ds(
+        "watchlist-series",
+        "Watchlist Series",
+        "Cinema",
+        ["Name", "Year", "IMDb"],
+        watchSeries.map((w) => [w.name, w.year ?? "", w.imdbRating ?? ""]),
+      ),
+      ds(
+        "continue",
+        "Continue Watching",
+        "Cinema",
+        ["Name", "Type", "Progress", "Updated"],
+        continueWatchingList.map((c) => [
+          c.name,
+          c.type,
+          c.durationMs > 0
+            ? `${Math.round((c.positionMs / c.durationMs) * 100)}%`
+            : "",
+          fmtDate(c.updatedAt),
+        ]),
+      ),
+      ds(
+        "continue-movies",
+        "Continue Watching Movies",
+        "Cinema",
+        ["Name", "Progress", "Updated"],
+        contMovies.map((c) => [
+          c.name,
+          c.durationMs > 0
+            ? `${Math.round((c.positionMs / c.durationMs) * 100)}%`
+            : "",
+          fmtDate(c.updatedAt),
+        ]),
+      ),
+      ds(
+        "continue-series",
+        "Continue Watching Series",
+        "Cinema",
+        ["Name", "Progress", "Updated"],
+        contSeries.map((c) => [
+          c.name,
+          c.durationMs > 0
+            ? `${Math.round((c.positionMs / c.durationMs) * 100)}%`
+            : "",
+          fmtDate(c.updatedAt),
+        ]),
+      ),
+      ds(
+        "recent-views",
+        "Recently Viewed",
+        "Cinema",
+        ["Name", "Type", "Year", "IMDb"],
+        bhavinRecentCinemaViews.map((r) => [
+          r.name,
+          r.type,
+          r.year,
+          r.imdbRating,
+        ]),
+      ),
+      ds(
+        "recent-searches",
+        "Recent Searches",
+        "Cinema",
+        ["Query"],
+        bhavinRecentCinemaSearches.map((q) => [q]),
+      ),
+      ds(
+        "search-results",
+        "Search Results",
+        "Cinema",
+        ["Name", "Type", "Year"],
+        [
+          ...searchMovies.map((c) => [c.name, "Movie", c.year]),
+          ...searchSeries.map((c) => [c.name, "Series", c.year]),
+        ],
+      ),
+      ds(
+        "cinema-rows",
+        "Cinema Rows",
+        "Cinema",
+        ["Row", "Type", "Items"],
+        orderedCinemaRows.map((r) => [r.title, r.type, r.items.length]),
+      ),
+      ds(
+        "profiles",
+        "Cinema Profiles",
+        "Cinema",
+        ["Profile", "Status"],
+        NUVIO_PROFILES.map((p) => [
+          p.label,
+          p.id === nuvioProfile ? "Active" : "Available",
+        ]),
+      ),
+      ds(
+        "epg-channels",
+        "Guide Channels",
+        "EPG",
+        ["Name", "Group"],
+        epgFilteredChannels.map((c) => [c.name, c.group]),
+      ),
+      ds(
+        "epg-schedule",
+        "Guide Schedule",
+        "EPG",
+        ["Time", "Programme", "Description"],
+        epgTimeline.map((p) => [
+          formatClockTime(p.start, iptvEpgOffsetHours),
+          p.title,
+          p.desc ?? "",
+        ]),
+      ),
+      ds(
+        "favourites",
+        "Favourite Channels",
+        "Live TV",
+        ["Name", "Number", "Group"],
+        iptvFavoriteIds.map(channelRow),
+      ),
+      ds(
+        "recent-channels",
+        "Recent Channels",
+        "Live TV",
+        ["Name", "Number", "Group"],
+        iptvRecentIds.map(channelRow),
+      ),
+      ds(
+        "reminders",
+        "Channel Reminders",
+        "Live TV",
+        ["Title", "Channel", "Start"],
+        iptvReminders.map((r) => [
+          r.title,
+          r.channelName,
+          formatClockTime(r.startSec, iptvEpgOffsetHours),
+        ]),
+      ),
+      ds(
+        "visible-channels",
+        "Channel List",
+        "Live TV",
+        ["Number", "Name", "Group", "Quality"],
+        visibleChannels.map((c) => [c.num, c.name, c.group, c.quality]),
+      ),
+      ds(
+        "channel-groups",
+        "Channel Groups",
+        "Live TV",
+        ["Group", "Channels"],
+        visibleGroups.map((g) => [g.name, g.count]),
+      ),
+      ds(
+        "live-now",
+        "Live Now",
+        "Live TV",
+        ["Channel", "Now Playing", "Start", "End"],
+        liveNowChannels.map((c) => [
+          c.name,
+          c.now?.title ?? "",
+          formatClockTime(c.now?.start ?? 0, iptvEpgOffsetHours),
+          formatClockTime(c.now?.stop ?? 0, iptvEpgOffsetHours),
+        ]),
+      ),
+      ds(
+        "up-next",
+        "Up Next on TV",
+        "Live TV",
+        ["Channel", "Next Programme", "Start"],
+        visibleChannels
+          .filter((c) => c.next)
+          .map((c) => [
+            c.name,
+            c.next?.title ?? "",
+            formatClockTime(c.next?.start ?? 0, iptvEpgOffsetHours),
+          ]),
+      ),
+      ds(
+        "hidden-channels",
+        "Hidden Channels",
+        "Live TV",
+        ["Name"],
+        iptvHiddenChannelNames.map((n) => [n]),
+      ),
+      ds(
+        "hidden-groups",
+        "Hidden Groups",
+        "Live TV",
+        ["Group"],
+        iptvHiddenGroups.map((n) => [n]),
+      ),
+      ds(
+        "multiview-presets",
+        "Multiview Presets",
+        "Live TV",
+        ["Name", "Layout", "Channels", "Saved"],
+        savedMultiviewPresets.map((p) => [
+          p.name,
+          p.layout,
+          p.channelIds.length,
+          fmtDate(p.savedAt),
+        ]),
+      ),
+      ds(
+        "dvr-cloud",
+        "Cloud DVR Recordings",
+        "DVR",
+        ["Title", "Channel", "Status", "Start", "MB"],
+        serverRecordings.map((r) => [
+          r.title,
+          r.channel_name,
+          r.status,
+          fmtEpoch(r.start_ts),
+          mb(r.bytes),
+        ]),
+      ),
+      ds(
+        "dvr-local",
+        "Device PVR Recordings",
+        "DVR",
+        ["Name", "MB", "Modified"],
+        localRecordings.map((r) => [
+          r.name,
+          mb(r.bytes),
+          fmtDate(r.modifiedMs),
+        ]),
+      ),
+      ds(
+        "series-rules",
+        "Series Auto-Record Rules",
+        "DVR",
+        ["Keyword", "Channel", "Padding", "Enabled"],
+        seriesRules.map((r) => [
+          r.keyword,
+          r.channel_name ?? "Any channel",
+          r.padding_min,
+          r.enabled ? "On" : "Off",
+        ]),
+      ),
+      ds(
+        "queue",
+        "Music Queue",
+        "Music",
+        ["#", "Title", "Artist", "Album", "Length"],
+        queued.map((t, i) => [
+          i + 1,
+          t.title ?? "",
+          t.artist ?? "",
+          t.album ?? "",
+          fmtDur(Math.round(t.duration ?? 0)),
+        ]),
+      ),
+      ds(
+        "upcoming",
+        "Upcoming Queue",
+        "Music",
+        ["#", "Title", "Artist", "Album", "Length"],
+        upcomingQueue.map((t, i) => queueRow(t, i)),
+      ),
+      ds(
+        "recently-played",
+        "Recently Played",
+        "Music",
+        ["Title", "Artist", "Album", "Played"],
+        historyItems.map((p) => [
+          p.title ?? "",
+          p.artist ?? "",
+          p.album ?? "",
+          fmtDate(p.playedAt),
+        ]),
+      ),
+      ds(
+        "favourite-folders",
+        "Favourite Folders",
+        "Data",
+        ["Folder", "Channels"],
+        Object.entries(iptvFavoriteFolders)
+          .filter(([, ids]) => ids.length > 0)
+          .map(([name, ids]) => [name, ids.length]),
+      ),
+    ];
+
+    const shareDatasetIds = [
+      "watchlist",
+      "continue",
+      "favourites",
+      "reminders",
+      "search-results",
+      "live-now",
+      "recent-channels",
+      "multiview-presets",
+      "dvr-cloud",
+      "queue",
+      "upcoming",
+      "recently-played",
+    ];
+
+    const hubCopy = async (text: string, label: string) => {
+      if (!text.trim()) return "Nothing to copy yet.";
+      await Clipboard.setStringAsync(text);
+      return `Copied: ${label}`;
+    };
+    const hubShare = async (text: string, label: string) => {
+      if (!text.trim()) return "Nothing to share yet.";
+      void Share.share({ message: text, title: label }).catch(() => {});
+      return `Share sheet: ${label}`;
+    };
+
+    const openTitleNow = (item: {
+      id: string;
+      imdbId?: string;
+      type: "movie" | "series";
+      name: string;
+      poster?: string;
+      year?: string;
+      imdbRating?: string;
+    }) => {
+      setHubOpen(false);
+      openSavedCard(item);
+    };
+    const openCloudRec = (rec: BhavinDvrRecording) => {
+      if (!rec.playUrl) return;
+      trailerOpenRef.current = false;
+      setSmartTubeState({ visible: false });
+      setPlayerState({
+        visible: true,
+        title: rec.title,
+        subtitle: `Cloud DVR · ${rec.channel_name} · ${mb(rec.bytes)} MB`,
+        isLive: false,
+        sources: [
+          {
+            url: rec.playUrl,
+            label: `Cloud DVR · ${mb(rec.bytes)} MB`,
+            subtitle: rec.channel_name,
+            quality: "DVR",
+          },
+        ],
+        initialSourceIdx: 0,
+        startPositionMs: 0,
+        externalSubtitles: [],
+      });
+    };
+    const openLocalRec = (lrec: BhavinLocalRecording) => {
+      trailerOpenRef.current = false;
+      setSmartTubeState({ visible: false });
+      setPlayerState({
+        visible: true,
+        title: lrec.name.replace(/\.ts$/i, ""),
+        subtitle: `Device PVR · ${mb(lrec.bytes)} MB`,
+        isLive: false,
+        sources: [
+          {
+            url: lrec.uri,
+            label: `Local PVR · ${mb(lrec.bytes)} MB`,
+            subtitle: "Movies/BhavinPVR",
+            quality: "PVR",
+          },
+        ],
+        initialSourceIdx: 0,
+        startPositionMs: 0,
+        externalSubtitles: [],
+      });
+    };
+    const pickTitle = (label: string, list: typeof watchlist) => {
+      const item = pickOne(list);
+      if (!item) return `No ${label} available.`;
+      openTitleNow(item);
+      return undefined;
+    };
+    const pickChannel = (label: string, list: BhavinIptvChannel[]) => {
+      const ch = pickOne(list);
+      if (!ch) return `No ${label} channel available.`;
+      setHubOpen(false);
+      openChannelPlayer(ch);
+      return undefined;
+    };
+    const byRating = (dir: 1 | -1) =>
+      [...watchlist].sort(
+        (a, b) =>
+          dir *
+          ((Number.parseFloat(a.imdbRating ?? "") || 0) -
+            (Number.parseFloat(b.imdbRating ?? "") || 0)),
+      )[0];
+    const byYear = (dir: 1 | -1) =>
+      [...watchlist].sort(
+        (a, b) =>
+          dir *
+          ((Number.parseInt(a.year ?? "", 10) || 0) -
+            (Number.parseInt(b.year ?? "", 10) || 0)),
+      )[0];
+
+    const picks: HubPickAction[] = [
+      {
+        id: "watchlist-random",
+        category: "Cinema",
+        title: "Open random Watchlist title",
+        run: () => pickTitle("Watchlist titles", watchlist),
+      },
+      {
+        id: "watchlist-movie",
+        category: "Cinema",
+        title: "Open random Watchlist movie",
+        run: () => pickTitle("Watchlist movies", watchMovies),
+      },
+      {
+        id: "watchlist-series",
+        category: "Cinema",
+        title: "Open random Watchlist series",
+        run: () => pickTitle("Watchlist series", watchSeries),
+      },
+      {
+        id: "watchlist-oldest",
+        category: "Cinema",
+        title: "Open oldest Watchlist title",
+        run: () => {
+          const item = byYear(1);
+          if (!item) return "Watchlist is empty.";
+          openTitleNow(item);
+          return undefined;
+        },
+      },
+      {
+        id: "watchlist-newest",
+        category: "Cinema",
+        title: "Open newest Watchlist title",
+        run: () => {
+          const item = byYear(-1);
+          if (!item) return "Watchlist is empty.";
+          openTitleNow(item);
+          return undefined;
+        },
+      },
+      {
+        id: "watchlist-top",
+        category: "Cinema",
+        title: "Open top-rated Watchlist title",
+        run: () => {
+          const item = byRating(-1);
+          if (!item) return "Watchlist is empty.";
+          openTitleNow(item);
+          return undefined;
+        },
+      },
+      {
+        id: "watchlist-low",
+        category: "Cinema",
+        title: "Open lowest-rated Watchlist title",
+        run: () => {
+          const item = byRating(1);
+          if (!item) return "Watchlist is empty.";
+          openTitleNow(item);
+          return undefined;
+        },
+      },
+      {
+        id: "watchlist-first",
+        category: "Cinema",
+        title: "Open first Watchlist title",
+        run: () => pickTitle("Watchlist titles", watchlist.slice(0, 1)),
+      },
+      {
+        id: "watchlist-last",
+        category: "Cinema",
+        title: "Open last Watchlist title",
+        run: () => pickTitle("Watchlist titles", watchlist.slice(-1)),
+      },
+      {
+        id: "continue-random",
+        category: "Cinema",
+        title: "Open random Continue Watching title",
+        run: () =>
+          pickTitle("Continue Watching titles", continueWatchingDisplayed),
+      },
+      {
+        id: "continue-movie",
+        category: "Cinema",
+        title: "Open random Continue movie",
+        run: () => pickTitle("Continue Watching movies", contMovies),
+      },
+      {
+        id: "continue-series",
+        category: "Cinema",
+        title: "Open random Continue series",
+        run: () => pickTitle("Continue Watching series", contSeries),
+      },
+      {
+        id: "continue-first",
+        category: "Cinema",
+        title: "Open first Continue Watching title",
+        run: () =>
+          pickTitle(
+            "Continue Watching titles",
+            continueWatchingDisplayed.slice(0, 1),
+          ),
+      },
+      {
+        id: "continue-last",
+        category: "Cinema",
+        title: "Open last Continue Watching title",
+        run: () =>
+          pickTitle(
+            "Continue Watching titles",
+            continueWatchingDisplayed.slice(-1),
+          ),
+      },
+      {
+        id: "recent-random",
+        category: "Cinema",
+        title: "Open random Recently Viewed title",
+        run: () => pickTitle("Recently viewed titles", bhavinRecentCinemaViews),
+      },
+      {
+        id: "search-movie",
+        category: "Cinema",
+        title: "Open random search result movie",
+        run: () => pickTitle("search result movies", searchMovies),
+      },
+      {
+        id: "search-series",
+        category: "Cinema",
+        title: "Open random search result series",
+        run: () => pickTitle("search result series", searchSeries),
+      },
+      {
+        id: "cinema-movie",
+        category: "Cinema",
+        title: "Open random movie from Cinema rows",
+        run: () => pickTitle("Cinema movies", cinemaMovieCards),
+      },
+      {
+        id: "cinema-series",
+        category: "Cinema",
+        title: "Open random series from Cinema rows",
+        run: () => pickTitle("Cinema series", cinemaSeriesCards),
+      },
+      {
+        id: "fav-channel",
+        category: "Live TV",
+        title: "Play random favourite channel",
+        run: () => pickChannel("favourite", favouriteChannels),
+      },
+      {
+        id: "recent-channel",
+        category: "Live TV",
+        title: "Play random recent channel",
+        run: () => pickChannel("recent", recentChannels),
+      },
+      {
+        id: "current-channel",
+        category: "Live TV",
+        title: "Play random channel in current list",
+        run: () => pickChannel("current list", filteredChannels),
+      },
+      {
+        id: "live-channel",
+        category: "Live TV",
+        title: "Play random channel live now",
+        run: () => pickChannel("live now", liveNowChannels),
+      },
+      {
+        id: "sport-channel",
+        category: "Live TV",
+        title: "Play random sports channel",
+        run: () => pickChannel("sports", sportChannels),
+      },
+      {
+        id: "first-fav",
+        category: "Live TV",
+        title: "Play first favourite channel",
+        run: () => pickChannel("favourite", favouriteChannels.slice(0, 1)),
+      },
+      {
+        id: "first-recent",
+        category: "Live TV",
+        title: "Play first recent channel",
+        run: () => pickChannel("recent", recentChannels.slice(0, 1)),
+      },
+      {
+        id: "cloud-dvr",
+        category: "DVR",
+        title: "Play random completed Cloud DVR recording",
+        run: () => {
+          const rec = pickOne(
+            serverRecordings.filter(
+              (r) => r.status === "completed" && Boolean(r.playUrl),
+            ),
+          );
+          if (!rec) return "No completed Cloud DVR recording with a play link.";
+          setHubOpen(false);
+          openCloudRec(rec);
+          return undefined;
+        },
+      },
+      {
+        id: "local-pvr",
+        category: "DVR",
+        title: "Play random device PVR recording",
+        run: () => {
+          const lrec = pickOne(localRecordings);
+          if (!lrec) return "No device PVR recordings found.";
+          setHubOpen(false);
+          openLocalRec(lrec);
+          return undefined;
+        },
+      },
+      {
+        id: "queue-random",
+        category: "Music",
+        title: "Play random upcoming queue track",
+        run: () => {
+          if (upcomingQueue.length === 0) return "Upcoming queue is empty.";
+          const offset = Math.floor(Math.random() * upcomingQueue.length);
+          setHubOpen(false);
+          useQueue.getState().setCurrentIndex(startIdx + 1 + offset);
+          return undefined;
+        },
+      },
+      {
+        id: "queue-first",
+        category: "Music",
+        title: "Play first upcoming queue track",
+        run: () => {
+          if (upcomingQueue.length === 0) return "Upcoming queue is empty.";
+          setHubOpen(false);
+          useQueue.getState().setCurrentIndex(startIdx + 1);
+          return undefined;
+        },
+      },
+    ];
+
+    const toggleSpecs: {
+      id: string;
+      title: string;
+      value: boolean;
+      set: (v: boolean) => void;
+    }[] = [
+      {
+        id: "video-max-quality",
+        title: "Video: max quality",
+        value: st.videoMaxQuality,
+        set: st.setVideoMaxQuality,
+      },
+      {
+        id: "video-stretch",
+        title: "Video: stretch default",
+        value: st.videoStretchDefault,
+        set: st.setVideoStretchDefault,
+      },
+      {
+        id: "video-acoustic",
+        title: "Video: auto acoustic sync",
+        value: st.videoAutoAcousticSync,
+        set: st.setVideoAutoAcousticSync,
+      },
+      {
+        id: "afr",
+        title: "Video: AFR frame matching",
+        value: st.afrEnabled,
+        set: st.setAfrEnabled,
+      },
+      {
+        id: "skip-intro",
+        title: "Player: auto skip intro",
+        value: st.autoSkipIntro,
+        set: st.setAutoSkipIntro,
+      },
+      {
+        id: "skip-recap",
+        title: "Player: auto skip recap",
+        value: st.autoSkipRecap,
+        set: st.setAutoSkipRecap,
+      },
+      {
+        id: "skip-outro",
+        title: "Player: auto skip outro",
+        value: st.autoSkipOutro,
+        set: st.setAutoSkipOutro,
+      },
+      {
+        id: "next-episode",
+        title: "Player: next episode autoplay",
+        value: st.nextEpisodeAutoPlay,
+        set: st.setNextEpisodeAutoPlay,
+      },
+      {
+        id: "dsp-auto-switch",
+        title: "Audio: DSP auto switch by output",
+        value: st.dspAutoSwitchByOutput,
+        set: st.setDspAutoSwitchByOutput,
+      },
+      {
+        id: "loudness",
+        title: "Audio: loudness normalization",
+        value: st.loudnessNormalization,
+        set: st.setLoudnessNormalization,
+      },
+      {
+        id: "sports-hide-scores",
+        title: "Sports: hide scores",
+        value: st.sportsHideScores,
+        set: st.setSportsHideScores,
+      },
+      {
+        id: "sports-autoplay",
+        title: "Sports: game autoplay",
+        value: st.sportsGameAutoplay,
+        set: st.setSportsGameAutoplay,
+      },
+      {
+        id: "sports-alerts",
+        title: "Sports: score alerts",
+        value: st.sportsScoreAlerts,
+        set: st.setSportsScoreAlerts,
+      },
+      {
+        id: "calendar-spoilers",
+        title: "Calendar: hide spoilers",
+        value: st.calendarHideSpoilers,
+        set: st.setCalendarHideSpoilers,
+      },
+      {
+        id: "vpn-lan",
+        title: "VPN: allow LAN",
+        value: st.vpnAllowLan,
+        set: st.setVpnAllowLan,
+      },
+      {
+        id: "vpn-permanent",
+        title: "VPN: permanent",
+        value: st.vpnPermanent,
+        set: st.setVpnPermanent,
+      },
+      {
+        id: "iptv-catchup",
+        title: "IPTV: catch-up TV",
+        value: st.iptvCatchupEnabled,
+        set: st.setIptvCatchupEnabled,
+      },
+      {
+        id: "iptv-record-adfree",
+        title: "IPTV: ad-free recording",
+        value: st.iptvRecordAdFree,
+        set: st.setIptvRecordAdFree,
+      },
+      {
+        id: "iptv-auto-backup",
+        title: "IPTV: auto backup",
+        value: st.iptvAutoBackup,
+        set: st.setIptvAutoBackup,
+      },
+      {
+        id: "iptv-auto-reconnect",
+        title: "IPTV: auto reconnect",
+        value: st.iptvAutoReconnect,
+        set: st.setIptvAutoReconnect,
+      },
+      {
+        id: "iptv-low-latency",
+        title: "IPTV: low latency",
+        value: st.iptvLowLatency,
+        set: st.setIptvLowLatency,
+      },
+      {
+        id: "iptv-show-epg",
+        title: "IPTV: show EPG",
+        value: st.iptvShowEpg,
+        set: st.setIptvShowEpg,
+      },
+      {
+        id: "iptv-show-fps",
+        title: "IPTV: show frame rate",
+        value: st.iptvShowFrameRate,
+        set: st.setIptvShowFrameRate,
+      },
+      {
+        id: "iptv-timeshift",
+        title: "IPTV: timeshift",
+        value: st.iptvTimeshiftEnabled,
+        set: st.setIptvTimeshiftEnabled,
+      },
+      {
+        id: "iptv-adult-lock",
+        title: "IPTV: adult lock",
+        value: st.iptvLockAdult,
+        set: st.setIptvLockAdult,
+      },
+      {
+        id: "iptv-merge-ace",
+        title: "IPTV: merge ACE playlist",
+        value: st.iptvMergeAcePlaylist,
+        set: st.setIptvMergeAcePlaylist,
+      },
+      {
+        id: "iptv-clean-names",
+        title: "IPTV: clean channel names",
+        value: st.iptvCleanChannelNames,
+        set: st.setIptvCleanChannelNames,
+      },
+      {
+        id: "iptv-on-now",
+        title: "IPTV: live now only filter",
+        value: st.iptvOnNowOnly,
+        set: st.setIptvOnNowOnly,
+      },
+      {
+        id: "parental-pin",
+        title: "Parental: require PIN",
+        value: st.parentalPinEnabled,
+        set: st.setParentalPinEnabled,
+      },
+      {
+        id: "ha-webhook",
+        title: "Home Assistant: webhook",
+        value: st.haWebhookEnabled,
+        set: st.setHaWebhookEnabled,
+      },
+      {
+        id: "cinema-max-quality",
+        title: "Cinema: auto play max quality",
+        value: st.cinemaAutoPlayMaxQuality,
+        set: st.setCinemaAutoPlayMaxQuality,
+      },
+      {
+        id: "cinema-hindi",
+        title: "Cinema: prefer Hindi audio",
+        value: st.cinemaPreferHindiAudio,
+        set: st.setCinemaPreferHindiAudio,
+      },
+      {
+        id: "smarttube-sponsor",
+        title: "SmartTube: sponsor block",
+        value: st.smartTubeSponsorBlock,
+        set: st.setSmartTubeSponsorBlock,
+      },
+    ];
+    const toggles: HubToggleAction[] = [
+      ...toggleSpecs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        value: t.value,
+        onToggle: () => t.set(!t.value),
+      })),
+      ...BHAVIN_LANGUAGE_OPTIONS.map((opt) => ({
+        id: `lang-${opt.code}`,
+        title: `Language: ${opt.label}`,
+        value: st.preferredLanguages.includes(opt.code),
+        onToggle: () => st.togglePreferredLanguage(opt.code),
+      })),
+    ];
+
+    const presets: HubPresetAction[] = [];
+    const addPreset = (
+      id: string,
+      title: string,
+      subtitle: string,
+      active: boolean,
+      apply: () => void,
+      category: HubCategory = "Settings",
+    ) => {
+      presets.push({
+        id,
+        title,
+        subtitle,
+        category,
+        active,
+        run: () => {
+          apply();
+          return `Set: ${title}`;
+        },
+      });
+    };
+
+    [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].forEach((speed) => {
+      addPreset(
+        `speed-${speed}`,
+        `Playback speed ${speed}×`,
+        `Set player speed to ${speed}×`,
+        Math.abs(st.playerPlaybackSpeed - speed) < 0.01,
+        () => st.setPlayerPlaybackSpeed(speed),
+      );
+    });
+    (["small", "medium", "large", "xlarge"] as const).forEach((size) => {
+      addPreset(
+        `sub-size-${size}`,
+        `Subtitle size: ${size}`,
+        "Change subtitle text size",
+        st.subtitleSize === size,
+        () => st.setSubtitleSize(size),
+      );
+    });
+    (["white", "yellow", "cyan"] as const).forEach((color) => {
+      addPreset(
+        `sub-color-${color}`,
+        `Subtitle color: ${color}`,
+        "Change subtitle text color",
+        st.subtitleColor === color,
+        () => st.setSubtitleColor(color),
+      );
+    });
+    [0, 25, 50, 75, 100].forEach((value) => {
+      addPreset(
+        `sub-bg-${value}`,
+        `Subtitle background ${value}%`,
+        "Change subtitle box opacity",
+        st.subtitleBgOpacity === value,
+        () => st.setSubtitleBgOpacity(value),
+      );
+    });
+    (
+      [
+        ["stretch", "Stretch"],
+        ["zoom", "Zoom"],
+        ["fit", "Fit"],
+      ] as const
+    ).forEach(([value, label]) => {
+      addPreset(
+        `aspect-${value}`,
+        `Video aspect: ${label}`,
+        "Set default video aspect mode",
+        st.videoAspectMode === value,
+        () => st.setVideoAspectMode(value),
+      );
+    });
+    (
+      [
+        ["pcm_32_192", "PCM 32-bit / 192 kHz"],
+        ["hires_flac", "Hi-Res FLAC"],
+      ] as const
+    ).forEach(([value, label]) => {
+      addPreset(
+        `audio-output-${value}`,
+        `Audio output: ${label}`,
+        "Set audio output mode",
+        st.audioOutputMode === value,
+        () => st.setAudioOutputMode(value),
+      );
+    });
+    (
+      [
+        ["off", "Off"],
+        ["dolby_atmos", "Dolby Atmos"],
+        ["sony_360", "Sony 360"],
+      ] as const
+    ).forEach(([value, label]) => {
+      addPreset(
+        `spatial-${value}`,
+        `Spatial audio: ${label}`,
+        "Set spatial audio mode",
+        st.spatialAudioMode === value,
+        () => st.setSpatialAudioMode(value),
+      );
+    });
+    (
+      [
+        ["off", "Off"],
+        ["http_only", "HTTP only"],
+        ["all_streams", "All streams"],
+        ["mediaflow_proxy", "MediaFlow proxy"],
+      ] as const
+    ).forEach(([value, label]) => {
+      addPreset(
+        `vpn-${value}`,
+        `VPN mode: ${label}`,
+        "Set VPN routing mode",
+        st.vpnMode === value,
+        () => st.setVpnMode(value),
+      );
+    });
+    [0, 60, 100, 150, 180, 250, 300].forEach((ms) => {
+      addPreset(
+        `bt-lead-${ms}`,
+        `Bluetooth sync lead ${ms} ms`,
+        "Set Bluetooth sync lead time",
+        st.btSyncLeadMs === ms,
+        () => st.setBtSyncLeadMs(ms),
+      );
+    });
+    [0, 1, 2, 3, 5, 7, 10].forEach((sec) => {
+      addPreset(
+        `sweet-fade-${sec}`,
+        `Sweet fade ${sec} sec`,
+        "Set music fade in and out time",
+        st.sweetFadeSec === sec,
+        () => st.setSweetFadeSec(sec),
+      );
+    });
+    [1, 2, 5, 10, 20, 50, 100].forEach((gb) => {
+      addPreset(
+        `cache-${gb}`,
+        `Offline cache cap ${gb} GB`,
+        "Set music offline cache cap",
+        st.offlineCacheCapGb === gb,
+        () => st.setOfflineCacheCapGb(gb),
+      );
+    });
+    [
+      -3000, -2000, -1500, -1000, -500, -250, 0, 250, 500, 1000, 1500, 2000,
+      3000,
+    ].forEach((ms) => {
+      addPreset(
+        `lyrics-${ms}`,
+        `Lyrics offset ${ms > 0 ? "+" : ""}${ms} ms`,
+        "Shift lyrics timing in music player",
+        st.lyricsOffsetMs === ms,
+        () => st.setLyricsOffsetMs(ms),
+        "Music",
+      );
+    });
+    for (let h = -12; h <= 12; h += 1) {
+      addPreset(
+        `epg-offset-${h}`,
+        `EPG offset ${h > 0 ? "+" : ""}${h} h`,
+        "Shift the TV guide time zone",
+        st.iptvEpgOffsetHours === h,
+        () => st.setIptvEpgOffsetHours(h),
+        "EPG",
+      );
+    }
+    TRACK_CACHE_COUNTS.forEach((count) => {
+      addPreset(
+        `track-cache-${count}`,
+        `Pre-cache ${count} tracks`,
+        "Set how many next tracks get cached",
+        appSt.trackCacheCount === count,
+        () => useApp.getState().setTrackCacheCount(count),
+        "Music",
+      );
+    });
+    (
+      [
+        ["default", "Default"],
+        ["az", "A–Z"],
+        ["fav", "Favourites first"],
+        ["num", "Channel number"],
+      ] as const
+    ).forEach(([value, label]) => {
+      addPreset(
+        `channel-sort-${value}`,
+        `Channel sort: ${label}`,
+        "Set Live TV channel order",
+        st.iptvSortMode === value,
+        () => st.setIptvSortMode(value),
+        "Live TV",
+      );
+    });
+    (
+      [
+        ["newest", "Newest first"],
+        ["name", "Name A–Z"],
+      ] as const
+    ).forEach(([value, label]) => {
+      addPreset(
+        `dvr-sort-${value}`,
+        `DVR sort: ${label}`,
+        "Set DVR recording order",
+        st.dvrSortMode === value,
+        () => st.setDvrSortMode(value),
+        "DVR",
+      );
+    });
+    NUVIO_PROFILES.forEach((profile) => {
+      addPreset(
+        `nuvio-${profile.id}`,
+        `Cinema profile: ${profile.label}`,
+        "Switch active Cinema profile",
+        st.nuvioProfile === profile.id,
+        () => st.setNuvioProfile(profile.id),
+        "Cinema",
+      );
+    });
+    (["2", "4", "6", "9", "1+5"] as const).forEach((layout) => {
+      addPreset(
+        `multiview-${layout}`,
+        `Multiview layout: ${layout}`,
+        "Set Live TV Multiview tile layout",
+        st.multiviewLayout === layout,
+        () => st.setMultiviewLayout(layout),
+        "Live TV",
+      );
+    });
+    const subColors = [
+      ["white", "White"],
+      ["yellow", "Yellow"],
+      ["cyan", "Cyan"],
+    ] as const;
+    const subSizes = [
+      ["small", "Small"],
+      ["medium", "Medium"],
+      ["large", "Large"],
+      ["xlarge", "XL"],
+    ] as const;
+    subColors.forEach(([color, colorLabel]) => {
+      subSizes.forEach(([size, sizeLabel]) => {
+        addPreset(
+          `sub-style-${color}-${size}`,
+          `Subtitle style: ${colorLabel} · ${sizeLabel}`,
+          "Apply subtitle color and size together",
+          st.subtitleColor === color && st.subtitleSize === size,
+          () => {
+            st.setSubtitleColor(color);
+            st.setSubtitleSize(size);
+          },
+        );
+      });
+    });
+
+    const clears: HubPickAction[] = [
+      {
+        id: "watchlist",
+        category: "Cinema",
+        title: "Clear all Watchlist",
+        run: () => {
+          useBhavinSettings.getState().replaceWatchlist([]);
+          return "Watchlist cleared.";
+        },
+      },
+      {
+        id: "watchlist-movies",
+        category: "Cinema",
+        title: "Remove movies from Watchlist",
+        run: () => {
+          useBhavinSettings
+            .getState()
+            .replaceWatchlist(
+              useBhavinSettings
+                .getState()
+                .watchlist.filter((w) => w.type !== "movie"),
+            );
+          return "Movies removed from Watchlist.";
+        },
+      },
+      {
+        id: "watchlist-series",
+        category: "Cinema",
+        title: "Remove series from Watchlist",
+        run: () => {
+          useBhavinSettings
+            .getState()
+            .replaceWatchlist(
+              useBhavinSettings
+                .getState()
+                .watchlist.filter((w) => w.type !== "series"),
+            );
+          return "Series removed from Watchlist.";
+        },
+      },
+      {
+        id: "continue",
+        category: "Cinema",
+        title: "Clear Continue Watching",
+        run: () => {
+          useBhavinSettings.getState().clearContinueWatching();
+          return "Continue Watching cleared.";
+        },
+      },
+      {
+        id: "continue-movies",
+        category: "Cinema",
+        title: "Remove movies from Continue Watching",
+        run: () => {
+          const cur = useBhavinSettings.getState().continueWatching;
+          const next: typeof cur = {};
+          for (const [key, value] of Object.entries(cur)) {
+            if (value.type !== "movie") next[key] = value;
+          }
+          useBhavinSettings.getState().replaceContinueWatching(next);
+          return "Movies removed from Continue Watching.";
+        },
+      },
+      {
+        id: "continue-series",
+        category: "Cinema",
+        title: "Remove series from Continue Watching",
+        run: () => {
+          const cur = useBhavinSettings.getState().continueWatching;
+          const next: typeof cur = {};
+          for (const [key, value] of Object.entries(cur)) {
+            if (value.type !== "series") next[key] = value;
+          }
+          useBhavinSettings.getState().replaceContinueWatching(next);
+          return "Series removed from Continue Watching.";
+        },
+      },
+      {
+        id: "recent-views",
+        category: "Cinema",
+        title: "Clear Recently Viewed",
+        run: () => {
+          useBhavinSettings.getState().clearRecentCinemaViews();
+          return "Recently viewed cleared.";
+        },
+      },
+      {
+        id: "recent-searches",
+        category: "Cinema",
+        title: "Clear Recent Searches",
+        run: () => {
+          useBhavinSettings.getState().clearRecentCinemaSearches();
+          return "Recent searches cleared.";
+        },
+      },
+      {
+        id: "cinema-reset",
+        category: "Cinema",
+        title: "Reset all Cinema data",
+        run: () => {
+          useBhavinSettings.getState().resetBhavinCinemaData();
+          return "Cinema data reset.";
+        },
+      },
+      {
+        id: "favourites",
+        category: "Live TV",
+        title: "Clear favourite channels",
+        run: () => {
+          useBhavinSettings.getState().clearIptvFavorites();
+          return "Favourite channels cleared.";
+        },
+      },
+      {
+        id: "recent-channels",
+        category: "Live TV",
+        title: "Clear recent channels",
+        run: () => {
+          useBhavinSettings.getState().clearIptvRecent();
+          return "Recent channels cleared.";
+        },
+      },
+      {
+        id: "reminders",
+        category: "Live TV",
+        title: "Clear all channel reminders",
+        run: () => {
+          useBhavinSettings.getState().clearIptvReminders();
+          return "Channel reminders cleared.";
+        },
+      },
+      {
+        id: "hidden-channels",
+        category: "Live TV",
+        title: "Restore hidden channels",
+        run: () => {
+          useBhavinSettings.getState().resetHiddenIptvChannels();
+          return "Hidden channels restored.";
+        },
+      },
+      {
+        id: "hidden-groups",
+        category: "Live TV",
+        title: "Restore hidden groups",
+        run: () => {
+          useBhavinSettings.getState().setHiddenIptvGroups([]);
+          return "Hidden groups restored.";
+        },
+      },
+      {
+        id: "channel-edits",
+        category: "Live TV",
+        title: "Clear all channel edits",
+        run: () => {
+          useBhavinSettings.getState().clearIptvChannelOverrides();
+          return "Channel edits cleared.";
+        },
+      },
+      {
+        id: "livetv-reset",
+        category: "Live TV",
+        title: "Reset all Live TV data",
+        run: () => {
+          useBhavinSettings.getState().resetBhavinLiveTvData();
+          return "Live TV data reset.";
+        },
+      },
+      {
+        id: "multiview",
+        category: "Live TV",
+        title: "Delete all Multiview presets",
+        run: () => {
+          const list = useBhavinSettings.getState().savedMultiviewPresets;
+          for (const preset of list) {
+            useBhavinSettings.getState().deleteMultiviewPreset(preset.id);
+          }
+          return `Deleted ${list.length} Multiview preset${list.length === 1 ? "" : "s"}.`;
+        },
+      },
+      {
+        id: "queue-upcoming",
+        category: "Music",
+        title: "Clear music upcoming queue",
+        run: () => {
+          useQueue.getState().clearUpcoming();
+          return "Upcoming queue cleared.";
+        },
+      },
+      {
+        id: "queue-all",
+        category: "Music",
+        title: "Clear music queue",
+        run: () => {
+          useQueue.getState().clearQueue();
+          return "Music queue cleared.";
+        },
+      },
+      {
+        id: "play-history",
+        category: "Music",
+        title: "Clear recently played",
+        run: () => {
+          usePlayHistory.getState().clearHistory();
+          return "Recently played cleared.";
+        },
+      },
+      {
+        id: "music-reset",
+        category: "Music",
+        title: "Reset music tools",
+        run: () => {
+          useBhavinSettings.getState().setLyricsOffsetMs(0);
+          useApp.getState().setTrackCacheCount(5);
+          return "Music tools reset.";
+        },
+      },
+    ];
+
+    return buildBhavinHubActions({
+      copy: hubCopy,
+      share: hubShare,
+      datasets,
+      shareDatasetIds,
+      picks,
+      toggles,
+      presets,
+      clears,
+    });
+  };
+
   return (
     <View
       style={{
@@ -3552,6 +4983,27 @@ export default function BhavinWatchTabScreen() {
             </View>
           </View>
         )}
+
+        <Pressable
+          onPress={() => setHubOpen(true)}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            backgroundColor: "#fbbf24",
+            borderRadius: 12,
+            paddingVertical: 9,
+            paddingHorizontal: 12,
+            borderWidth: 1,
+            borderColor: "#fde68a",
+          }}
+        >
+          <Sparkles size={14} color="#1a1200" />
+          <Text style={{ color: "#1a1200", fontSize: 12.5, fontWeight: "900" }}>
+            Power Hub · 550+ tools at one tap
+          </Text>
+        </Pressable>
 
         <ScrollView
           horizontal
@@ -10637,6 +12089,11 @@ export default function BhavinWatchTabScreen() {
             : undefined
         }
         onClose={() => setPlayerState((p) => ({ ...p, visible: false }))}
+      />
+      <BhavinFeatureHub
+        visible={hubOpen}
+        onClose={() => setHubOpen(false)}
+        buildActions={buildHubActions}
       />
     </View>
   );
