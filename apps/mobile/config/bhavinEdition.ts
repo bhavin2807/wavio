@@ -15,6 +15,16 @@ export const BHAVIN_PERSONAL_AUTO_LOGIN = {
   password: process.env.EXPO_PUBLIC_BHAVIN_AUTO_PASS ?? "",
 };
 
+/**
+ * PrivadoVPN account injected via GitHub Actions Secrets for the personal
+ * build only. PrivadoVPN usenet-partner accounts log in with a username
+ * (not an email), and the same username works in the admin panel.
+ */
+export const BHAVIN_PRIVADO_VPN_AUTO_LOGIN = {
+  username: (process.env.EXPO_PUBLIC_PRIVADO_VPN_USER ?? "").trim(),
+  password: process.env.EXPO_PUBLIC_PRIVADO_VPN_PASS ?? "",
+};
+
 /** Official Nuvio Cloud Sync backend (shared across Android, TV, iOS, PC, Mac) */
 export const BHAVIN_NUVIO_API_URL = "https://api.nuvio.tv";
 export const BHAVIN_NUVIO_ANON_KEY = (

@@ -91,6 +91,8 @@ jobs:
           PERSONAL_PASS: ${{ secrets.BHAVIN_PERSONAL_PASS }}
           FRIENDS_USER: ${{ secrets.BHAVIN_FRIENDS_USER }}
           FRIENDS_PASS: ${{ secrets.BHAVIN_FRIENDS_PASS }}
+          PERSONAL_PRIVADO_USER: ${{ secrets.PRIVADO_VPN_USER }}
+          PERSONAL_PRIVADO_PASS: ${{ secrets.PRIVADO_VPN_PASS }}
         run: |
           set -euo pipefail
           LOG_FILE=/tmp/xcodebuild.log
@@ -105,6 +107,12 @@ jobs:
             local IPA_NAME="$2"
             local USER_VAL="$3"
             local PASS_VAL="$4"
+            local PRIVADO_USER=""
+            local PRIVADO_PASS=""
+            if [ "$EDITION" = "personal" ]; then
+              PRIVADO_USER="$PERSONAL_PRIVADO_USER"
+              PRIVADO_PASS="$PERSONAL_PRIVADO_PASS"
+            fi
             echo "=== Compiling iOS ($EDITION) -> $IPA_NAME ==="
 
             # Clear Metro bundle cache & previous app JS bundle so edition env vars are always freshly inlined
@@ -115,6 +123,8 @@ jobs:
             EXPO_PUBLIC_BHAVIN_EDITION="$EDITION" \
             EXPO_PUBLIC_BHAVIN_AUTO_USER="$USER_VAL" \
             EXPO_PUBLIC_BHAVIN_AUTO_PASS="$PASS_VAL" \
+            EXPO_PUBLIC_PRIVADO_VPN_USER="$PRIVADO_USER" \
+            EXPO_PUBLIC_PRIVADO_VPN_PASS="$PRIVADO_PASS" \
             xcodebuild \
               -workspace "$WORKSPACE" \
               -scheme "$SCHEME" \

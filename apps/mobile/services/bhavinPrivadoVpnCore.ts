@@ -53,8 +53,8 @@ export function buildPrivadoVpnProfile(
 } {
   const email = input.email.trim();
   const password = input.password;
-  if (!email?.includes("@")) {
-    return { error: "Enter your PrivadoVPN email address." };
+  if (!email) {
+    return { error: "Enter your PrivadoVPN username or email." };
   }
   if (!password) {
     return { error: "Enter your PrivadoVPN password." };

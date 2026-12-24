@@ -12,14 +12,14 @@ import {
 
 describe("bhavin PrivadoVPN VPS profiles", () => {
   it("saves a login profile per VPS and validates the fields", () => {
-    const badEmail = buildPrivadoVpnProfile([], {
+    const noLogin = buildPrivadoVpnProfile([], {
       vps: "vps1",
-      email: "not-an-email",
+      email: "   ",
       password: "secret",
       autoRefresh: true,
     });
-    expect(badEmail.profile).toBeUndefined();
-    expect(badEmail.error).toMatch(/email/i);
+    expect(noLogin.profile).toBeUndefined();
+    expect(noLogin.error).toMatch(/username or email/i);
 
     const badPass = buildPrivadoVpnProfile([], {
       vps: "vps1",
@@ -54,6 +54,19 @@ describe("bhavin PrivadoVPN VPS profiles", () => {
     expect(getPrivadoVpnProfile(both.profiles ?? [], "vps2")?.autoRefresh).toBe(
       false,
     );
+
+    const username = buildPrivadoVpnProfile(both.profiles ?? [], {
+      vps: "vps3",
+      email: "generated_username",
+      password: "pw3",
+      autoRefresh: true,
+    });
+    expect(username.profile?.email).toBe("generated_username");
+    expect(username.profiles?.map((p) => p.vps)).toEqual([
+      "vps1",
+      "vps2",
+      "vps3",
+    ]);
   });
 
   it("keeps the last login time when the same login is saved again", () => {

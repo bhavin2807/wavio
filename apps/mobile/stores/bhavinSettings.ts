@@ -1,5 +1,9 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  BHAVIN_PRIVADO_VPN_AUTO_LOGIN,
+  IS_PERSONAL_EDITION,
+} from "@/config/bhavinEdition";
 import { zustandStorage } from "@/config/storage";
 import {
   applyBhavinDsp,
@@ -35,6 +39,22 @@ import {
   recordStreamHealth,
 } from "@/services/bhavinStreamRedundancy";
 import createSelectors from "@/utils/createSelectors";
+
+function seededPrivadoVpnProfiles(): BhavinPrivadoVpnProfile[] {
+  if (!IS_PERSONAL_EDITION) return [];
+  const login = BHAVIN_PRIVADO_VPN_AUTO_LOGIN.username;
+  const password = BHAVIN_PRIVADO_VPN_AUTO_LOGIN.password;
+  if (!login || !password) return [];
+  return (
+    buildPrivadoVpnProfile([], {
+      vps: "vps1",
+      email: login,
+      password,
+      autoRefresh: true,
+    }).profiles ?? []
+  );
+}
+
 import { clampUserLyricsOffsetMs } from "@/utils/lyrics";
 
 export type BhavinAudioOutputMode = "pcm_32_192" | "hires_flac";
@@ -539,7 +559,7 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       vpnMode: "all_streams",
       vpnAllowLan: true,
       vpnPermanent: true,
-      privadoVpnProfiles: [],
+      privadoVpnProfiles: seededPrivadoVpnProfiles(),
       activePrivadoVpnVps: "vps1",
       iptvEpgUrls: [],
       iptvCatchupEnabled: true,
@@ -1469,8 +1489,9 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       storage: createJSONStorage(() => zustandStorage),
       // v2: the old default "http_only" skipped every https:// stream, which
       // made the VPN switch look broken. v3: VPN is permanent by default, so
-      // upgrade an old "off" mode to the full tunnel.
-      version: 3,
+      // upgrade an old "off" mode to the full tunnel. v4: PrivadoVPN VPS
+      // profiles seeded from build-time secrets for the personal edition.
+      version: 4,
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<BhavinSettingsStore>;
         if (version < 2 && state.vpnMode === "http_only") {
@@ -1480,6 +1501,14 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           state.vpnPermanent = true;
           if (!state.vpnMode || state.vpnMode === "off") {
             state.vpnMode = "all_streams";
+          }
+        }
+        if (version < 4) {
+          if (!Array.isArray(state.privadoVpnProfiles)) {
+            state.privadoVpnProfiles = seededPrivadoVpnProfiles();
+          }
+          if (!state.activePrivadoVpnVps) {
+            state.activePrivadoVpnVps = "vps1";
           }
         }
         return state as BhavinSettingsStore;

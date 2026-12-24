@@ -4236,7 +4236,7 @@ export default function BhavinSuperHubScreen() {
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 11 }}>
                     {
-                      "Save your PrivadoVPN account for a VPS. The app logs in again and restarts the tunnel when the test fails, and once a day when you open the app, so the tunnel does not stop after a few days."
+                      "Use your PrivadoVPN username or email and password for a VPS. The app logs in again and restarts the tunnel when the test fails, and once a day when you open the app, so the tunnel does not stop after a few days."
                     }
                   </Text>
                   <View
@@ -4280,7 +4280,7 @@ export default function BhavinSuperHubScreen() {
                   <TextInput
                     value={privadoEmailDraft}
                     onChangeText={setPrivadoEmailDraft}
-                    placeholder="PrivadoVPN account email"
+                    placeholder="PrivadoVPN username or email"
                     placeholderTextColor="#6b7280"
                     autoCapitalize="none"
                     autoCorrect={false}
