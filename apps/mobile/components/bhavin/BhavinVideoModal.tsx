@@ -111,6 +111,13 @@ export default function BhavinVideoModal({
   const ytCurRef = useRef<number>(0);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const ytFreePlayingRef = useRef(ytFreePlaying);
+  ytFreePlayingRef.current = ytFreePlaying;
+  const nativeStartedAtRef = useRef(Date.now());
+  const nativeReadyRef = useRef(false);
+  const nativeEndedRef = useRef(false);
+  const nativeLastFrameAtRef = useRef(0);
+  const nativeWatchPausedRef = useRef(false);
   const audioModeRef = useRef(audioMode);
   audioModeRef.current = audioMode;
   const engineRef = useRef(engine);
@@ -517,14 +524,31 @@ export default function BhavinVideoModal({
         const msg = JSON.parse(ev.nativeEvent.data) as {
           type?: string;
           positionMs?: number;
+          durationMs?: number;
           isBuffering?: boolean;
           height?: number;
           driftMs?: number;
           state?: string;
+          videoFrameAgeMs?: number;
         };
         if (msg.type === "progress") {
           if (typeof msg.positionMs === "number" && msg.positionMs > 0) {
             ytCurRef.current = msg.positionMs / 1000;
+          }
+          if (
+            typeof msg.videoFrameAgeMs === "number" &&
+            msg.videoFrameAgeMs >= 0 &&
+            msg.videoFrameAgeMs < 2500
+          ) {
+            nativeLastFrameAtRef.current = Date.now();
+          }
+          if (
+            typeof msg.durationMs === "number" &&
+            msg.durationMs > 0 &&
+            typeof msg.positionMs === "number" &&
+            msg.positionMs >= msg.durationMs - 1500
+          ) {
+            nativeEndedRef.current = true;
           }
           if (typeof msg.isBuffering === "boolean") {
             setNativeBuffering(msg.isBuffering);
@@ -543,6 +567,7 @@ export default function BhavinVideoModal({
           }
         } else if (msg.type === "state") {
           if (msg.state === "ready") {
+            nativeReadyRef.current = true;
             setNativeBuffering(false);
             const readyKey = `${activeVideoId}:${engineRef.current}`;
             if (
@@ -558,6 +583,8 @@ export default function BhavinVideoModal({
             }
           } else if (msg.state === "buffering") {
             setNativeBuffering(true);
+          } else if (msg.state === "ended") {
+            nativeEndedRef.current = true;
           }
         } else if (msg.type === "error") {
           // 3-tier automatic cascade: Direct InnerTube -> VPS HLS -> Patched WebView
@@ -579,6 +606,57 @@ export default function BhavinVideoModal({
       effectiveAutoOffset,
     ],
   );
+
+  // Native video stall / black-frame watchdog: move to the next engine
+  // (direct -> VPS HLS -> WebView) when the player never gets ready, or reports
+  // ready while no video frame is drawn (unsupported 4K VP9/AV1 decoder).
+  useEffect(() => {
+    if (!visible || !isNativeEngine(engine)) return;
+    nativeStartedAtRef.current = Date.now();
+    nativeReadyRef.current = false;
+    nativeEndedRef.current = false;
+    nativeLastFrameAtRef.current = 0;
+    nativeWatchPausedRef.current = false;
+    const id = setInterval(() => {
+      if (loading || resolvingDirect) return;
+      const wantPlay =
+        audioModeRef.current === "yt"
+          ? ytFreePlayingRef.current
+          : isPlayingRef.current;
+      if (!wantPlay) {
+        nativeWatchPausedRef.current = true;
+        return;
+      }
+      if (nativeWatchPausedRef.current) {
+        nativeWatchPausedRef.current = false;
+        nativeLastFrameAtRef.current = Date.now();
+        nativeStartedAtRef.current = Date.now() - 2000;
+        return;
+      }
+      if (nativeEndedRef.current) return;
+      const now = Date.now();
+      const advance = () => {
+        if (engineRef.current === "direct") {
+          setNativeBuffering(true);
+          setEngine("vps_hls");
+        } else if (engineRef.current === "vps_hls") {
+          setNativeBuffering(true);
+          setEngine("webview");
+        }
+      };
+      if (!nativeReadyRef.current) {
+        const limit = engine === "direct" ? 10000 : 13000;
+        if (now - nativeStartedAtRef.current > limit) advance();
+        return;
+      }
+      if (nativeLastFrameAtRef.current === 0) {
+        if (now - nativeStartedAtRef.current > 8000) advance();
+      } else if (now - nativeLastFrameAtRef.current > 5000) {
+        advance();
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [visible, engine, loading, resolvingDirect, activeVideoId, selectedIdx]);
 
   // Keep fallback WebView alive across rotations
   useEffect(() => {

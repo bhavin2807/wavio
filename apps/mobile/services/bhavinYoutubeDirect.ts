@@ -184,11 +184,11 @@ export async function resolveDirectYouTubeStream(
     const isAvc = mime.includes("avc1");
     const isVp9 = mime.includes("vp09") || mime.includes("vp9");
     const isMp4 = mime.includes("video/mp4");
-    let score = h * 10;
-    // Hardware-accelerated H.264 MP4 is rock-solid on every Android device for <=1080p
-    if (h <= 1080 && isAvc && isMp4) score += 800;
-    else if (isVp9) score += 450;
-    else if (isMp4) score += 300;
+    // H.264 MP4 plays on every Android decoder. VP9/AV1 1440p+ picked first
+    // here gave a black screen on phones without a 4K VP9/AV1 decoder.
+    let score = isAvc && isMp4 ? 4000 : isVp9 ? 2000 : 1000;
+    score += Math.min(h, 1080) * 10;
+    if (h > 1080 && !(isAvc && isMp4)) score -= 500;
     score += Math.min(200, Math.floor((f.bitrate ?? 0) / 100000));
     return score;
   };
