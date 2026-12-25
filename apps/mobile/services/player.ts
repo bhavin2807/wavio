@@ -752,6 +752,13 @@ function isDecodeError(message: string): boolean {
 const ENGINE_GENERIC_FAILURE_RE =
   /source error|unexpected runtime error|renderer error/i;
 
+// AVPlayer (iOS) reports a failed item as its localizedDescription, which
+// names no codec ("Cannot Open", "The operation could not be completed",
+// "...not supported"). Treat those like a decode failure so one server
+// transcode retry happens before the track is given up on.
+const IOS_ITEM_FAILURE_RE =
+  /cannot open|could not be opened|could not be completed|could not be loaded|failed to load|not supported|unsupported|not recognized|media format/i;
+
 // Raised by the expo-audio patch when the device has no decoder for the source's
 // audio at all. media3 itself stays silent in that case: it skips the track,
 // plays nothing, and reports no error.
@@ -763,7 +770,8 @@ function canRetryAsTranscode(message: string): boolean {
   return (
     isDecodeError(message) ||
     isUnsupportedFormatError(message) ||
-    ENGINE_GENERIC_FAILURE_RE.test(message)
+    ENGINE_GENERIC_FAILURE_RE.test(message) ||
+    IOS_ITEM_FAILURE_RE.test(message)
   );
 }
 
@@ -1028,6 +1036,7 @@ function resolveTrackUrl(
     url: streamUrl(track.id, {
       forceTranscode: hasTranscodeRetried(track.id),
       timeOffset,
+      suffix: typeof track.suffix === "string" ? track.suffix : undefined,
     }),
     isOffline: false,
     transcoded: predictTranscodedStream(track),

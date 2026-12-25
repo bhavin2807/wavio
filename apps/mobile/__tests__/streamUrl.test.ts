@@ -156,9 +156,27 @@ describe("streamUrl MA Hub fast start", () => {
     expect(url).not.toContain("format=raw");
   });
 
-  it("keeps the MP3 transcode on iOS and never asks for hires", () => {
+  it("requests the original file on iOS too, so FLAC streams start", () => {
     setPlatform("ios");
-    const url = streamUrl("ma_1");
+    const url = streamUrl("ma_1", { suffix: "flac" });
+    expect(url).toContain("&format=raw&maxBitRate=0");
+    expect(url).not.toContain("format=mp3");
+    expect(url).not.toContain("hires=");
+  });
+
+  it("transcodes Opus and Ogg files to MP3 on iOS", () => {
+    setPlatform("ios");
+    expect(streamUrl("ma_1", { suffix: "opus" })).toContain(
+      "&format=mp3&maxBitRate=320",
+    );
+    expect(streamUrl("ma_1", { suffix: "ogg" })).toContain(
+      "&format=mp3&maxBitRate=320",
+    );
+  });
+
+  it("transcodes on iOS when the decode fallback asks for it", () => {
+    setPlatform("ios");
+    const url = streamUrl("ma_1", { forceTranscode: true, suffix: "flac" });
     expect(url).toContain("&format=mp3&maxBitRate=320");
     expect(url).not.toContain("hires=");
   });

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { Platform } from "react-native";
 import { BHAVIN_MA_SUBSONIC_URL } from "@/config/bhavinServers";
 import { getBhavinMaSession } from "@/services/bhavinMa";
 
@@ -291,6 +292,9 @@ export function wrapBhavinVpnStreamUrl(
   password?: string | null,
   token?: string | null,
 ): string {
+  // iOS plays streams direct: the relay is not offered on iPhone/iPad because
+  // AVPlayer cannot play its HLS/TS responses reliably.
+  if (Platform.OS === "ios") return rawUrl;
   if (!rawUrl || vpnMode === "off" || vpnMode === "mediaflow_proxy") {
     return rawUrl;
   }

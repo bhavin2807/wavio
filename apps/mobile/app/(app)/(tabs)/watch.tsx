@@ -3105,42 +3105,48 @@ export default function BhavinWatchTabScreen() {
                           Recent
                         </Text>
                       </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          if (vpnPermanent) {
-                            showDvrToast(
-                              "Always-on encryption is ON. Turn it off in Hub → Controls → Encrypt HTTP Streams.",
+                      {Platform.OS !== "ios" && (
+                        <Pressable
+                          onPress={() => {
+                            if (vpnPermanent) {
+                              showDvrToast(
+                                "Always-on encryption is ON. Turn it off in Hub → Controls → Encrypt HTTP Streams.",
+                              );
+                              return;
+                            }
+                            setVpnMode(
+                              vpnMode === "off" ? "all_streams" : "off",
                             );
-                            return;
-                          }
-                          setVpnMode(vpnMode === "off" ? "all_streams" : "off");
-                        }}
-                        style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 6,
-                          borderRadius: 999,
-                          backgroundColor:
-                            vpnMode === "off" ? "#3a1d1d" : WATCH_ACCENT_SOFT,
-                          borderWidth: 1,
-                          borderColor:
-                            vpnMode === "off" ? "#7f1d1d" : WATCH_ACCENT,
-                        }}
-                      >
-                        <Text
+                          }}
                           style={{
-                            color:
-                              vpnMode === "off" ? "#fca5a5" : WATCH_ACCENT_TEXT,
-                            fontWeight: "900",
-                            fontSize: 11,
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 999,
+                            backgroundColor:
+                              vpnMode === "off" ? "#3a1d1d" : WATCH_ACCENT_SOFT,
+                            borderWidth: 1,
+                            borderColor:
+                              vpnMode === "off" ? "#7f1d1d" : WATCH_ACCENT,
                           }}
                         >
-                          {vpnPermanent
-                            ? "🔒 HTTPS: LOCKED"
-                            : vpnMode === "off"
-                              ? "🔒 HTTPS: OFF"
-                              : "🔒 HTTPS: ON"}
-                        </Text>
-                      </Pressable>
+                          <Text
+                            style={{
+                              color:
+                                vpnMode === "off"
+                                  ? "#fca5a5"
+                                  : WATCH_ACCENT_TEXT,
+                              fontWeight: "900",
+                              fontSize: 11,
+                            }}
+                          >
+                            {vpnPermanent
+                              ? "🔒 HTTPS: LOCKED"
+                              : vpnMode === "off"
+                                ? "🔒 HTTPS: OFF"
+                                : "🔒 HTTPS: ON"}
+                          </Text>
+                        </Pressable>
+                      )}
                     </View>
                   </View>
                   <View

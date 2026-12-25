@@ -33,6 +33,7 @@ import {
   Alert,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -3954,167 +3955,186 @@ export default function BhavinSuperHubScreen() {
               ))}
           </View>
 
-          {/* Encrypted HTTPS Stream Relay */}
-          {ctrlMatches(
-            "vpn proxy https encrypt tls relay lan network mediaflow",
-          ) && (
-            <View
-              style={{
-                backgroundColor: "#161922",
-                borderRadius: 16,
-                padding: 15,
-                borderWidth: 1,
-                borderColor: vpnMode !== "off" ? "#10b981" : "#242938",
-                gap: 11,
-              }}
-            >
-              <View>
-                <Text
-                  style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
-                >
-                  HTTPS STREAM RELAY · ENCRYPTED HTTP
-                </Text>
-                <Text
-                  style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
-                >
-                  Encrypt HTTP Streams
-                </Text>
-                <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                  {
-                    "Sends http:// and https:// IPTV & cinema streams through https://ma.bhavin.lat. The link from this phone is encrypted (HTTPS), so your network cannot read the stream. Streams fall back to direct if the relay refuses them."
-                  }
-                </Text>
-              </View>
+          {/* Encrypted HTTPS Stream Relay (Android only; iOS plays direct) */}
+          {Platform.OS !== "ios" &&
+            ctrlMatches(
+              "vpn proxy https encrypt tls relay lan network mediaflow",
+            ) && (
               <View
                 style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
+                  backgroundColor: "#161922",
+                  borderRadius: 16,
+                  padding: 15,
+                  borderWidth: 1,
+                  borderColor: vpnMode !== "off" ? "#10b981" : "#242938",
+                  gap: 11,
                 }}
               >
-                <View style={{ flex: 1, marginRight: 10 }}>
-                  <Text
-                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
-                  >
-                    Encrypt streams (HTTPS)
-                  </Text>
-                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    {vpnPermanent
-                      ? "Locked on by Always on below."
-                      : "Wraps plain http:// links in an encrypted https:// link to your server."}
-                  </Text>
-                </View>
-                <Switch
-                  value={vpnMode !== "off"}
-                  disabled={vpnPermanent}
-                  onValueChange={(on) => setVpnMode(on ? "all_streams" : "off")}
-                  trackColor={{ false: "#2b3242", true: "#059669" }}
-                  thumbColor={vpnMode !== "off" ? "#ecfdf5" : "#9ca3af"}
-                />
-              </View>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
-                  >
-                    Always on (locked)
-                  </Text>
-                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    Keeps encryption on across restarts. The Live TV lock button
-                    cannot turn it off.
-                  </Text>
-                </View>
-                <Switch
-                  value={vpnPermanent}
-                  onValueChange={setVpnPermanent}
-                  trackColor={{ false: "#2b3242", true: "#059669" }}
-                  thumbColor={vpnPermanent ? "#ecfdf5" : "#9ca3af"}
-                />
-              </View>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
-                  >
-                    Allow Local LAN & Home Devices
-                  </Text>
-                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    Keeps Chromecast, UPnP & local servers reachable
-                  </Text>
-                </View>
-                <Switch
-                  value={vpnAllowLan}
-                  onValueChange={setVpnAllowLan}
-                  trackColor={{ false: "#2b3242", true: "#059669" }}
-                  thumbColor={vpnAllowLan ? "#ecfdf5" : "#9ca3af"}
-                />
-              </View>
-              <View
-                style={{
-                  gap: 6,
-                  borderTopWidth: 1,
-                  borderTopColor: "#242938",
-                  paddingTop: 10,
-                }}
-              >
-                <Pressable
-                  onPress={() => void runVpnTest()}
-                  disabled={vpnTestBusy}
-                  style={{
-                    paddingVertical: 9,
-                    borderRadius: 10,
-                    backgroundColor: "#0e1015",
-                    borderWidth: 1,
-                    borderColor: "#3b82f6",
-                    alignItems: "center",
-                    opacity: vpnTestBusy ? 0.6 : 1,
-                  }}
-                >
+                <View>
                   <Text
                     style={{
-                      color: "#93c5fd",
-                      fontSize: 12,
-                      fontWeight: "800",
+                      color: "#10b981",
+                      fontSize: 10,
+                      fontWeight: "900",
                     }}
                   >
-                    {vpnTestBusy
-                      ? "Testing relay..."
-                      : "Test encrypted stream relay"}
+                    HTTPS STREAM RELAY · ENCRYPTED HTTP
                   </Text>
-                </Pressable>
-                {vpnTestResult ? (
                   <Text
-                    style={{
-                      color: vpnTestResult.ok ? "#a7f3d0" : "#fca5a5",
-                      fontSize: 11.5,
-                    }}
+                    style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                   >
-                    {vpnTestResult.ok ? "✓ " : "✕ "}
-                    {vpnTestResult.message}
+                    Encrypt HTTP Streams
                   </Text>
-                ) : null}
-                {vpnTestResult && !vpnTestResult.ok ? (
-                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
                     {
-                      "The relay runs on your server (ma.bhavin.lat). No VPN account login is needed. If the test fails, check your server bridge or sign out and in again."
+                      "Sends http:// and https:// IPTV & cinema streams through https://ma.bhavin.lat. The link from this phone is encrypted (HTTPS), so your network cannot read the stream. Streams fall back to direct if the relay refuses them."
                     }
                   </Text>
-                ) : null}
+                </View>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View style={{ flex: 1, marginRight: 10 }}>
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 12.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      Encrypt streams (HTTPS)
+                    </Text>
+                    <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                      {vpnPermanent
+                        ? "Locked on by Always on below."
+                        : "Wraps plain http:// links in an encrypted https:// link to your server."}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={vpnMode !== "off"}
+                    disabled={vpnPermanent}
+                    onValueChange={(on) =>
+                      setVpnMode(on ? "all_streams" : "off")
+                    }
+                    trackColor={{ false: "#2b3242", true: "#059669" }}
+                    thumbColor={vpnMode !== "off" ? "#ecfdf5" : "#9ca3af"}
+                  />
+                </View>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 12.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      Always on (locked)
+                    </Text>
+                    <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                      Keeps encryption on across restarts. The Live TV lock
+                      button cannot turn it off.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={vpnPermanent}
+                    onValueChange={setVpnPermanent}
+                    trackColor={{ false: "#2b3242", true: "#059669" }}
+                    thumbColor={vpnPermanent ? "#ecfdf5" : "#9ca3af"}
+                  />
+                </View>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        color: "#fff",
+                        fontSize: 12.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      Allow Local LAN & Home Devices
+                    </Text>
+                    <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                      Keeps Chromecast, UPnP & local servers reachable
+                    </Text>
+                  </View>
+                  <Switch
+                    value={vpnAllowLan}
+                    onValueChange={setVpnAllowLan}
+                    trackColor={{ false: "#2b3242", true: "#059669" }}
+                    thumbColor={vpnAllowLan ? "#ecfdf5" : "#9ca3af"}
+                  />
+                </View>
+                <View
+                  style={{
+                    gap: 6,
+                    borderTopWidth: 1,
+                    borderTopColor: "#242938",
+                    paddingTop: 10,
+                  }}
+                >
+                  <Pressable
+                    onPress={() => void runVpnTest()}
+                    disabled={vpnTestBusy}
+                    style={{
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                      backgroundColor: "#0e1015",
+                      borderWidth: 1,
+                      borderColor: "#3b82f6",
+                      alignItems: "center",
+                      opacity: vpnTestBusy ? 0.6 : 1,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: "#93c5fd",
+                        fontSize: 12,
+                        fontWeight: "800",
+                      }}
+                    >
+                      {vpnTestBusy
+                        ? "Testing relay..."
+                        : "Test encrypted stream relay"}
+                    </Text>
+                  </Pressable>
+                  {vpnTestResult ? (
+                    <Text
+                      style={{
+                        color: vpnTestResult.ok ? "#a7f3d0" : "#fca5a5",
+                        fontSize: 11.5,
+                      }}
+                    >
+                      {vpnTestResult.ok ? "✓ " : "✕ "}
+                      {vpnTestResult.message}
+                    </Text>
+                  ) : null}
+                  {vpnTestResult && !vpnTestResult.ok ? (
+                    <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                      {
+                        "The relay runs on your server (ma.bhavin.lat). No VPN account login is needed. If the test fails, check your server bridge or sign out and in again."
+                      }
+                    </Text>
+                  ) : null}
+                </View>
               </View>
-            </View>
-          )}
+            )}
 
           {/* User Profiles & Kids Mode */}
           {ctrlMatches("profiles kids child family user switch") && (

@@ -547,11 +547,10 @@ export default function BhavinNativePlayerModal({
           : [...bases.map(wrap), ...bases];
       return [...new Set(routes.filter(Boolean))];
     }
-    // iOS/AVPlayer: HLS variant first when available (raw TS does not play),
-    // then raw, each wrapped per the VPN setting with its direct twin after
-    // it so a failed tunnel never dead-ends Live TV.
+    // iOS/AVPlayer: streams play direct (the relay is not used on iOS). HLS
+    // comes first because AVPlayer cannot play raw MPEG-TS.
     const bases = hls ? [hls, raw] : [raw];
-    return [...new Set([...bases.map(wrap), ...bases].filter(Boolean))];
+    return [...new Set(bases.filter(Boolean))];
   }, [
     activeSource?.url,
     isLive,

@@ -169,6 +169,8 @@ describe("transcode retry on an engine playback failure", () => {
     ["Source error", "generic-source"],
     ["Unexpected runtime error", "generic-runtime"],
     ["Renderer error", "generic-renderer"],
+    ["Cannot Open", "ios-cannot-open"],
+    ["The operation could not be completed", "ios-op-complete"],
   ])("reloads through a transcode for a bare %p", (message, id) => {
     playTracks([track(id)]);
     const before = loadCount();

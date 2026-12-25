@@ -45,6 +45,18 @@ function isJellyfin(): boolean {
 // transcoding config.
 const FALLBACK_TRANSCODE_FORMAT = "opus";
 
+// Containers AVPlayer (iOS) cannot decode. A MA Hub track with one of these
+// extensions is transcoded to MP3 before AVPlayer sees it; every other format
+// (FLAC, MP3, AAC/M4A, ALAC, WAV) plays as the original file.
+const IOS_UNSUPPORTED_SUFFIXES = new Set([
+  "ogg",
+  "oga",
+  "opus",
+  "webm",
+  "weba",
+  "wma",
+]);
+
 // Streaming format for the current network: the cellular pick when there is one
 // and the device is on cellular, the Wi-Fi one otherwise.
 function activeStreamingFormat(): StreamFormat {
@@ -113,7 +125,7 @@ export const hlsStreamUrl = (id: string) => {
 
 export const streamUrl = (
   id: string,
-  opts?: { forceTranscode?: boolean; timeOffset?: number },
+  opts?: { forceTranscode?: boolean; timeOffset?: number; suffix?: string },
 ) => {
   const local = localFileUrl(id);
   if (local != null) return local;
@@ -122,16 +134,15 @@ export const streamUrl = (
   const maHub = isBhavinMaSubsonicUrl(url);
   const requestedFormat = activeStreamingFormat();
   let params = transcodeParams(opts?.forceTranscode ?? false);
-  // iOS AVPlayer cannot decode Opus, and many MA Hub "raw" files are
-  // Ogg/Opus containers. Force an MP3 transcode the server always serves so
-  // music plays on iPhone/iPad instead of failing silently.
-  if (
-    Platform.OS === "ios" &&
-    maHub &&
-    ((opts?.forceTranscode ?? false) ||
-      requestedFormat === "raw" ||
-      requestedFormat === "opus")
-  ) {
+  // iOS AVPlayer plays FLAC, MP3, AAC/M4A, ALAC and WAV, but not Opus/Ogg.
+  // MA Hub therefore streams the original file on iOS too (the same request
+  // Android and the desktop app send); only a track whose container AVPlayer
+  // cannot decode, or the decode fallback, asks for the MP3 transcode.
+  const iosNeedsTranscode =
+    (opts?.forceTranscode ?? false) ||
+    requestedFormat === "opus" ||
+    IOS_UNSUPPORTED_SUFFIXES.has((opts?.suffix ?? "").toLowerCase());
+  if (Platform.OS === "ios" && maHub && iosNeedsTranscode) {
     const { maxBitRate, cellularMaxBitRate } = useAppBase.getState();
     const cap = getEffectiveMaxBitRate(maxBitRate, cellularMaxBitRate) || 320;
     params = `&format=mp3&maxBitRate=${cap}`;
