@@ -8,6 +8,7 @@ import {
   Pressable,
   ScrollView,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,6 +39,11 @@ export default function BhavinSourceSwitchModal({
   onClose,
 }: BhavinSourceSwitchModalProps) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  // The sheet only caps its own height, which on Android leaves the ScrollView
+  // as tall as its content (no scroll range) and hides the rest of the sources.
+  // An explicit cap gives the list a bounded height it can scroll inside.
+  const listMaxHeight = Math.max(180, Math.round(windowHeight * 0.5));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sources, setSources] = useState<Child[]>([]);
@@ -117,6 +123,7 @@ export default function BhavinSourceSwitchModal({
             borderTopWidth: 1.5,
             borderColor: "#38bdf8",
             gap: 12,
+            overflow: "hidden",
           }}
         >
           <View
@@ -253,8 +260,9 @@ export default function BhavinSourceSwitchModal({
             </View>
           ) : (
             <ScrollView
-              style={{ flexShrink: 1 }}
+              style={{ flexShrink: 1, maxHeight: listMaxHeight }}
               nestedScrollEnabled
+              showsVerticalScrollIndicator
               contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
             >
               {sources.map((child) => (
