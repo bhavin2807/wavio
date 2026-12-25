@@ -64,13 +64,25 @@ let lastState: {
 } | null = null;
 let lastButtons: string | null = null;
 let lastError: string | null = null;
+let currentLyricLine: string | null = null;
+
+// Kept here rather than in the lyrics follower so a queue re-send still
+// carries the line for the active item (see pushQueue below).
+export function setCarLyricLine(line: string | null) {
+  const next = line?.trim() || null;
+  if (next === currentLyricLine) return;
+  currentLyricLine = next;
+  pushNowPlaying(true);
+}
 
 export function pushNowPlaying(force = false) {
   const current = useQueue.getState().getCurrent();
   const id = current?.id ?? null;
   if (!force && id === lastTrackId) return;
   lastTrackId = id;
-  CarAutoBridge.setNowPlaying(trackToNowPlaying(current));
+  const payload = trackToNowPlaying(current);
+  if (payload && currentLyricLine) payload.lyricLine = currentLyricLine;
+  CarAutoBridge.setNowPlaying(payload);
 }
 
 export function pushQueue(force = false) {
@@ -110,7 +122,13 @@ export function pushQueue(force = false) {
   lastIndex = index;
   CarAutoBridge.setQueue({
     tracks: slice
-      .map(trackToNowPlaying)
+      .map((track, i) => {
+        const payload = trackToNowPlaying(track);
+        if (payload && start + i === index && currentLyricLine) {
+          payload.lyricLine = currentLyricLine;
+        }
+        return payload;
+      })
       .filter((track): track is NowPlayingPayload => track != null),
     currentIndex: index - start,
     offset: start,

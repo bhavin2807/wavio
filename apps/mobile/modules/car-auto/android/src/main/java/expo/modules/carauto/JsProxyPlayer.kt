@@ -43,6 +43,7 @@ class JsProxyPlayer(
     val artistMediaId: String? = null,
     val explicit: Boolean = false,
     val downloaded: Boolean = false,
+    val lyricLine: String? = null,
   )
 
   data class PlaybackState(
@@ -76,11 +77,14 @@ class JsProxyPlayer(
 
   fun applyNowPlaying(np: NowPlaying?) = runOnMain {
     val trackChanged = np?.id != nowPlaying?.id
+    // A lyric line update keeps the same track; freeze the extrapolated
+    // position first so the car's progress bar does not step back.
+    val current = estimatedPositionMs()
     nowPlaying = np
-    if (np == null) {
-      playback = playback.copy(playing = false, positionMs = 0L)
-    } else if (trackChanged) {
-      playback = playback.copy(positionMs = 0L)
+    playback = when {
+      np == null -> playback.copy(playing = false, positionMs = 0L)
+      trackChanged -> playback.copy(positionMs = 0L)
+      else -> playback.copy(positionMs = current)
     }
     positionAt = System.currentTimeMillis()
     invalidateState()
@@ -219,10 +223,13 @@ class JsProxyPlayer(
     if (artistMediaId != null && artist != null) {
       extras.putString(KEY_SUBTITLE_LINK_MEDIA_ID, artistMediaId)
     }
+    // Android Auto shows the subtitle as the small line under the title, so
+    // the current lyric line takes the artist's place there while lyrics play.
+    val subtitle = lyricLine?.trim()?.takeIf { it.isNotEmpty() } ?: artist
     val metadata = MediaMetadata.Builder()
       .setTitle(title)
       .setArtist(artist)
-      .setSubtitle(artist)
+      .setSubtitle(subtitle)
       .setAlbumTitle(album)
       .setIsBrowsable(false)
       .setIsPlayable(true)

@@ -59,6 +59,7 @@ jest.mock("@/services/carAuto/nowPlaying", () => ({
   queueOffset: () => 0,
   startPlaybackMirror: () => mockStartPlaybackMirror(),
 }));
+jest.mock("@/services/carAuto/lyrics", () => ({ startCarLyrics: jest.fn() }));
 jest.mock("@/services/carAuto/browse", () => ({
   getChildren: jest.fn(),
   cachedListing: jest.fn(),

@@ -49,6 +49,69 @@ export function findCurrentLineIndex(
   return result;
 }
 
+/**
+ * Synthesize smooth, character-weighted virtual timestamps for plain unsynced lyrics
+ * across [4% .. 95%] of track duration so EVERY song's lyrics auto-scroll and highlight!
+ */
+export function buildVirtualPlainTimestamps(
+  lines: Line[],
+  durationSec: number,
+): number[] {
+  const durMs = Math.max(30_000, (durationSec > 0 ? durationSec : 210) * 1000);
+  const startMs = durMs * 0.04;
+  const spanMs = durMs * 0.91;
+  const weights = lines.map((l) => {
+    const txt = (l.value ?? "").trim();
+    return txt.length === 0 ? 6 : Math.max(12, Math.min(80, txt.length));
+  });
+  const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0;
+  return weights.map((w) => {
+    const t = startMs + (acc / totalW) * spanMs;
+    acc += w;
+    return Math.round(t);
+  });
+}
+
+export function findVirtualLineIndex(
+  starts: number[],
+  positionMs: number,
+): number {
+  if (starts.length === 0) return -1;
+  if (positionMs < starts[0]) return 0;
+  let lo = 0;
+  let hi = starts.length - 1;
+  let res = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= positionMs) {
+      res = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return res;
+}
+
+/** Pick the main synced lyrics layer from a server response. */
+export function pickSyncedLyrics(
+  list: StructuredLyrics[] | undefined,
+): StructuredLyrics | null {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  // Entries carrying no text are dropped before picking: an empty one would win
+  // the `list[0]` fallback below and then read as "the server has lyrics",
+  // blanking the view and skipping LRCLIB for a track it could resolve.
+  const withContent = list.filter(hasLyricContent);
+  if (withContent.length === 0) return null;
+  return (
+    withContent.find((l) => l.synced && hasKaraoke(l)) ??
+    withContent.find((l) => l.synced) ??
+    withContent[0] ??
+    null
+  );
+}
+
 // A layer can claim `synced` while carrying no usable timestamps (Jellyfin marks
 // synced from a `.some()` over its lines), and findCurrentLineIndex coerces a
 // missing start to 0 — so callers must gate on this rather than on `synced`.

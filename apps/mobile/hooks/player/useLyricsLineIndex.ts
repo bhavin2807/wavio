@@ -6,55 +6,15 @@ import {
   subscribePlaybackProgress,
 } from "@/hooks/player/playbackSnapshot";
 import { useLyricsClock } from "@/hooks/player/useLyricsClock";
-import type { Line, StructuredLyrics } from "@/services/openSubsonic/types";
+import type { StructuredLyrics } from "@/services/openSubsonic/types";
 import useBhavinSettings from "@/stores/bhavinSettings";
 import {
+  buildVirtualPlainTimestamps,
   findCurrentLineIndex,
+  findVirtualLineIndex,
   isSyncedLyrics,
   resolveLyricsOffsetMs,
 } from "@/utils/lyrics";
-
-/**
- * Synthesize smooth, character-weighted virtual timestamps for plain unsynced lyrics
- * across [4% .. 95%] of track duration so EVERY song's lyrics auto-scroll and highlight!
- */
-export function buildVirtualPlainTimestamps(
-  lines: Line[],
-  durationSec: number,
-): number[] {
-  const durMs = Math.max(30_000, (durationSec > 0 ? durationSec : 210) * 1000);
-  const startMs = durMs * 0.04;
-  const spanMs = durMs * 0.91;
-  const weights = lines.map((l) => {
-    const txt = (l.value ?? "").trim();
-    return txt.length === 0 ? 6 : Math.max(12, Math.min(80, txt.length));
-  });
-  const totalW = weights.reduce((a, b) => a + b, 0) || 1;
-  let acc = 0;
-  return weights.map((w) => {
-    const t = startMs + (acc / totalW) * spanMs;
-    acc += w;
-    return Math.round(t);
-  });
-}
-
-function findVirtualIndex(starts: number[], positionMs: number): number {
-  if (starts.length === 0) return -1;
-  if (positionMs < starts[0]) return 0;
-  let lo = 0;
-  let hi = starts.length - 1;
-  let res = 0;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (starts[mid] <= positionMs) {
-      res = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return res;
-}
 
 // The active line, and the line to scroll to (the active one `scrollLeadMs`
 // ahead, so the scroll lands as the line starts). Frame-accurate reads the
@@ -105,8 +65,8 @@ export function useLyricsLineIndex(
         const starts =
           virtualStarts ??
           buildVirtualPlainTimestamps(lines, snap.duration || 210);
-        setCurrentIndex(findVirtualIndex(starts, positionMs));
-        setScrollIndex(findVirtualIndex(starts, positionMs + scrollLeadMs));
+        setCurrentIndex(findVirtualLineIndex(starts, positionMs));
+        setScrollIndex(findVirtualLineIndex(starts, positionMs + scrollLeadMs));
       }
     };
     update();

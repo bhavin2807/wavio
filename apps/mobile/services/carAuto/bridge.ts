@@ -42,6 +42,7 @@ export type NowPlayingPayload = {
   artistMediaId?: string;
   explicit?: boolean;
   downloaded?: boolean;
+  lyricLine?: string;
 };
 
 export type PlaybackStatePayload = {

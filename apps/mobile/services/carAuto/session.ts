@@ -46,6 +46,7 @@ import {
 import { refreshCarPlay, setupCarPlay } from "./carplay";
 import { isCarConnected, subscribeCarConnection } from "./connection";
 import { startLabels } from "./labels";
+import { startCarLyrics } from "./lyrics";
 import { encodeMediaId } from "./mediaId";
 import {
   pushAll,
@@ -392,6 +393,7 @@ async function wire() {
   startLabels();
   startArtworkHeaders();
   startPlaybackMirror();
+  startCarLyrics();
   wirePlayback();
   wireConnection();
 }

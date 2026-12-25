@@ -409,4 +409,5 @@ private fun parseNowPlaying(o: JSONObject): JsProxyPlayer.NowPlaying =
     artistMediaId = o.optStringOrNull("artistMediaId"),
     explicit = o.optBoolean("explicit", false),
     downloaded = o.optBoolean("downloaded", false),
+    lyricLine = o.optStringOrNull("lyricLine"),
   )

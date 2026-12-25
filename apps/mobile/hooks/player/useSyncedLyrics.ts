@@ -1,33 +1,15 @@
 import { useMemo } from "react";
 import { useGetLyricsBySongId } from "@/hooks/backend/useMediaRetrieval";
 import { useLrclibLyrics } from "@/hooks/lrclib/useLrclibLyrics";
-import type { StructuredLyrics } from "@/services/openSubsonic/types";
 import useApp from "@/stores/app";
 import type { QueueTrack } from "@/stores/queue";
 import {
   hasKaraoke,
-  hasLyricContent,
   type LyricLayers,
+  pickSyncedLyrics,
   sanitizeStructuredLyrics,
 } from "@/utils/lyrics";
 import { isLibraryTrack } from "@/utils/trackSource";
-
-function pickSyncedLyrics(
-  list: StructuredLyrics[] | undefined,
-): StructuredLyrics | null {
-  if (!Array.isArray(list) || list.length === 0) return null;
-  // Entries carrying no text are dropped before picking: an empty one would win
-  // the `list[0]` fallback below and then read as "the server has lyrics",
-  // blanking the view and skipping LRCLIB for a track it could resolve.
-  const withContent = list.filter(hasLyricContent);
-  if (withContent.length === 0) return null;
-  return (
-    withContent.find((l) => l.synced && hasKaraoke(l)) ??
-    withContent.find((l) => l.synced) ??
-    withContent[0] ??
-    null
-  );
-}
 
 // The server side of the resolution on its own, so consumers that only care
 // about what the server returned (the picker sheet listing it as a choice) can
