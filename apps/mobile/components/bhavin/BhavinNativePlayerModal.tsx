@@ -539,7 +539,13 @@ export default function BhavinNativePlayerModal({
       // tunnel that fails or is blocked by the provider falls back to direct
       // playback instead of dead-ending ("VPN not working" before).
       const bases = timeshiftEnabled && hls ? [hls, raw] : [raw];
-      return [...new Set([...bases.map(wrap), ...bases].filter(Boolean))];
+      // Direct HLS (the fastest route) goes first, then the VPN routes and
+      // the remaining direct fallbacks.
+      const routes =
+        timeshiftEnabled && hls
+          ? [hls, ...bases.map(wrap), ...bases]
+          : [...bases.map(wrap), ...bases];
+      return [...new Set(routes.filter(Boolean))];
     }
     // iOS/AVPlayer: HLS variant first when available (raw TS does not play),
     // then raw, each wrapped per the VPN setting with its direct twin after

@@ -278,6 +278,7 @@ export default function PlayerScreen() {
   const [showSignalPath, setShowSignalPath] = useState(false);
   const [showSongDna, setShowSongDna] = useState(false);
   const [showCarMode, setShowCarMode] = useState(false);
+  const [landscapeLyricsHidden, setLandscapeLyricsHidden] = useState(false);
   const bhavinDspEnabled = useBhavinSettings((s) => s.dspEnabled);
   const activeJamCode = useBhavinSettings((s) => s.activeJamCode);
   const activeJamIsHost = useBhavinSettings((s) => s.activeJamIsHost);
@@ -337,7 +338,16 @@ export default function PlayerScreen() {
     !isRadio &&
     !isSpokenWord &&
     (hasLyricContent(lyrics) || lyricsLoading);
-  const showInlineLyrics = inlineLyricsEnabled && canShowInlineLyrics;
+  // Landscape has room for both halves: the lyrics fill the cover half by
+  // default, and the captions button still switches that half back to the
+  // cover.
+  const showInlineLyrics =
+    canShowInlineLyrics &&
+    (inlineLyricsEnabled || (isTwoColumn && !landscapeLyricsHidden));
+
+  useEffect(() => {
+    if (!isTwoColumn) setLandscapeLyricsHidden(false);
+  }, [isTwoColumn]);
   const coverTranslateX = useSharedValue(0);
 
   // LyricsBody renders every line un-virtualized inside a MaskedView, so it is
@@ -457,6 +467,20 @@ export default function PlayerScreen() {
 
   const handleSpeedPress = () => {
     speedSheetRef.current?.present();
+  };
+
+  const handleInlineLyricsPress = () => {
+    if (isTwoColumn) {
+      if (showInlineLyrics) {
+        setLandscapeLyricsHidden(true);
+        setPlayerInlineLyrics(false);
+      } else {
+        setLandscapeLyricsHidden(false);
+        setPlayerInlineLyrics(true);
+      }
+      return;
+    }
+    setPlayerInlineLyrics(!inlineLyricsEnabled);
   };
 
   const handleLyricsPickerPress = () => {
@@ -783,19 +807,13 @@ export default function PlayerScreen() {
             <EllipsisVertical size={24} color="white" />
           </FadeOutScaleDown>
         </HStack>
-        <VStack className={cn("flex-1", isTwoColumn && "flex-row")}>
+        <VStack
+          className={cn("flex-1", isTwoColumn && "flex-row")}
+          style={{ flexDirection: isTwoColumn ? "row" : "column" }}
+        >
           <VStack
-            className="flex-1"
-            style={
-              isTwoColumn
-                ? {
-                    width: "50%",
-                    flexGrow: 0,
-                    flexShrink: 0,
-                    paddingRight: 12,
-                  }
-                : undefined
-            }
+            className={isTwoColumn ? "flex-none" : "flex-1"}
+            style={isTwoColumn ? { width: "50%", paddingRight: 12 } : undefined}
           >
             <Box
               className="flex-1 overflow-hidden mb-4"
@@ -1090,7 +1108,7 @@ export default function PlayerScreen() {
                   <FadeOut
                     testID="player-inline-lyrics-button"
                     hitSlop={ICON_HIT_SLOP}
-                    onPress={() => setPlayerInlineLyrics(!inlineLyricsEnabled)}
+                    onPress={handleInlineLyricsPress}
                     // Turning it back off stays possible on a track that has no
                     // lyrics to show, so the preference can never get stuck on.
                     disabled={!canShowInlineLyrics && !inlineLyricsEnabled}
@@ -1098,9 +1116,9 @@ export default function PlayerScreen() {
                   >
                     <Captions
                       size={24}
-                      color={inlineLyricsEnabled ? emerald500 : "white"}
+                      color={showInlineLyrics ? emerald500 : "white"}
                     />
-                    {inlineLyricsEnabled && (
+                    {showInlineLyrics && (
                       <Box className="absolute left-0 right-0 -bottom-2 flex items-center justify-center">
                         <Box className="bg-emerald-500 rounded-full size-1" />
                       </Box>

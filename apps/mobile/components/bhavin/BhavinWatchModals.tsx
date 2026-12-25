@@ -18,6 +18,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
   BhavinCinemaCard,
   BhavinCinemaPerson,
@@ -325,25 +326,35 @@ export function BhavinMultiHideModal({
   onResetAll: () => void;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<"groups" | "channels">("groups");
   const [q, setQ] = useState("");
 
   const filteredChannels = useMemo(() => {
     const query = q.trim().toLowerCase();
+    const isHidden = (c: BhavinIptvChannel) =>
+      hiddenChannelNames.some((n) => n.toLowerCase() === c.name.toLowerCase());
     const list = query
       ? allChannels.filter((c) =>
           `${c.name} ${c.group}`.toLowerCase().includes(query),
         )
       : allChannels;
-    return list.slice(0, 150);
-  }, [allChannels, q]);
+    return [...list]
+      .sort((a, b) => Number(isHidden(b)) - Number(isHidden(a)))
+      .slice(0, 150);
+  }, [allChannels, q, hiddenChannelNames]);
 
   const filteredGroups = useMemo(() => {
     const query = q.trim().toLowerCase();
-    return query
+    const list = query
       ? groups.filter((g) => g.name.toLowerCase().includes(query))
       : groups;
-  }, [groups, q]);
+    return [...list].sort(
+      (a, b) =>
+        Number(hiddenGroups.includes(b.name)) -
+        Number(hiddenGroups.includes(a.name)),
+    );
+  }, [groups, q, hiddenGroups]);
 
   return (
     <Modal
@@ -366,6 +377,9 @@ export function BhavinMultiHideModal({
             borderTopLeftRadius: 22,
             borderTopRightRadius: 22,
             padding: 16,
+            paddingBottom: 16 + insets.bottom,
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
             borderTopWidth: 1.5,
             borderColor: "#f59e0b",
             gap: 10,
