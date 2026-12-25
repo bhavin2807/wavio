@@ -32,7 +32,7 @@ describe("bhavin Simkl helpers", () => {
       buildSimklMovieWatchedBody({ imdbId: "tt0944947", type: "series" }),
     ).toBeNull();
     expect(buildSimklApiUrl("cid", "sync/history")).toBe(
-      "https://api.simkl.com/sync/history?client_id=cid&app-name=bhavin&app-version=6.5.0",
+      "https://api.simkl.com/sync/history?client_id=cid&app-name=bhavin&app-version=6.5.1",
     );
   });
 

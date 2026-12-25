@@ -2,7 +2,7 @@ import axios from "axios";
 
 export const SIMKL_API = "https://api.simkl.com";
 export const SIMKL_APP_NAME = "bhavin";
-export const SIMKL_APP_VERSION = "6.5.0";
+export const SIMKL_APP_VERSION = "6.5.1";
 export const SIMKL_BUILTIN_CLIENT_ID = (
   process.env.EXPO_PUBLIC_SIMKL_CLIENT_ID ?? ""
 ).trim();
