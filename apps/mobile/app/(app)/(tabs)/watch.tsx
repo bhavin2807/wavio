@@ -3109,7 +3109,7 @@ export default function BhavinWatchTabScreen() {
                         onPress={() => {
                           if (vpnPermanent) {
                             showDvrToast(
-                              "Permanent VPN is ON. Turn it off in Servers & Settings → VPN.",
+                              "Always-on encryption is ON. Turn it off in Hub → Controls → Encrypt HTTP Streams.",
                             );
                             return;
                           }
@@ -3135,10 +3135,10 @@ export default function BhavinWatchTabScreen() {
                           }}
                         >
                           {vpnPermanent
-                            ? "🛡 VPN: LOCKED ON"
+                            ? "🔒 HTTPS: LOCKED"
                             : vpnMode === "off"
-                              ? "🛡 VPN: OFF"
-                              : "🛡 VPN: ON"}
+                              ? "🔒 HTTPS: OFF"
+                              : "🔒 HTTPS: ON"}
                         </Text>
                       </Pressable>
                     </View>

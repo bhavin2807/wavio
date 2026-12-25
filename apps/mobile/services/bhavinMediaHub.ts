@@ -273,8 +273,9 @@ export function fuzzyMatch(haystack: string, rawQuery: string): boolean {
 }
 
 /**
- * Routes IPTV / cinema streams through VPS 1's live PrivadoVPN tunnel
- * (/subsonic/bhavin/vpn-stream) while leaving local LAN / *.bhavin.lat untouched.
+ * Routes IPTV / cinema streams through the HTTPS stream relay on ma.bhavin.lat
+ * (/subsonic/bhavin/vpn-stream) so plain http:// links are encrypted, while
+ * leaving local LAN / *.bhavin.lat untouched.
  *
  * Both "http_only" and "all_streams" wrap http:// AND https:// streams: most
  * IPTV panels and cinema hosts serve https now, and a VPN that skipped them

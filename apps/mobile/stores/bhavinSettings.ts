@@ -1,9 +1,5 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import {
-  BHAVIN_PRIVADO_VPN_AUTO_LOGIN,
-  IS_PERSONAL_EDITION,
-} from "@/config/bhavinEdition";
 import { zustandStorage } from "@/config/storage";
 import {
   applyBhavinDsp,
@@ -18,14 +14,6 @@ import {
 } from "@/services/bhavinChannelTools";
 import { hashParentalPin } from "@/services/bhavinParentalPin";
 import {
-  type BhavinPrivadoVpnProfile,
-  type BhavinPrivadoVpnVpsId,
-  buildPrivadoVpnProfile,
-  recordPrivadoVpnLoginResult,
-  removePrivadoVpnProfile as removeVpnProfileFromList,
-  setPrivadoVpnAutoRefresh as setVpnAutoRefreshInList,
-} from "@/services/bhavinPrivadoVpnCore";
-import {
   type BhavinProfile,
   createBhavinProfile,
   defaultBhavinProfiles,
@@ -39,21 +27,6 @@ import {
   recordStreamHealth,
 } from "@/services/bhavinStreamRedundancy";
 import createSelectors from "@/utils/createSelectors";
-
-function seededPrivadoVpnProfiles(): BhavinPrivadoVpnProfile[] {
-  if (!IS_PERSONAL_EDITION) return [];
-  const login = BHAVIN_PRIVADO_VPN_AUTO_LOGIN.username;
-  const password = BHAVIN_PRIVADO_VPN_AUTO_LOGIN.password;
-  if (!login || !password) return [];
-  return (
-    buildPrivadoVpnProfile([], {
-      vps: "vps1",
-      email: login,
-      password,
-      autoRefresh: true,
-    }).profiles ?? []
-  );
-}
 
 import { clampUserLyricsOffsetMs } from "@/utils/lyrics";
 
@@ -212,10 +185,6 @@ interface BhavinSettingsStore {
   vpnAllowLan: boolean;
   vpnPermanent: boolean;
 
-  // ---- PrivadoVPN VPS Profile Login (auto re-login keeps the tunnel alive) ----
-  privadoVpnProfiles: BhavinPrivadoVpnProfile[];
-  activePrivadoVpnVps: BhavinPrivadoVpnVpsId;
-
   // ---- Catch-up TV, Custom XMLTV EPG & Ad-free DVR ----
   iptvEpgUrls: string[];
   iptvCatchupEnabled: boolean;
@@ -343,23 +312,6 @@ interface BhavinSettingsStore {
   setVpnMode: (m: BhavinVpnMode) => void;
   setVpnAllowLan: (v: boolean) => void;
   setVpnPermanent: (v: boolean) => void;
-  savePrivadoVpnProfile: (input: {
-    vps: BhavinPrivadoVpnVpsId;
-    email: string;
-    password: string;
-    autoRefresh: boolean;
-  }) => { ok: boolean; message: string };
-  removePrivadoVpnProfile: (vps: BhavinPrivadoVpnVpsId) => void;
-  setActivePrivadoVpnVps: (vps: BhavinPrivadoVpnVpsId) => void;
-  setPrivadoVpnAutoRefresh: (
-    vps: BhavinPrivadoVpnVpsId,
-    enabled: boolean,
-  ) => void;
-  recordPrivadoVpnLogin: (
-    vps: BhavinPrivadoVpnVpsId,
-    ok: boolean,
-    message: string,
-  ) => void;
   addIptvEpgUrl: (url: string) => void;
   removeIptvEpgUrl: (url: string) => void;
   setIptvCatchupEnabled: (v: boolean) => void;
@@ -559,8 +511,6 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       vpnMode: "all_streams",
       vpnAllowLan: true,
       vpnPermanent: true,
-      privadoVpnProfiles: seededPrivadoVpnProfiles(),
-      activePrivadoVpnVps: "vps1",
       iptvEpgUrls: [],
       iptvCatchupEnabled: true,
       iptvCatchupDays: 7,
@@ -1330,46 +1280,6 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           vpnMode:
             vpnPermanent && s.vpnMode === "off" ? "all_streams" : s.vpnMode,
         })),
-      savePrivadoVpnProfile: (input) => {
-        const res = buildPrivadoVpnProfile(get().privadoVpnProfiles, input);
-        if (!res.profiles || !res.profile) {
-          return {
-            ok: false,
-            message: res.error ?? "Could not save the PrivadoVPN login.",
-          };
-        }
-        set({ privadoVpnProfiles: res.profiles });
-        return {
-          ok: true,
-          message: `PrivadoVPN login saved for ${res.profile.vps}.`,
-        };
-      },
-      removePrivadoVpnProfile: (vps) =>
-        set((s) => ({
-          privadoVpnProfiles: removeVpnProfileFromList(
-            s.privadoVpnProfiles,
-            vps,
-          ),
-        })),
-      setActivePrivadoVpnVps: (activePrivadoVpnVps) =>
-        set({ activePrivadoVpnVps }),
-      setPrivadoVpnAutoRefresh: (vps, enabled) =>
-        set((s) => ({
-          privadoVpnProfiles: setVpnAutoRefreshInList(
-            s.privadoVpnProfiles,
-            vps,
-            enabled,
-          ),
-        })),
-      recordPrivadoVpnLogin: (vps, ok, message) =>
-        set((s) => ({
-          privadoVpnProfiles: recordPrivadoVpnLoginResult(
-            s.privadoVpnProfiles,
-            vps,
-            ok,
-            message,
-          ),
-        })),
       exportBackupJson: () => {
         const s = get();
         return JSON.stringify(
@@ -1489,11 +1399,11 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
       storage: createJSONStorage(() => zustandStorage),
       // v2: the old default "http_only" skipped every https:// stream, which
       // made the VPN switch look broken. v3: VPN is permanent by default, so
-      // upgrade an old "off" mode to the full tunnel. v4: PrivadoVPN VPS
-      // profiles seeded from build-time secrets for the personal edition.
-      // v5: the old default asked every song for a 32-bit/192 kHz PCM stream,
-      // which was slow to start and froze on normal connections.
-      version: 5,
+      // upgrade an old "off" mode to the full tunnel. v5: the old default asked
+      // every song for a 32-bit/192 kHz PCM stream, which was slow to start and
+      // froze on normal connections. v6: PrivadoVPN VPS logins are removed;
+      // streams use the HTTPS relay only.
+      version: 6,
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<BhavinSettingsStore>;
         if (version < 2 && state.vpnMode === "http_only") {
@@ -1505,14 +1415,6 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
             state.vpnMode = "all_streams";
           }
         }
-        if (version < 4) {
-          if (!Array.isArray(state.privadoVpnProfiles)) {
-            state.privadoVpnProfiles = seededPrivadoVpnProfiles();
-          }
-          if (!state.activePrivadoVpnVps) {
-            state.activePrivadoVpnVps = "vps1";
-          }
-        }
         if (version < 5) {
           if (
             !state.audioOutputMode ||
@@ -1520,6 +1422,11 @@ const useBhavinSettingsBase = create<BhavinSettingsStore>()(
           ) {
             state.audioOutputMode = "hires_flac";
           }
+        }
+        if (version < 6) {
+          const legacy = state as Record<string, unknown>;
+          delete legacy.privadoVpnProfiles;
+          delete legacy.activePrivadoVpnVps;
         }
         return state as BhavinSettingsStore;
       },

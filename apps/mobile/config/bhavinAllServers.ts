@@ -554,15 +554,6 @@ export const BHAVIN_ALL_SERVICES: BhavinServiceEntry[] = [
     accent: "#8b5cf6",
   },
   {
-    id: "privado",
-    name: "PrivadoVPN Login",
-    subtitle: "Account login & WireGuard profile for the VPS 1 tunnel",
-    url: "https://app.privadovpn.com/en/admin-panel",
-    vps: "vps1",
-    category: "admin",
-    accent: "#8b5cf6",
-  },
-  {
     id: "hydrabase",
     name: "Hydrabase",
     subtitle: "VPS 2 Service Portal",

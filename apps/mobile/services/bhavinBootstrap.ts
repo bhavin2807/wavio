@@ -8,7 +8,6 @@ import {
 } from "@/services/audiobookshelf/auth";
 import { connect as connectAudioMuse } from "@/services/audioMuse/system";
 import { getBhavinMaSession } from "@/services/bhavinMa";
-import { autoRefreshBhavinPrivadoVpnIfDue } from "@/services/bhavinPrivadoVpn";
 import { testConnection as testLidarr } from "@/services/lidarr/auth";
 import { nuvioCloudSyncNow } from "@/services/nuvioSync";
 import { testConnection as testSoulSync } from "@/services/soulsync/auth";
@@ -65,10 +64,6 @@ export async function runBhavinAutoBootstrap(
     return { ok: true, connected: [], ready: [] };
   }
   lastBootstrappedUser = key;
-
-  // Re-login to PrivadoVPN on the saved VPS profile when the daily refresh is
-  // due, so the server tunnel stays alive. Best-effort, never blocks bootstrap.
-  void autoRefreshBhavinPrivadoVpnIfDue().catch(() => {});
 
   const connected: string[] = ["Music Assistant", "Live IPTV", "4K Cinema"];
   const ready: string[] = [];

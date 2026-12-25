@@ -45,8 +45,6 @@ jobs:
       EXPO_PUBLIC_TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
       EXPO_PUBLIC_LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
       EXPO_PUBLIC_LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-      EXPO_PUBLIC_PRIVADO_VPN_USER: ${{ matrix.edition == 'personal' && secrets.PRIVADO_VPN_USER || '' }}
-      EXPO_PUBLIC_PRIVADO_VPN_PASS: ${{ matrix.edition == 'personal' && secrets.PRIVADO_VPN_PASS || '' }}
       APP_VARIANT: production
       SENTRY_DISABLE_AUTO_UPLOAD: "true"
       NODE_OPTIONS: "--max-old-space-size=6144"

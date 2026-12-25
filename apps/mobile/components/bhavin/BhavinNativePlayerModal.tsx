@@ -558,11 +558,11 @@ export default function BhavinNativePlayerModal({
   ]);
   const effectivePlayUrl =
     playRoutes[Math.min(routeIdx, Math.max(0, playRoutes.length - 1))] ?? "";
-  const usingPrivadoVpn =
+  const usingHttpsRelay =
     Boolean(effectivePlayUrl) && effectivePlayUrl !== activeSource?.url;
   const vpnFallbackActive =
     vpnMode !== "off" &&
-    !usingPrivadoVpn &&
+    !usingHttpsRelay &&
     Boolean(activeSource?.url) &&
     /^https?:\/\//i.test(activeSource?.url ?? "") &&
     vpnFailedSourceUrl === activeSource?.url;
@@ -790,7 +790,7 @@ export default function BhavinNativePlayerModal({
       if (routeIdxRef.current + 1 < playRoutes.length) {
         const failedRoute = playRoutes[routeIdxRef.current] ?? "";
         const vpnFailed = failedRoute.includes("/bhavin/vpn-stream")
-          ? " — VPN tunnel failed"
+          ? " — HTTPS relay failed"
           : "";
         if (failedRoute.includes("/bhavin/vpn-stream")) {
           setVpnFailedSourceUrl(sources[sourceIdx]?.url ?? null);
@@ -1835,7 +1835,7 @@ export default function BhavinNativePlayerModal({
                   >
                     {title}
                   </Text>
-                  {usingPrivadoVpn && (
+                  {usingHttpsRelay && (
                     <View
                       style={{
                         backgroundColor: "#1e1b4b",
@@ -1853,7 +1853,7 @@ export default function BhavinNativePlayerModal({
                           fontWeight: "900",
                         }}
                       >
-                        🔒 PrivadoVPN
+                        🔒 HTTPS
                       </Text>
                     </View>
                   )}
@@ -1875,7 +1875,7 @@ export default function BhavinNativePlayerModal({
                           fontWeight: "900",
                         }}
                       >
-                        ⚠ VPN failed · direct
+                        ⚠ Relay failed · direct
                       </Text>
                     </View>
                   )}

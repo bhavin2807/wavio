@@ -80,12 +80,6 @@ import {
   isValidParentalPin,
   verifyParentalPin,
 } from "@/services/bhavinParentalPin";
-import { refreshBhavinPrivadoVpn } from "@/services/bhavinPrivadoVpn";
-import {
-  PRIVADO_VPN_ADMIN_URL,
-  PRIVADO_VPN_VPS_IDS,
-  PRIVADO_VPN_VPS_LABELS,
-} from "@/services/bhavinPrivadoVpnCore";
 import { fetchStalkerPortal } from "@/services/bhavinStalker";
 import { fetchBhavinAiDj } from "@/services/bhavinV5Hub";
 import {
@@ -348,20 +342,6 @@ export default function BhavinSuperHubScreen() {
   const setVpnPermanent = useBhavinSettings((s) => s.setVpnPermanent);
   const vpnAllowLan = useBhavinSettings((s) => s.vpnAllowLan);
   const setVpnAllowLan = useBhavinSettings((s) => s.setVpnAllowLan);
-  const privadoVpnProfiles = useBhavinSettings((s) => s.privadoVpnProfiles);
-  const activePrivadoVpnVps = useBhavinSettings((s) => s.activePrivadoVpnVps);
-  const savePrivadoVpnProfile = useBhavinSettings(
-    (s) => s.savePrivadoVpnProfile,
-  );
-  const removePrivadoVpnProfile = useBhavinSettings(
-    (s) => s.removePrivadoVpnProfile,
-  );
-  const setActivePrivadoVpnVps = useBhavinSettings(
-    (s) => s.setActivePrivadoVpnVps,
-  );
-  const setPrivadoVpnAutoRefresh = useBhavinSettings(
-    (s) => s.setPrivadoVpnAutoRefresh,
-  );
   const iptvRecordAdFree = useBhavinSettings((s) => s.iptvRecordAdFree);
   const setIptvRecordAdFree = useBhavinSettings((s) => s.setIptvRecordAdFree);
   const iptvEpgUrls = useBhavinSettings((s) => s.iptvEpgUrls);
@@ -522,82 +502,12 @@ export default function BhavinSuperHubScreen() {
       setVpnTestResult({
         ok: false,
         status: "unreachable",
-        message: "Could not run the VPN test.",
+        message: "Could not run the relay test.",
       });
     } finally {
       setVpnTestBusy(false);
     }
   }, []);
-
-  const [privadoEmailDraft, setPrivadoEmailDraft] = useState("");
-  const [privadoPassDraft, setPrivadoPassDraft] = useState("");
-  const [privadoAutoRefresh, setPrivadoAutoRefresh] = useState(true);
-  const [privadoBusy, setPrivadoBusy] = useState(false);
-  const [privadoMsg, setPrivadoMsg] = useState<string | null>(null);
-  const activePrivadoProfile =
-    privadoVpnProfiles.find((p) => p.vps === activePrivadoVpnVps) ?? null;
-
-  useEffect(() => {
-    const saved = privadoVpnProfiles.find((p) => p.vps === activePrivadoVpnVps);
-    setPrivadoEmailDraft(saved?.email ?? "");
-    setPrivadoPassDraft(saved?.password ?? "");
-    setPrivadoAutoRefresh(saved?.autoRefresh ?? true);
-  }, [activePrivadoVpnVps, privadoVpnProfiles]);
-
-  const handleSavePrivadoProfile = useCallback(() => {
-    const res = savePrivadoVpnProfile({
-      vps: activePrivadoVpnVps,
-      email: privadoEmailDraft,
-      password: privadoPassDraft,
-      autoRefresh: privadoAutoRefresh,
-    });
-    setPrivadoMsg(res.message);
-  }, [
-    activePrivadoVpnVps,
-    privadoAutoRefresh,
-    privadoEmailDraft,
-    privadoPassDraft,
-    savePrivadoVpnProfile,
-  ]);
-
-  const handlePrivadoLogin = useCallback(async () => {
-    if (privadoBusy) return;
-    const saved = savePrivadoVpnProfile({
-      vps: activePrivadoVpnVps,
-      email: privadoEmailDraft,
-      password: privadoPassDraft,
-      autoRefresh: privadoAutoRefresh,
-    });
-    if (!saved.ok) {
-      setPrivadoMsg(saved.message);
-      return;
-    }
-    setPrivadoBusy(true);
-    setPrivadoMsg("Logging in to PrivadoVPN on the server...");
-    try {
-      const res = await refreshBhavinPrivadoVpn(activePrivadoVpnVps, {
-        force: true,
-      });
-      setPrivadoMsg(res.message);
-      if (res.ok) {
-        setVpnTestBusy(true);
-        try {
-          setVpnTestResult(await testBhavinVpnTunnel({ autoRefresh: false }));
-        } finally {
-          setVpnTestBusy(false);
-        }
-      }
-    } finally {
-      setPrivadoBusy(false);
-    }
-  }, [
-    activePrivadoVpnVps,
-    privadoAutoRefresh,
-    privadoBusy,
-    privadoEmailDraft,
-    privadoPassDraft,
-    savePrivadoVpnProfile,
-  ]);
 
   const startTraktConnect = useCallback(async () => {
     setTraktMsg(null);
@@ -4044,9 +3954,9 @@ export default function BhavinSuperHubScreen() {
               ))}
           </View>
 
-          {/* Nuvio+IPTV Built-in VPN / Proxy Routing Control */}
+          {/* Encrypted HTTPS Stream Relay */}
           {ctrlMatches(
-            "vpn proxy wireguard openvpn mediaflow lan network privado login vps",
+            "vpn proxy https encrypt tls relay lan network mediaflow",
           ) && (
             <View
               style={{
@@ -4062,60 +3972,45 @@ export default function BhavinSuperHubScreen() {
                 <Text
                   style={{ color: "#10b981", fontSize: 10, fontWeight: "900" }}
                 >
-                  PRIVADOVPN LIVE TUNNEL · STREAM PRIVACY & PROXY
+                  HTTPS STREAM RELAY · ENCRYPTED HTTP
                 </Text>
                 <Text
                   style={{ color: "#fff", fontSize: 15, fontWeight: "800" }}
                 >
-                  Built-In PrivadoVPN (All Streams)
+                  Encrypt HTTP Streams
                 </Text>
                 <Text style={{ color: "#9ca3af", fontSize: 11 }}>
                   {
-                    "Routes http:// and https:// IPTV & cinema streams through the PrivadoVPN tunnel on your server (ma.bhavin.lat). The tunnel runs on the server, not on this phone. Streams fall back to direct if the tunnel refuses them."
+                    "Sends http:// and https:// IPTV & cinema streams through https://ma.bhavin.lat. The link from this phone is encrypted (HTTPS), so your network cannot read the stream. Streams fall back to direct if the relay refuses them."
                   }
                 </Text>
               </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {(
-                  [
-                    { id: "all_streams", label: "🔒 PrivadoVPN ON ✓" },
-                    { id: "http_only", label: "HTTP only (legacy)" },
-                    { id: "mediaflow_proxy", label: "MediaFlow Only" },
-                    {
-                      id: "off",
-                      label: vpnPermanent
-                        ? "Direct (Off · locked)"
-                        : "Direct (Off)",
-                    },
-                  ] as const
-                ).map((opt) => {
-                  const active = vpnMode === opt.id;
-                  return (
-                    <Pressable
-                      key={opt.id}
-                      onPress={() => setVpnMode(opt.id)}
-                      style={{
-                        paddingHorizontal: 11,
-                        paddingVertical: 7,
-                        borderRadius: 9,
-                        backgroundColor: active ? "#10b981" : "#0e1015",
-                        borderWidth: 1,
-                        borderColor: active ? "#10b981" : "#262c3c",
-                        opacity: opt.id === "off" && vpnPermanent ? 0.4 : 1,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: active ? "#000" : "#e5e7eb",
-                          fontSize: 11,
-                          fontWeight: "800",
-                        }}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <Text
+                    style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
+                  >
+                    Encrypt streams (HTTPS)
+                  </Text>
+                  <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
+                    {vpnPermanent
+                      ? "Locked on by Always on below."
+                      : "Wraps plain http:// links in an encrypted https:// link to your server."}
+                  </Text>
+                </View>
+                <Switch
+                  value={vpnMode !== "off"}
+                  disabled={vpnPermanent}
+                  onValueChange={(on) => setVpnMode(on ? "all_streams" : "off")}
+                  trackColor={{ false: "#2b3242", true: "#059669" }}
+                  thumbColor={vpnMode !== "off" ? "#ecfdf5" : "#9ca3af"}
+                />
               </View>
               <View
                 style={{
@@ -4128,10 +4023,10 @@ export default function BhavinSuperHubScreen() {
                   <Text
                     style={{ color: "#fff", fontSize: 12.5, fontWeight: "700" }}
                   >
-                    Permanent VPN (always on)
+                    Always on (locked)
                   </Text>
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                    Locks the VPN on across restarts. The Live TV VPN button
+                    Keeps encryption on across restarts. The Live TV lock button
                     cannot turn it off.
                   </Text>
                 </View>
@@ -4194,7 +4089,9 @@ export default function BhavinSuperHubScreen() {
                       fontWeight: "800",
                     }}
                   >
-                    {vpnTestBusy ? "Testing VPN..." : "Test VPN connection"}
+                    {vpnTestBusy
+                      ? "Testing relay..."
+                      : "Test encrypted stream relay"}
                   </Text>
                 </Pressable>
                 {vpnTestResult ? (
@@ -4211,255 +4108,10 @@ export default function BhavinSuperHubScreen() {
                 {vpnTestResult && !vpnTestResult.ok ? (
                   <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
                     {
-                      "The PrivadoVPN tunnel runs on the server. If this test fails, save your PrivadoVPN VPS login below: the app logs in again and restarts the tunnel. You can also open the PrivadoVPN admin panel to refresh the WireGuard config on ma.bhavin.lat."
+                      "The relay runs on your server (ma.bhavin.lat). No VPN account login is needed. If the test fails, check your server bridge or sign out and in again."
                     }
                   </Text>
                 ) : null}
-                <View
-                  style={{
-                    gap: 8,
-                    borderTopWidth: 1,
-                    borderTopColor: "#242938",
-                    paddingTop: 10,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#a78bfa",
-                      fontSize: 10,
-                      fontWeight: "900",
-                    }}
-                  >
-                    PRIVADOVPN LOGIN · VPS PROFILE (AUTO RELOGIN)
-                  </Text>
-                  <Text style={{ color: "#9ca3af", fontSize: 11 }}>
-                    {
-                      "Use your PrivadoVPN username or email and password for a VPS. The app logs in again and restarts the tunnel when the test fails, and once a day when you open the app, so the tunnel does not stop after a few days."
-                    }
-                  </Text>
-                  <View
-                    style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}
-                  >
-                    {PRIVADO_VPN_VPS_IDS.map((vps) => {
-                      const active = activePrivadoVpnVps === vps;
-                      const hasLogin = privadoVpnProfiles.some(
-                        (p) => p.vps === vps,
-                      );
-                      return (
-                        <Pressable
-                          key={vps}
-                          onPress={() => {
-                            setActivePrivadoVpnVps(vps);
-                            setPrivadoMsg(null);
-                          }}
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 6,
-                            borderRadius: 9,
-                            backgroundColor: active ? "#7c3aed" : "#0e1015",
-                            borderWidth: 1,
-                            borderColor: active ? "#8b5cf6" : "#262c3c",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: active ? "#fff" : "#e5e7eb",
-                              fontSize: 11,
-                              fontWeight: "800",
-                            }}
-                          >
-                            {PRIVADO_VPN_VPS_LABELS[vps]}
-                            {hasLogin ? " ✓" : ""}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  <TextInput
-                    value={privadoEmailDraft}
-                    onChangeText={setPrivadoEmailDraft}
-                    placeholder="PrivadoVPN username or email"
-                    placeholderTextColor="#6b7280"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    style={{
-                      backgroundColor: "#0e1015",
-                      borderRadius: 10,
-                      borderWidth: 1,
-                      borderColor: "#262c3c",
-                      color: "#fff",
-                      paddingHorizontal: 12,
-                      paddingVertical: 9,
-                      fontSize: 12.5,
-                    }}
-                  />
-                  <TextInput
-                    value={privadoPassDraft}
-                    onChangeText={setPrivadoPassDraft}
-                    placeholder="PrivadoVPN password"
-                    placeholderTextColor="#6b7280"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry
-                    style={{
-                      backgroundColor: "#0e1015",
-                      borderRadius: 10,
-                      borderWidth: 1,
-                      borderColor: "#262c3c",
-                      color: "#fff",
-                      paddingHorizontal: 12,
-                      paddingVertical: 9,
-                      fontSize: 12.5,
-                    }}
-                  />
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                    }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={{
-                          color: "#fff",
-                          fontSize: 12.5,
-                          fontWeight: "700",
-                        }}
-                      >
-                        Auto-relogin every day
-                      </Text>
-                      <Text style={{ color: "#9ca3af", fontSize: 10.5 }}>
-                        {activePrivadoProfile?.lastLoginAt
-                          ? `Last refreshed: ${new Date(activePrivadoProfile.lastLoginAt).toLocaleString()}`
-                          : "Keeps the PrivadoVPN tunnel alive after the few-day cutoff."}
-                      </Text>
-                    </View>
-                    <Switch
-                      value={privadoAutoRefresh}
-                      onValueChange={(v) => {
-                        setPrivadoAutoRefresh(v);
-                        if (activePrivadoProfile) {
-                          setPrivadoVpnAutoRefresh(activePrivadoVpnVps, v);
-                        }
-                      }}
-                      trackColor={{ false: "#2b3242", true: "#7c3aed" }}
-                      thumbColor={privadoAutoRefresh ? "#ede9fe" : "#9ca3af"}
-                    />
-                  </View>
-                  <View style={{ flexDirection: "row", gap: 8 }}>
-                    <Pressable
-                      onPress={handleSavePrivadoProfile}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 9,
-                        borderRadius: 10,
-                        backgroundColor: "#1f2937",
-                        alignItems: "center",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: "#e5e7eb",
-                          fontSize: 12,
-                          fontWeight: "800",
-                        }}
-                      >
-                        Save VPS login
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => void handlePrivadoLogin()}
-                      disabled={privadoBusy}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 9,
-                        borderRadius: 10,
-                        backgroundColor: "#8b5cf6",
-                        alignItems: "center",
-                        opacity: privadoBusy ? 0.6 : 1,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: "#000",
-                          fontSize: 12,
-                          fontWeight: "900",
-                        }}
-                      >
-                        {privadoBusy ? "Logging in..." : "Login & refresh VPN"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <View style={{ flexDirection: "row", gap: 8 }}>
-                    <Pressable
-                      onPress={() => {
-                        void Linking.openURL(PRIVADO_VPN_ADMIN_URL).catch(
-                          () => {},
-                        );
-                      }}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 8,
-                        borderRadius: 10,
-                        backgroundColor: "#0e1015",
-                        borderWidth: 1,
-                        borderColor: "#3b3260",
-                        alignItems: "center",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: "#c4b5fd",
-                          fontSize: 11.5,
-                          fontWeight: "800",
-                        }}
-                      >
-                        Open PrivadoVPN admin panel
-                      </Text>
-                    </Pressable>
-                    {activePrivadoProfile ? (
-                      <Pressable
-                        onPress={() => {
-                          removePrivadoVpnProfile(activePrivadoVpnVps);
-                          setPrivadoMsg(
-                            "PrivadoVPN login removed for this VPS.",
-                          );
-                        }}
-                        style={{
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                          borderRadius: 10,
-                          backgroundColor: "#1f2937",
-                          alignItems: "center",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: "#f87171",
-                            fontSize: 11.5,
-                            fontWeight: "800",
-                          }}
-                        >
-                          Remove
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  {(privadoMsg ?? activePrivadoProfile?.lastMessage) ? (
-                    <Text
-                      style={{
-                        color: "#c4b5fd",
-                        fontSize: 11,
-                        fontWeight: "700",
-                      }}
-                    >
-                      {privadoMsg ?? activePrivadoProfile?.lastMessage}
-                    </Text>
-                  ) : null}
-                </View>
               </View>
             </View>
           )}
